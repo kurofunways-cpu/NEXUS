@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop Data Logger V2.0
 // @namespace    kuro.original.sessionlogger
-// @version      2.1.0
+// @version      2.2.0
 // @updateURL    https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/DataLogger.meta.js
 // @downloadURL  https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/DataLogger.user.js
 // @description  Registro local de sessoes WebSocket e marcadores manuais para testes autorizados.
@@ -130,31 +130,50 @@
         <style>
         *{box-sizing:border-box} .panel{width:274px;background:#141821f2;border:2px solid #536174;border-radius:10px;padding:12px;color:#eef3f8;font:12px/1.5 system-ui,sans-serif;box-shadow:0 6px 24px #0006} .title{font-weight:800;font-size:15px;display:flex;justify-content:space-between;align-items:center} .row{display:flex;gap:5px;margin:6px 0;flex-wrap:wrap} button{cursor:pointer;background:#293344;color:white;border:1px solid #536174;border-radius:5px;padding:5px 8px;font:inherit} button:hover{background:#3a4b64} button:disabled{opacity:.45;cursor:default} label{display:block;color:#cad2dc;margin:7px 0} select{max-width:100%;background:#293344;color:white;border:1px solid #536174;padding:5px;border-radius:5px} #info{white-space:pre-line;color:#b9c9d9} #status{font-weight:bold} small{display:block;color:#b9c9d9;line-height:1.35} [hidden]{display:none!important}
         </style>
-        <div class="panel"><div class="title">DATA LOGGER V2.1 <button id="min" title="Minimizar">−</button></div>
+        <div class="panel"><div class="title">DATA LOGGER V2.2 <button id="min" title="Minimizar">−</button></div>
         <div id="status"></div><div id="body">
         <div id="info"></div>
         <label><input id="raw" type="checkbox"> Capturar binarios (opcional)</label>
         <small>Binarios podem conter dados privados. Ative apenas em testes autorizados, apos login.</small>
         <div class="row"><button id="start">START</button><button id="stop">STOP</button><button id="export">EXPORT</button><button id="clear">CLEAR</button></div>
         <div class="row"><select id="action"><option>Dano</option><option>Cura</option><option>Comprar chapeu</option><option>Equipar chapeu</option><option>Trocar servidor</option><option>Movimento</option><option>Ataque</option><option>Outro</option></select><button id="mark">MARK</button></div>
-        <small>Marque a acao manualmente. Exportacao local; recarregar a pagina apaga a memoria.</small>
+        <small>Marque cada acao manualmente. Upload opcional: marcadores e contagens de 5 s; sem dados brutos. Recarregar apaga a memoria.</small>
         </div></div>`;
         document.body.appendChild(host);
         const $ = id => root.getElementById(id);
         const actionNames = ['Dano','Cura','Comprar chapeu','Equipar chapeu','Trocar servidor','Movimento','Ataque','Outro'];
         let scannedEvents = null, cursor = 0, opened = 0, closed = 0, actions = {}, previousSummary = '';
+        let timeline = [], buckets = [], totalIn = 0, totalOut = 0, baseMs = 0, omittedMarkers = 0;
         function publishSummary() {
             if (scannedEvents !== events) {
                 scannedEvents = events; cursor = opened = closed = 0;
                 actions = Object.fromEntries(actionNames.map(name => [name, 0]));
+                timeline = []; buckets = []; totalIn = totalOut = omittedMarkers = 0; baseMs = events[0]?.ms ?? 0;
             }
             while (cursor < events.length) {
                 const row = events[cursor++];
                 if (row.kind === 'socket-open') opened++;
                 if (row.kind === 'socket-close') closed++;
-                if (row.kind === 'mark' && actionNames.includes(row.label)) actions[row.label]++;
+                if (cursor === 1) baseMs = row.ms;
+                const sec = Math.max(0, Math.floor((row.ms - baseMs) / 1000));
+                if (row.kind === 'packet') {
+                    if (row.direction === 'in') totalIn++; else if (row.direction === 'out') totalOut++;
+                    const start = Math.floor(sec / 5) * 5;
+                    let bin = buckets[buckets.length - 1];
+                    if (!bin || bin.sec !== start) {
+                        bin = {sec:start,inbound:0,outbound:0};
+                        buckets.push(bin);
+                        if (buckets.length > 120) buckets.shift();
+                    }
+                    if (row.direction === 'in') bin.inbound++; else if (row.direction === 'out') bin.outbound++;
+                }
+                if (row.kind === 'mark' && actionNames.includes(row.label)) {
+                    actions[row.label]++;
+                    timeline.push({sec,label:row.label,inbound:totalIn,outbound:totalOut});
+                    if (timeline.length > 200) { timeline.shift(); omittedMarkers++; }
+                }
             }
-            const value = JSON.stringify({format:'logger-summary/1',records:events.length,inbound,outbound,socketsOpened:opened,socketsClosed:closed,actions});
+            const value = JSON.stringify({format:'logger-summary/2',records:events.length,inbound,outbound,socketsOpened:opened,socketsClosed:closed,actions,timeline,buckets,omittedMarkers});
             if (value !== previousSummary) {
                 host.setAttribute('data-kuro-logger-summary',value);
                 previousSummary = value;
