@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop Logger | GitHub Upload
 // @namespace    kuro.original.sessionlogger.upload
-// @version      1.0.0
+// @version      1.1.0
 // @description  Upload voluntario de estatisticas agregadas do Data Logger ao NEXUS.
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
