@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.0.2
+// @version      3.1.0
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -18,7 +18,7 @@
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        autoPowerMill: false, menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        autoPowerMill: false, pauseForPlayers: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...stored, collapsed: stored.collapsed || {},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -27,6 +27,7 @@
     const editing = () => document.activeElement?.matches('input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]');
     const keys = new Set();
     let ws = null, alive = false, power = false, movement = 0;
+    let myId = null, nearby = null, lastPlayerTick = 0;
     let weapon = 0, aim = null, wood = null, stone = null, attacking = false;
     let opened = false, gearStyle = null, capture = null;
     const moveKeys = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
@@ -35,7 +36,7 @@
     const bound = new WeakSet();
     const bytes = data => data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer,data.byteOffset,data.byteLength) : null;
     function send(...data) { if (ws?.readyState === 1) originalSend.call(ws, new Uint8Array(data)); }
-    function resetLife() { alive = false; power = false; wood = stone = null; weapon = 0; aim = null; attacking = false; stop(); }
+    function resetLife() { myId = null; nearby = null; lastPlayerTick = 0; alive = false; power = false; wood = stone = null; weapon = 0; aim = null; attacking = false; stop(); }
     function bind(socket) {
         if (bound.has(socket)) return;
         bound.add(socket);
@@ -44,7 +45,7 @@
                 let m; try { m = JSON.parse(e.data); } catch { return; }
                 if (!Array.isArray(m)) return;
                 if (m[0] === 35 && Array.isArray(m[4])) {
-                    ws = socket; resetLife(); alive = true;
+                    ws = socket; resetLife(); alive = true; myId = Number(m[1]);
                     power = m[4].includes(POWERMILL); opened = false; syncUI();
                 } else if (socket === ws && m[0] === 14) {
                     // Available upgrades are not a modal: do not pause movement or placement.
@@ -62,11 +63,28 @@
         });
         socket.addEventListener('close', () => { if (socket === ws) { resetLife(); ws = null; opened = false; syncUI(); } });
     }
+    // Movement snapshots: packet 20, 19-byte records, player type 0.
+    // Protocol reference: Murka, Sploop.io Socket API (MIT), GreasyFork 550560.
+    function countOtherPlayers(p, self) {
+        if (p[0] !== 20 || (p.length - 1) % 19 !== 0 || !Number.isInteger(self)) return null;
+        const others = new Set();
+        let own = false;
+        for (let i = 1; i + 18 < p.length; i += 19) {
+            if (p[i] !== 0) continue;
+            const id = p[i+2] + p[i+3]*256;
+            if (id === self) own = true;
+            else if (!(p[i+8] & 2) && p[i+13] > 0) others.add(id);
+        }
+        return own ? others.size : null;
+    }
+    function playersBlocked() {
+        return cfg.pauseForPlayers && (nearby === null || performance.now() - lastPlayerTick > 1000 || nearby > 0);
+    }
     function handleBinary(p) {
         if (p[0] === 8 && p.length >= 17) {
             const v = new DataView(p.buffer,p.byteOffset,p.byteLength);
             wood = v.getUint32(9,true); stone = v.getUint32(13,true);
-        } else if (p[0] === 20) autoMill();
+        } else if (p[0] === 20) { nearby = countOtherPlayers(p, myId); lastPlayerTick = performance.now(); syncUI(); autoMill(); }
     }
     window.WebSocket = new Proxy(window.WebSocket, {
         construct(target,args,newTarget) {
@@ -98,7 +116,7 @@
             ['homepage','pop-ui','hat-menu','clan-menu','chat-wrapper'].some(id => visible(get(id)));
     }
     function autoMill() {
-        if (!cfg.autoPowerMill || !alive || !power || blocked() || attacking || ws?.readyState !== 1) return;
+        if (!cfg.autoPowerMill || !alive || !power || blocked() || playersBlocked() || attacking || ws?.readyState !== 1) return;
         const x = Number(!!(movement & 8)) - Number(!!(movement & 4));
         const y = Number(!!(movement & 2)) - Number(!!(movement & 1));
         if (!x && !y) return;
@@ -219,37 +237,100 @@
     }
     function setupCategories(content) {
         for (const group of [...content.children]) {
-            if (group.id==='aio-options' || group.dataset.aioGroup) continue;
+            if (group.id==='aio-options' || group.id==='aio-slate-nav' || group.id==='aio-slate-top' || group.dataset.aioGroup) continue;
             const header=[...group.children].find(el=>/^(Graphics|Texture Packs|Keybinds|Audio|Sound|Controls|General|Gameplay|Interface|Language)$/i.test(el.textContent.trim()));
             if (header) collapseGroup(group,header.textContent.trim(),header);
         }
     }
+    function setText(el, value) { if (el && el.textContent !== value) el.textContent = value; }
     function syncUI() {
         const root=get('aio-options'); if (!root) return;
         const check=root.querySelector('#aio-power'); if (check) check.checked=cfg.autoPowerMill;
-        const status=root.querySelector('#aio-status'); if (status) status.textContent=!cfg.autoPowerMill?'Desativado':!alive?'Aguardando partida':!power?'Aguardando upgrade PowerMill':'Ativado';
-        root.querySelectorAll('[data-aio-bind]').forEach(b=>{b.textContent=capture===b.dataset.aioBind?'Pressione uma tecla':keyLabel(cfg[b.dataset.aioBind]);});
+        const pauseCheck=root.querySelector('#aio-pause-players'); if (pauseCheck) pauseCheck.checked=cfg.pauseForPlayers;
+        const state=!cfg.autoPowerMill?'Desativado':!alive?'Aguardando partida':!power?'Aguardando upgrade PowerMill':cfg.pauseForPlayers && nearby>0?'Pausado · '+nearby+' jogador(es) próximo(s)':playersBlocked()?'Aguardando detecção de jogadores':'Pronto para colocar';
+        setText(root.querySelector('#aio-status'),state);
+        root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Pressione uma tecla':keyLabel(cfg[b.dataset.aioBind])));
+    }
+    // Slate: keep native controls in their existing DOM locations.
+    const labels = {'Graphics':'Gráficos','Texture Packs':'Texturas','Keybinds':'Teclas do jogo','Audio':'Áudio','Sound':'Som','Controls':'Controles','General':'Geral','Gameplay':'Jogabilidade','Interface':'Interface','Language':'Idioma'};
+    function setupSlate(panel, content) {
+        panel.classList.add('aio-slate-panel');
+        content.classList.add('aio-slate-content');
+        let top=get('aio-slate-top'), nav=get('aio-slate-nav');
+        if (!top) {
+            top=document.createElement('div'); top.id='aio-slate-top';
+            top.innerHTML='<strong>NEXUS</strong><button type="button" aria-label="Fechar configurações">×</button>';
+            top.querySelector('button').addEventListener('click',toggleSettings);
+            content.prepend(top);
+        }
+        if (!nav) {
+            nav=document.createElement('nav'); nav.id='aio-slate-nav'; nav.setAttribute('aria-label','Categorias');
+            top.after(nav);
+        }
+        const groups=[...content.children].filter(el=>el!==top && el!==nav && el.id!=='aio-options');
+        const tabs=new Map([['automation','Automação'],['binds','Atalhos']]);
+        for (const group of groups) {
+            const name=group.dataset.aioGroup;
+            group.dataset.slateTab=name?'native:'+name:'native:other';
+            tabs.set(group.dataset.slateTab,name?(labels[name]||name):'Jogo');
+        }
+        const root=get('aio-options');
+        if (root) root.dataset.slateTab='custom';
+        if (!tabs.has(cfg.slateTab)) cfg.slateTab='automation';
+        const signature=JSON.stringify([...tabs]);
+        if (nav.dataset.signature!==signature) {
+            nav.dataset.signature=signature; nav.replaceChildren();
+            for (const [id,label] of tabs) {
+                const b=document.createElement('button'); b.type='button'; b.dataset.slateTarget=id; b.textContent=label;
+                b.addEventListener('click',()=>{cfg.slateTab=id;save();setupSlate(panel,content);});
+                nav.append(b);
+            }
+        }
+        for (const group of groups) group.classList.toggle('aio-slate-hidden',group.dataset.slateTab!==cfg.slateTab);
+        if (root) {
+            root.classList.toggle('aio-slate-hidden',!['automation','binds'].includes(cfg.slateTab));
+            for (const group of root.children) group.classList.toggle('aio-slate-hidden',cfg.slateTab==='binds' && group.dataset.aioGroup!=='Atalhos personalizados');
+        }
+        for (const b of nav.children) {
+            const active=b.dataset.slateTarget===cfg.slateTab;
+            b.classList.toggle('aio-active',active); b.setAttribute('aria-pressed',String(active));
+        }
     }
     function setup() {
         const panel=get('pop-settings'); if (!panel) return;
         const content=panel.querySelector('.pop-settings-content') || panel;
         if (!get('aio-style')) {
             const style=document.createElement('style'); style.id='aio-style'; style.textContent=`
-            .aio-heading{display:block;width:100%;text-align:left;background:#363d32;color:white;border:2px solid #222;border-radius:6px;padding:8px 10px;font:inherit;font-weight:bold;cursor:pointer;margin:4px 0}
-            [data-aio-group].aio-collapsed > :not(.aio-heading),.aio-original-heading{display:none!important}
-            #aio-options{color:inherit;margin-top:8px;display:block;width:100%}
-            .aio-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 10px}
-            .aio-bind{font:inherit;background:#4b5543;color:white;border:1px solid #20251d;border-radius:5px;padding:5px 12px;cursor:pointer}
-            #aio-status{font-size:.85em;opacity:.8;padding:0 10px 8px}
+            #pop-settings.aio-slate-panel{--sl-bg:#29333b;--sl-fg:#e3e9ec;--sl-accent:#92b5c7;--sl-line:#47545d;background:var(--sl-bg)!important;color:var(--sl-fg)!important;border:1px solid var(--sl-line)!important;border-radius:5px!important;box-shadow:none!important;text-shadow:none!important;font-family:system-ui,Arial,sans-serif!important;max-width:96vw;box-sizing:border-box}
+            #pop-settings .aio-slate-content,#pop-settings.aio-slate-content{position:relative!important;display:block!important;box-sizing:border-box;width:min(600px,94vw);max-width:100%;min-height:290px;padding:58px 18px 18px 150px!important;background:var(--sl-bg)!important;color:var(--sl-fg)!important;overflow:auto;max-height:80vh;font:13px/1.45 system-ui,Arial,sans-serif!important;text-align:left!important}
+            #pop-settings #aio-slate-top{position:absolute;top:15px;left:18px;right:18px;display:flex;align-items:center;justify-content:space-between;font-size:16px;letter-spacing:.3px}
+            #pop-settings #aio-slate-top button{border:0;background:transparent;color:var(--sl-fg);font:22px/1 system-ui;cursor:pointer;padding:2px 6px}
+            #pop-settings #aio-slate-nav{position:absolute;top:58px;left:18px;width:116px;display:flex;flex-direction:column;gap:4px;padding-right:10px;border-right:1px solid var(--sl-line)}
+            #pop-settings #aio-slate-nav button{background:transparent;border:0;color:var(--sl-fg);font:12px/1.4 system-ui;text-align:left;padding:7px 8px;border-radius:3px;cursor:pointer;white-space:normal}
+            #pop-settings #aio-slate-nav button.aio-active{background:var(--sl-line);color:var(--sl-fg);font-weight:600}
+            #pop-settings .aio-heading{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;background:transparent;color:var(--sl-fg);border:0;border-top:1px solid var(--sl-line);border-radius:0;padding:9px 0;font:600 13px/1.4 system-ui;cursor:pointer;margin:0;text-shadow:none}
+            #pop-settings [data-aio-group].aio-collapsed > :not(.aio-heading),#pop-settings .aio-original-heading,#pop-settings .aio-slate-hidden{display:none!important}
+            #pop-settings #aio-options{color:inherit;margin:0;display:block;width:100%}
+            #pop-settings #aio-options section{margin:0 0 10px;padding:0;background:transparent}
+            #pop-settings .aio-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 3px;font:12px/1.4 system-ui;text-shadow:none}
+            #pop-settings .aio-bind{font:12px system-ui;background:transparent;color:var(--sl-fg);border:1px solid var(--sl-line);border-radius:3px;padding:4px 10px;cursor:pointer;min-width:36px}
+            #pop-settings #aio-status{font:11px/1.4 system-ui;color:var(--sl-accent);padding:3px 3px 9px}
+            #pop-settings #aio-options input[type=checkbox]{appearance:none!important;display:block;width:30px;height:16px;min-width:30px;border:1px solid var(--sl-line);border-radius:10px;position:relative;background:var(--sl-line);margin:0;cursor:pointer}
+            #pop-settings #aio-options input[type=checkbox]:after{content:'';position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:var(--sl-fg)}
+            #pop-settings #aio-options input[type=checkbox]:checked{background:var(--sl-accent);border-color:var(--sl-accent)}
+            #pop-settings #aio-options input[type=checkbox]:checked:after{left:16px;background:var(--sl-bg)}
+            #pop-settings select,#pop-settings input[type=range]{accent-color:var(--sl-accent)}
+            @media(max-width:480px){#pop-settings .aio-slate-content,#pop-settings.aio-slate-content{padding-left:112px!important}#pop-settings #aio-slate-nav{width:85px;left:12px;padding-right:5px}}
             `; (document.head||document.documentElement).append(style);
         }
         setupCategories(content);
         if (!get('aio-options')) {
             const root=document.createElement('div'); root.id='aio-options';
             const automation=document.createElement('section');
-            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><div id="aio-status"></div>';
+            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pausar perto de jogadores <input id="aio-pause-players" type="checkbox"></label><div id="aio-status"></div>';
             root.append(automation); collapseGroup(automation,'Automação');
-            automation.querySelector('input').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
+            automation.querySelector('#aio-pause-players').addEventListener('change',e=>{cfg.pauseForPlayers=e.target.checked;save();syncUI();});
+            automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
             const binds=document.createElement('section'); root.append(binds);
             for (const [field,label] of Object.entries(bindings)) {
                 const row=document.createElement('div'); row.className='aio-row'; row.append(document.createTextNode(label));
@@ -258,7 +339,7 @@
             }
             collapseGroup(binds,'Atalhos personalizados'); content.append(root); syncUI();
         }
-        restoreNative();
+        setupSlate(panel,content); restoreNative();
     }
     function initialize() {
         setup();
