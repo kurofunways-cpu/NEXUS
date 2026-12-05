@@ -1,0 +1,19 @@
+{
+  "format": "logger-public-summary/1",
+  "exported": "2026-12-05T07:31:14.090Z",
+  "records": 20,
+  "inbound": 12,
+  "outbound": 7,
+  "socketsOpened": 0,
+  "socketsClosed": 0,
+  "actions": {
+    "Dano": 0,
+    "Cura": 0,
+    "Comprar chapeu": 0,
+    "Equipar chapeu": 0,
+    "Trocar servidor": 0,
+    "Movimento": 0,
+    "Ataque": 0,
+    "Outro": 0
+  }
+}
