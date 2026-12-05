@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.1.3
+// @version      3.1.4
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -13,7 +13,7 @@
 (() => {
     'use strict';
     const KEY = 'SploopAIO.v3';
-    const POWERMILL = 19, MILL_SLOT = 5, SPREAD = 80 * Math.PI / 180;
+    const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
@@ -30,7 +30,8 @@
     let myId = null, nearby = null, lastPlayerTick = 0, playerDirections = [];
     let playerArrows = new Map(), clearSince = null, hadPlayers = false;
     let heldItem = null, manualSelection = null, snapshot = 0, lastPlacedSnapshot = -1;
-    let aim = null, wood = null, stone = null, attacking = false, autoAttacking = false;
+    let aim = null, serverAim = null, wood = null, stone = null, attacking = false, autoAttacking = false;
+    let millJob = null, retryAt = 0;
     let opened = false, gearStyle = null, capture = null;
     const moveKeys = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
     const stop = () => { keys.clear(); movement = 0; };
@@ -43,7 +44,7 @@
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
         myId = null; nearby = null; lastPlayerTick = 0; alive = false; power = false;
         wood = stone = null; heldItem = null; manualSelection = null; snapshot = 0; lastPlacedSnapshot = -1;
-        aim = null; attacking = autoAttacking = false; stop();
+        aim = serverAim = null; millJob = null; retryAt = 0; attacking = autoAttacking = false; stop();
     }
     function bind(socket) {
         if (bound.has(socket)) return;
@@ -80,7 +81,7 @@
         for (let i = 1; i + 18 < p.length; i += 19) {
             if (p[i] !== 0) continue;
             const id = p[i+2] | (p[i+3] << 8);
-            const pos = { x: p[i+4] | (p[i+5] << 8), y: p[i+6] | (p[i+7] << 8), item: p[i+10] };
+            const pos = { x: p[i+4] | (p[i+5] << 8), y: p[i+6] | (p[i+7] << 8), item: p[i+10], angle: p[i+9] };
             if (p[i+8] & 2 || p[i+13] === 0) {
                 if (id === self) own = null;
                 else others.delete(id);
@@ -96,7 +97,7 @@
             directions.push({ id, angle: Math.atan2(dy,dx), distance: Math.hypot(dx,dy) });
         }
         directions.sort((a,b)=>a.distance-b.distance || a.id-b.id);
-        return { count: others.size, directions, item: own.item };
+        return { count: others.size, directions, item: own.item, angle: own.angle };
     }
     function renderPlayerArrow() {
         const show = cfg.showPlayerArrow && alive && playerDirections.length &&
@@ -142,7 +143,7 @@
             if (now-lastPlayerTick>1000) clearSince=null;
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
-            lastPlayerTick=now; heldItem=scan?.item ?? null; snapshot++;
+            lastPlayerTick=now; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
             // A manual selection is not overridden until a subsequent server snapshot.
             if (manualSelection && snapshot>manualSelection.snapshot) manualSelection=null;
             renderPlayerArrow(); syncUI(); autoMill(); }
@@ -156,6 +157,10 @@
     WebSocket.prototype.send = function(data) {
         bind(this);
         const p = bytes(data);
+        if (p && this === ws && millJob) {
+            if ((p[0]===0 || p[0]===2) && p.length===2) cancelMill(false);
+            else if (p[0]===19 || p[0]===9 || p[0]===23 || p[0]===15 || (p[0]===6 && p[1]===0)) cancelMill(true);
+        }
         const result = originalSend.call(this,data);
         if (p && this === ws) {
             if (p[0] === 14 && p.length === 2) {
@@ -177,29 +182,71 @@
         return document.hidden || editing() || opened ||
             ['homepage','pop-ui','hat-menu','clan-menu','chat-wrapper'].some(id => visible(get(id)));
     }
-    function autoMill() {
-        if (!cfg.autoPowerMill || !alive || !power || blocked() || playersBlocked() || attacking || autoAttacking || manualSelection || heldItem === null || lastPlacedSnapshot === snapshot || performance.now()-lastPlayerTick>1000 || ws?.readyState !== 1) return;
-        const x = Number(!!(movement & 8)) - Number(!!(movement & 4));
-        const y = Number(!!(movement & 2)) - Number(!!(movement & 1));
-        if (!x && !y) return;
-        const available = wood === null || stone === null ? 3 : Math.min(3,Math.floor(wood/100),Math.floor(stone/50));
-        if (available < 1) return;
-        const back = Math.atan2(-y,-x);
-        // Use the server-reported item ID, not a guessed primary/secondary slot.
-        const restoreItem=heldItem;
-        lastPlacedSnapshot=snapshot;
-        try {
-            for (const offset of [0,-SPREAD,SPREAD].slice(0,available)) {
-                const angle = Math.atan2(Math.sin(back+offset),Math.cos(back+offset));
-                const a = Math.round(65535*(angle+Math.PI)/(2*Math.PI));
-                send(0,MILL_SLOT); send(19,a&255,(a>>8)&255); send(18);
-            }
-        } finally {
-            send(2,restoreItem);
-            if (aim) send(13,...aim);
-        }
+    // Angle-based placement, with server-confirmed selection before each action.
+    // References: Sploop.io Socket API (Murka007) and Dsync / singlePlace.
+    function cancelMill(restore=true) {
+        const job=millJob;
+        millJob=null;
+        if (!job || !alive || ws?.readyState!==1) return;
+        send(18);
+        if (restore && job.restore!==POWERMILL) send(2,job.restore);
+        const originalAim=aim||job.aim;
+        if (originalAim) send(13,...originalAim);
     }
-    function pause() { stop(); window.dispatchEvent(new Event('blur')); }
+    function canMill() {
+        return cfg.autoPowerMill && alive && power && !blocked() && !playersBlocked() &&
+            !attacking && !autoAttacking && !manualSelection && heldItem!==null &&
+            performance.now()-lastPlayerTick<=1000 && ws?.readyState===1 && !!movement;
+    }
+    function autoMill() {
+        if (!canMill()) { if (millJob) cancelMill(!manualSelection); return; }
+        const x=Number(!!(movement&8))-Number(!!(movement&4));
+        const y=Number(!!(movement&2))-Number(!!(movement&1));
+        if (!x&&!y) { cancelMill(); return; }
+        if (lastPlacedSnapshot===snapshot) return;
+        const now=performance.now();
+        const available=wood===null||stone===null ? 0 : Math.min(3,Math.floor(wood/100),Math.floor(stone/50));
+        if (available<1) { cancelMill(); return; }
+        if (!millJob) {
+            if (now<retryAt || !(aim||serverAim)) return;
+            millJob={restore:heldItem,aim:(aim||serverAim).slice(),index:0,total:available,requested:snapshot,at:now};
+            send(18);
+            if (heldItem!==POWERMILL) {
+                send(2,POWERMILL);
+                lastPlacedSnapshot=snapshot;
+                return;
+            }
+        }
+        const job=millJob;
+        if (heldItem!==POWERMILL) {
+            // If selection fails, never send a hit to the equipped weapon.
+            if (now-job.at>500) { cancelMill(); retryAt=now+500; return; }
+            if (job.requested!==snapshot) {
+                job.requested=snapshot;
+                send(18); send(2,POWERMILL);
+            }
+            lastPlacedSnapshot=snapshot;
+            return;
+        }
+        if (job.index>=job.total) { cancelMill(); return; }
+        lastPlacedSnapshot=snapshot;
+        const back=Math.atan2(-y,-x);
+        const target=back+[0,-SPREAD,SPREAD][job.index];
+        const angle=Math.atan2(Math.sin(target),Math.cos(target));
+        const a=Math.round(65535*(angle+Math.PI)/(2*Math.PI));
+        // No cursor movement or aim-to-target packet is sent.
+        try {
+            send(18);
+            send(19,a&255,(a>>8)&255);
+        } finally {
+            send(18);
+            send(13,...(aim||job.aim));
+        }
+        job.index++;
+        job.at=now; job.requested=snapshot;
+        if (job.index>=job.total) cancelMill();
+    }
+    function pause() { stop(); cancelMill(); window.dispatchEvent(new Event('blur')); }
     function toggleSettings() {
         const popup = get('pop-ui'), panel = get('pop-settings');
         if (!popup || !panel || visible(get('pop-progress-loss'))) return;
@@ -225,7 +272,7 @@
             if (gear && gearStyle) [gear.style.display,gear.style.pointerEvents] = gearStyle;
         }
     }
-    function toggleMill() { cfg.autoPowerMill = !cfg.autoPowerMill; save(); syncUI(); if (cfg.autoPowerMill) autoMill(); }
+    function toggleMill() { cfg.autoPowerMill = !cfg.autoPowerMill; save(); if (!cfg.autoPowerMill) cancelMill(); syncUI(); if (cfg.autoPowerMill) autoMill(); }
     const bindings = { menuKey:'Menu principal', settingsKey:'Configurações', millKey:'Auto PowerMill' };
     const actions = { menuKey:toggleMenu, settingsKey:toggleSettings, millKey:toggleMill };
     function keyLabel(code) { return code.replace(/^Key/,'').replace(/^Digit/,''); }
@@ -474,6 +521,6 @@
         }
     }
     // Refresh only the visual overlay between packets; placement remains tick-driven.
-    setInterval(()=>{renderPlayerArrow();syncServerLock();},100);
+    setInterval(()=>{renderPlayerArrow();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
     if(document.readyState==='complete') initialize(); else window.addEventListener('load',initialize,{once:true});
 })();
