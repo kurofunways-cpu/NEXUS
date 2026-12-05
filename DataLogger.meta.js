@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop Data Logger V2.0
 // @namespace    kuro.original.sessionlogger
-// @version      2.0.1
+// @version      2.1.0
 // @updateURL    https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/DataLogger.meta.js
 // @downloadURL  https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/DataLogger.user.js
 // @description  Registro local de sessoes WebSocket e marcadores manuais para testes autorizados.
