@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop Data Logger V2.0
 // @namespace    kuro.original.sessionlogger
-// @version      2.0.1
+// @version      2.1.0
 // @updateURL    https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/DataLogger.meta.js
 // @downloadURL  https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/DataLogger.user.js
 // @description  Registro local de sessoes WebSocket e marcadores manuais para testes autorizados.
@@ -130,7 +130,7 @@
         <style>
         *{box-sizing:border-box} .panel{width:274px;background:#141821f2;border:2px solid #536174;border-radius:10px;padding:12px;color:#eef3f8;font:12px/1.5 system-ui,sans-serif;box-shadow:0 6px 24px #0006} .title{font-weight:800;font-size:15px;display:flex;justify-content:space-between;align-items:center} .row{display:flex;gap:5px;margin:6px 0;flex-wrap:wrap} button{cursor:pointer;background:#293344;color:white;border:1px solid #536174;border-radius:5px;padding:5px 8px;font:inherit} button:hover{background:#3a4b64} button:disabled{opacity:.45;cursor:default} label{display:block;color:#cad2dc;margin:7px 0} select{max-width:100%;background:#293344;color:white;border:1px solid #536174;padding:5px;border-radius:5px} #info{white-space:pre-line;color:#b9c9d9} #status{font-weight:bold} small{display:block;color:#b9c9d9;line-height:1.35} [hidden]{display:none!important}
         </style>
-        <div class="panel"><div class="title">DATA LOGGER V2 <button id="min" title="Minimizar">−</button></div>
+        <div class="panel"><div class="title">DATA LOGGER V2.1 <button id="min" title="Minimizar">−</button></div>
         <div id="status"></div><div id="body">
         <div id="info"></div>
         <label><input id="raw" type="checkbox"> Capturar binarios (opcional)</label>
@@ -141,7 +141,27 @@
         </div></div>`;
         document.body.appendChild(host);
         const $ = id => root.getElementById(id);
+        const actionNames = ['Dano','Cura','Comprar chapeu','Equipar chapeu','Trocar servidor','Movimento','Ataque','Outro'];
+        let scannedEvents = null, cursor = 0, opened = 0, closed = 0, actions = {}, previousSummary = '';
+        function publishSummary() {
+            if (scannedEvents !== events) {
+                scannedEvents = events; cursor = opened = closed = 0;
+                actions = Object.fromEntries(actionNames.map(name => [name, 0]));
+            }
+            while (cursor < events.length) {
+                const row = events[cursor++];
+                if (row.kind === 'socket-open') opened++;
+                if (row.kind === 'socket-close') closed++;
+                if (row.kind === 'mark' && actionNames.includes(row.label)) actions[row.label]++;
+            }
+            const value = JSON.stringify({format:'logger-summary/1',records:events.length,inbound,outbound,socketsOpened:opened,socketsClosed:closed,actions});
+            if (value !== previousSummary) {
+                host.setAttribute('data-kuro-logger-summary',value);
+                previousSummary = value;
+            }
+        }
         refresh = () => {
+            publishSummary();
             $('status').textContent = active ? '● GRAVANDO' : '● ' + reason;
             $('status').style.color = active ? '#51e6a3' : '#f7b76b';
             root.querySelector('.panel').style.borderColor = active ? '#51e6a3' : '#536174';
