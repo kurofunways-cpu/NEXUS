@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.1.2
+// @version      3.1.3
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -18,7 +18,7 @@
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...stored, collapsed: stored.collapsed || {},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -230,6 +230,57 @@
     const actions = { menuKey:toggleMenu, settingsKey:toggleSettings, millKey:toggleMill };
     function keyLabel(code) { return code.replace(/^Key/,'').replace(/^Digit/,''); }
     function consume(e) { e.preventDefault(); e.stopImmediatePropagation(); }
+
+    // Server protection: require a fresh, intentional Shift + left click.
+    // The native YES action remains intact; NO and close are never intercepted.
+    let serverGesture = null;
+    function validServerGesture(event, gesture, button, now) {
+        return !!gesture && gesture.button === button && event.isTrusted &&
+            event.shiftKey && event.button === 0 && now-gesture.at <= 1500;
+    }
+    function syncServerLock() {
+        const warning=get('pop-progress-loss'), yes=get('change-server');
+        if (!warning || !yes || !warning.contains(yes)) return;
+        let hint=get('aio-server-lock-hint');
+        if (!hint) {
+            hint=document.createElement('div'); hint.id='aio-server-lock-hint';
+            hint.textContent='NEXUS · Segure SHIFT e clique em YES para trocar.';
+            hint.style.cssText='font:600 12px/1.4 system-ui,Arial,sans-serif;color:#e3e9ec;background:#29333b;border:1px solid #47545d;border-radius:4px;padding:5px 8px;margin:6px auto 0;max-width:95%;text-align:center;pointer-events:none;text-shadow:none;';
+            warning.append(hint);
+        }
+        hint.hidden=!cfg.serverLock;
+        if (cfg.serverLock) yes.setAttribute('title','Segure SHIFT e clique para confirmar');
+        else if (yes.getAttribute('title')==='Segure SHIFT e clique para confirmar') yes.removeAttribute('title');
+        if (!visible(warning)) serverGesture=null;
+    }
+    function guardServer(e) {
+        if (!cfg.serverLock) { serverGesture=null; return; }
+        const target=e.target instanceof Element?e.target.closest('#change-server'):null;
+        const warning=get('pop-progress-loss');
+        if (e.type==='pointerdown') {
+            serverGesture=null;
+            if (target && visible(warning) && warning.contains(target) && e.isTrusted && e.shiftKey && e.button===0)
+                serverGesture={button:target,at:performance.now()};
+        }
+        if (!target || !warning || !warning.contains(target)) return;
+        if (e.type==='click') {
+            const allowed=visible(warning) && validServerGesture(e,serverGesture,target,performance.now());
+            serverGesture=null;
+            if (allowed) return;
+        } else if (validServerGesture(e,serverGesture,target,performance.now())) return;
+        consume(e);
+    }
+    for (const type of ['pointerdown','pointerup','mousedown','mouseup','click','dblclick','auxclick','touchstart','touchend']) {
+        window.addEventListener(type,guardServer,{capture:true,passive:false});
+    }
+    window.addEventListener('pointercancel',()=>{serverGesture=null;},true);
+    window.addEventListener('blur',()=>{serverGesture=null;},true);
+    document.addEventListener('visibilitychange',()=>{serverGesture=null;});
+    window.addEventListener('keyup',e=>{if(e.key==='Shift')serverGesture=null;},true);
+    window.addEventListener('keydown',e=>{
+        if (!cfg.serverLock || !['Enter',' '].includes(e.key)) return;
+        if (e.target instanceof Element && e.target.closest('#change-server')) consume(e);
+    },true);
     window.addEventListener('keydown', e => {
         if (capture) {
             consume(e); if (e.repeat) return;
@@ -316,6 +367,7 @@
         const check=root.querySelector('#aio-power'); if (check) check.checked=cfg.autoPowerMill;
         const pauseCheck=root.querySelector('#aio-pause-players'); if (pauseCheck) pauseCheck.checked=cfg.pauseForPlayers;
         const arrowCheck=root.querySelector('#aio-player-arrow-toggle'); if (arrowCheck) arrowCheck.checked=cfg.showPlayerArrow;
+        const lockCheck=root.querySelector('#aio-server-lock'); if (lockCheck) lockCheck.checked=cfg.serverLock;
         const state=!cfg.autoPowerMill?'Desativado':!alive?'Aguardando partida':!power?'Aguardando upgrade PowerMill':cfg.pauseForPlayers && nearby>0?'Pausado · '+nearby+' jogador(es) próximo(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Pausado · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Aguardando detecção de jogadores':(attacking||autoAttacking)?'Pausado · ataque em curso':'Pronto para colocar';
         setText(root.querySelector('#aio-status'),state);
         root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Pressione uma tecla':keyLabel(cfg[b.dataset.aioBind])));
@@ -396,10 +448,11 @@
         if (!get('aio-options')) {
             const root=document.createElement('div'); root.id='aio-options';
             const automation=document.createElement('section');
-            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pausar perto de jogadores <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Seta de jogadores <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div>';
+            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pausar perto de jogadores <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Seta de jogadores <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Trava de troca de servidor <input id="aio-server-lock" type="checkbox"></label><div style="font:11px system-ui;color:#92b5c7;padding:2px 3px 8px">Shift + clique em YES para confirmar.</div>';
             root.append(automation); collapseGroup(automation,'Automação');
             automation.querySelector('#aio-pause-players').addEventListener('change',e=>{cfg.pauseForPlayers=e.target.checked;save();syncUI();});
             automation.querySelector('#aio-player-arrow-toggle').addEventListener('change',e=>{cfg.showPlayerArrow=e.target.checked;save();renderPlayerArrow();syncUI();});
+            automation.querySelector('#aio-server-lock').addEventListener('change',e=>{cfg.serverLock=e.target.checked;serverGesture=null;save();syncServerLock();syncUI();});
             automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
             const binds=document.createElement('section'); root.append(binds);
             for (const [field,label] of Object.entries(bindings)) {
@@ -421,6 +474,6 @@
         }
     }
     // Refresh only the visual overlay between packets; placement remains tick-driven.
-    setInterval(renderPlayerArrow, 100);
+    setInterval(()=>{renderPlayerArrow();syncServerLock();},100);
     if(document.readyState==='complete') initialize(); else window.addEventListener('load',initialize,{once:true});
 })();
