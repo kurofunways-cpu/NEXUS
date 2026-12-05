@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.1.1
+// @version      3.1.2
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -27,9 +27,10 @@
     const editing = () => document.activeElement?.matches('input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]');
     const keys = new Set();
     let ws = null, alive = false, power = false, movement = 0;
-    let myId = null, nearby = null, lastPlayerTick = 0, nearestAngle = null;
-    let playerArrow = null;
-    let weapon = 0, aim = null, wood = null, stone = null, attacking = false;
+    let myId = null, nearby = null, lastPlayerTick = 0, playerDirections = [];
+    let playerArrows = new Map(), clearSince = null, hadPlayers = false;
+    let heldItem = null, manualSelection = null, snapshot = 0, lastPlacedSnapshot = -1;
+    let aim = null, wood = null, stone = null, attacking = false, autoAttacking = false;
     let opened = false, gearStyle = null, capture = null;
     const moveKeys = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
     const stop = () => { keys.clear(); movement = 0; };
@@ -37,7 +38,13 @@
     const bound = new WeakSet();
     const bytes = data => data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer,data.byteOffset,data.byteLength) : null;
     function send(...data) { if (ws?.readyState === 1) originalSend.call(ws, new Uint8Array(data)); }
-    function resetLife() { nearestAngle = null; if (playerArrow) playerArrow.hidden = true; myId = null; nearby = null; lastPlayerTick = 0; alive = false; power = false; wood = stone = null; weapon = 0; aim = null; attacking = false; stop(); }
+    function resetLife() {
+        for (const arrow of playerArrows.values()) arrow.remove();
+        playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
+        myId = null; nearby = null; lastPlayerTick = 0; alive = false; power = false;
+        wood = stone = null; heldItem = null; manualSelection = null; snapshot = 0; lastPlacedSnapshot = -1;
+        aim = null; attacking = autoAttacking = false; stop();
+    }
     function bind(socket) {
         if (bound.has(socket)) return;
         bound.add(socket);
@@ -73,7 +80,7 @@
         for (let i = 1; i + 18 < p.length; i += 19) {
             if (p[i] !== 0) continue;
             const id = p[i+2] | (p[i+3] << 8);
-            const pos = { x: p[i+4] | (p[i+5] << 8), y: p[i+6] | (p[i+7] << 8) };
+            const pos = { x: p[i+4] | (p[i+5] << 8), y: p[i+6] | (p[i+7] << 8), item: p[i+10] };
             if (p[i+8] & 2 || p[i+13] === 0) {
                 if (id === self) own = null;
                 else others.delete(id);
@@ -83,40 +90,62 @@
             else others.set(id, pos);
         }
         if (!own) return null;
-        let angle = null, best = Infinity;
-        for (const pos of others.values()) {
+        const directions = [];
+        for (const [id,pos] of others) {
             const dx = pos.x - own.x, dy = pos.y - own.y;
-            const distance = dx*dx + dy*dy;
-            if (distance > 0 && distance < best) {
-                best = distance; angle = Math.atan2(dy, dx);
-            }
+            directions.push({ id, angle: Math.atan2(dy,dx), distance: Math.hypot(dx,dy) });
         }
-        return { count: others.size, angle };
+        directions.sort((a,b)=>a.distance-b.distance || a.id-b.id);
+        return { count: others.size, directions, item: own.item };
     }
     function renderPlayerArrow() {
-        const show = cfg.showPlayerArrow && alive && nearestAngle !== null &&
+        const show = cfg.showPlayerArrow && alive && playerDirections.length &&
             performance.now() - lastPlayerTick <= 1000 && !blocked();
-        if (!show) { if (playerArrow) playerArrow.hidden = true; return; }
+        if (!show) { for (const arrow of playerArrows.values()) arrow.hidden = true; return; }
         if (!document.body) return;
-        if (!playerArrow) {
-            playerArrow = document.createElement('div');
-            playerArrow.id = 'aio-player-arrow';
-            playerArrow.setAttribute('aria-hidden', 'true');
-            playerArrow.style.cssText = 'position:fixed;left:50%;top:50%;width:18px;height:18px;pointer-events:none;z-index:9999;filter:drop-shadow(0 1px 2px #17242c);';
-            playerArrow.innerHTML = '<svg width="18" height="18" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg"><path d="M4 3 L13 9 L4 15" fill="none" stroke="#92b5c7" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-            document.body.append(playerArrow);
+        const active = new Set(), positioned = [];
+        for (const target of playerDirections) {
+            active.add(target.id);
+            let arrow = playerArrows.get(target.id);
+            if (!arrow) {
+                arrow = document.createElement('div');
+                arrow.className = 'aio-player-arrow';
+                arrow.setAttribute('aria-hidden', 'true');
+                arrow.style.cssText = 'position:fixed;left:50%;top:50%;width:18px;height:18px;pointer-events:none;z-index:9999;filter:drop-shadow(0 1px 2px #17242c);';
+                arrow.innerHTML = '<svg width="18" height="18" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg"><path d="M4 3 L13 9 L4 15" fill="none" stroke="#92b5c7" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+                document.body.append(arrow); playerArrows.set(target.id,arrow);
+            }
+            let radius = 72;
+            while (positioned.some(p=>Math.hypot(p.x-radius*Math.cos(target.angle),p.y-radius*Math.sin(target.angle))<19)) radius += 20;
+            positioned.push({x:radius*Math.cos(target.angle),y:radius*Math.sin(target.angle)});
+            arrow.hidden = false;
+            arrow.style.transform = 'translate(-50%, -50%) rotate(' + target.angle + 'rad) translateX('+radius+'px)';
         }
-        playerArrow.hidden = false;
-        playerArrow.style.transform = 'translate(-50%, -50%) rotate(' + nearestAngle + 'rad) translateX(72px)';
+        for (const [id,arrow] of playerArrows) if (!active.has(id)) { arrow.remove(); playerArrows.delete(id); }
+    }
+    function clearState(count, now, prior) {
+        if (count === null) return {hadPlayers:prior.hadPlayers,clearSince:null};
+        if (count > 0) return {hadPlayers:true,clearSince:null};
+        return {hadPlayers:prior.hadPlayers,clearSince:prior.clearSince ?? now};
+    }
+    function waitingAfterPlayers(now=performance.now()) {
+        return hadPlayers && (clearSince === null || now-clearSince < 2000);
     }
     function playersBlocked() {
-        return cfg.pauseForPlayers && (nearby === null || performance.now() - lastPlayerTick > 1000 || nearby > 0);
+        return cfg.pauseForPlayers && (nearby === null || performance.now() - lastPlayerTick > 1000 || nearby > 0 || waitingAfterPlayers());
     }
     function handleBinary(p) {
         if (p[0] === 8 && p.length >= 17) {
             const v = new DataView(p.buffer,p.byteOffset,p.byteLength);
             wood = v.getUint32(9,true); stone = v.getUint32(13,true);
-        } else if (p[0] === 20) { const scan = scanPlayers(p, myId); nearby = scan?.count ?? null; nearestAngle = scan?.angle ?? null; lastPlayerTick = performance.now(); renderPlayerArrow(); syncUI(); autoMill(); }
+        } else if (p[0] === 20) { const scan = scanPlayers(p,myId), now=performance.now();
+            if (now-lastPlayerTick>1000) clearSince=null;
+            nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
+            ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
+            lastPlayerTick=now; heldItem=scan?.item ?? null; snapshot++;
+            // A manual selection is not overridden until a subsequent server snapshot.
+            if (manualSelection && snapshot>manualSelection.snapshot) manualSelection=null;
+            renderPlayerArrow(); syncUI(); autoMill(); }
     }
     window.WebSocket = new Proxy(window.WebSocket, {
         construct(target,args,newTarget) {
@@ -134,10 +163,11 @@
                 if (p[1] === 14) power = false;
                 syncUI(); if (power) queueMicrotask(autoMill);
             }
-            if (p[0] === 0 && p[1] <= 1) weapon = p[1];
+            if ((p[0] === 0 || p[0] === 2) && p.length === 2) manualSelection = {snapshot};
             if (p[0] === 13 && p.length === 3) aim = [p[1],p[2]];
-            if (p[0] === 19) attacking = true;
-            if (p[0] === 18) attacking = false;
+            if (p[0] === 19 || p[0] === 9) attacking = true;
+            if (p[0] === 18 || p[0] === 8) attacking = false;
+            if (p[0] === 23) autoAttacking = p.length>1 ? !!p[1] : !autoAttacking;
             if (p[0] === 6 && p.length === 2) { movement = p[1] & 15; if (movement) queueMicrotask(autoMill); }
             if (p[0] === 15) stop();
         }
@@ -148,20 +178,26 @@
             ['homepage','pop-ui','hat-menu','clan-menu','chat-wrapper'].some(id => visible(get(id)));
     }
     function autoMill() {
-        if (!cfg.autoPowerMill || !alive || !power || blocked() || playersBlocked() || attacking || ws?.readyState !== 1) return;
+        if (!cfg.autoPowerMill || !alive || !power || blocked() || playersBlocked() || attacking || autoAttacking || manualSelection || heldItem === null || lastPlacedSnapshot === snapshot || performance.now()-lastPlayerTick>1000 || ws?.readyState !== 1) return;
         const x = Number(!!(movement & 8)) - Number(!!(movement & 4));
         const y = Number(!!(movement & 2)) - Number(!!(movement & 1));
         if (!x && !y) return;
         const available = wood === null || stone === null ? 3 : Math.min(3,Math.floor(wood/100),Math.floor(stone/50));
         if (available < 1) return;
         const back = Math.atan2(-y,-x);
-        // Slot 5 is only selected after the PowerMill upgrade has been observed.
-        for (const offset of [0,-SPREAD,SPREAD].slice(0,available)) {
-            const angle = Math.atan2(Math.sin(back+offset),Math.cos(back+offset));
-            const a = Math.round(65535*(angle+Math.PI)/(2*Math.PI));
-            send(0,MILL_SLOT); send(19,a&255,(a>>8)&255); send(18); send(0,weapon);
+        // Use the server-reported item ID, not a guessed primary/secondary slot.
+        const restoreItem=heldItem;
+        lastPlacedSnapshot=snapshot;
+        try {
+            for (const offset of [0,-SPREAD,SPREAD].slice(0,available)) {
+                const angle = Math.atan2(Math.sin(back+offset),Math.cos(back+offset));
+                const a = Math.round(65535*(angle+Math.PI)/(2*Math.PI));
+                send(0,MILL_SLOT); send(19,a&255,(a>>8)&255); send(18);
+            }
+        } finally {
+            send(2,restoreItem);
+            if (aim) send(13,...aim);
         }
-        if (aim) send(13,...aim);
     }
     function pause() { stop(); window.dispatchEvent(new Event('blur')); }
     function toggleSettings() {
@@ -280,7 +316,7 @@
         const check=root.querySelector('#aio-power'); if (check) check.checked=cfg.autoPowerMill;
         const pauseCheck=root.querySelector('#aio-pause-players'); if (pauseCheck) pauseCheck.checked=cfg.pauseForPlayers;
         const arrowCheck=root.querySelector('#aio-player-arrow-toggle'); if (arrowCheck) arrowCheck.checked=cfg.showPlayerArrow;
-        const state=!cfg.autoPowerMill?'Desativado':!alive?'Aguardando partida':!power?'Aguardando upgrade PowerMill':cfg.pauseForPlayers && nearby>0?'Pausado · '+nearby+' jogador(es) próximo(s)':playersBlocked()?'Aguardando detecção de jogadores':'Pronto para colocar';
+        const state=!cfg.autoPowerMill?'Desativado':!alive?'Aguardando partida':!power?'Aguardando upgrade PowerMill':cfg.pauseForPlayers && nearby>0?'Pausado · '+nearby+' jogador(es) próximo(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Pausado · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Aguardando detecção de jogadores':(attacking||autoAttacking)?'Pausado · ataque em curso':'Pronto para colocar';
         setText(root.querySelector('#aio-status'),state);
         root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Pressione uma tecla':keyLabel(cfg[b.dataset.aioBind])));
     }
