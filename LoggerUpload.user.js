@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop Logger | GitHub Upload
 // @namespace    kuro.original.sessionlogger.upload
-// @version      1.0.0
+// @version      1.1.0
 // @description  Upload voluntario de estatisticas agregadas do Data Logger ao NEXUS.
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -26,7 +26,7 @@
     const host = document.createElement('div');
     host.style.cssText = 'position:fixed;top:15px;right:15px;z-index:2147483647';
     const root = host.attachShadow({mode:'closed'});
-    root.innerHTML = '<style>div{background:#141821;color:#eee;border:1px solid #536174;border-radius:8px;padding:10px;font:12px system-ui;width:210px}button{margin:5px 3px 0 0;padding:5px;background:#293344;color:white;border:1px solid #536174;border-radius:4px}small{display:block;color:#bbc6d5}</style><div><b>GITHUB UPLOAD</b><p id="state"></p><small id="last"></small><small>PUBLICO: somente contadores. Sem pacotes brutos.</small><button id="toggle">ON/OFF</button><button id="send">UPLOAD NOW</button></div>';
+    root.innerHTML = '<style>div{background:#141821;color:#eee;border:1px solid #536174;border-radius:8px;padding:10px;font:12px system-ui;width:210px}button{margin:5px 3px 0 0;padding:5px;background:#293344;color:white;border:1px solid #536174;border-radius:4px}small{display:block;color:#bbc6d5}</style><div><b>GITHUB UPLOAD</b><p id="state"></p><small id="last"></small><small>PUBLICO: marcadores manuais e contagens. Sem pacotes brutos.</small><button id="toggle">ON/OFF</button><button id="send">UPLOAD NOW</button></div>';
     document.body.appendChild(host);
     const $ = id => root.getElementById(id);
     function render() {
@@ -50,6 +50,7 @@
     function toggle() {
         if (enabled) return disable();
         if (!GM_getValue('token','')) { status = 'Configure o token pelo menu Tampermonkey'; render(); return; }
+        if (!window.confirm('Enviar ao repositorio PUBLICO NEXUS os contadores e a linha do tempo de marcadores manuais? Nenhum pacote bruto sera enviado.')) return;
         enabled = true; status = 'Aguardando estatisticas'; render();
     }
     function number(x) { return Number.isSafeInteger(x) && x >= 0 && x <= 30000 ? x : 0; }
@@ -58,12 +59,20 @@
         if (!node) return null;
         let x;
         try { x = JSON.parse(node.getAttribute('data-kuro-logger-summary')); } catch { return null; }
-        if (!x || x.format !== 'logger-summary/1') return null;
+        if (!x || !['logger-summary/1','logger-summary/2'].includes(x.format)) return null;
         const actions = {};
         for (const name of actionNames) actions[name] = number(x.actions?.[name]);
-        // Never forward arbitrary strings, identifiers, packet bodies, URLs or headers.
+        const seconds = n => Number.isSafeInteger(n) && n >= 0 && n <= 604800 ? n : null;
+        const timeline = (Array.isArray(x.timeline) ? x.timeline.slice(-200) : [])
+            .filter(r => r && actionNames.includes(r.label) && seconds(r.sec) !== null)
+            .map(r => ({sec:seconds(r.sec),label:r.label,inbound:number(r.inbound),outbound:number(r.outbound)}));
+        const buckets = (Array.isArray(x.buckets) ? x.buckets.slice(-120) : [])
+            .filter(r => r && seconds(r.sec) !== null && r.sec % 5 === 0)
+            .map(r => ({sec:seconds(r.sec),inbound:number(r.inbound),outbound:number(r.outbound)}));
+        // Only fixed labels and bounded integer counters. No payloads, URLs, identifiers or headers.
         return { records:number(x.records), inbound:number(x.inbound), outbound:number(x.outbound),
-            socketsOpened:number(x.socketsOpened), socketsClosed:number(x.socketsClosed), actions };
+            socketsOpened:number(x.socketsOpened), socketsClosed:number(x.socketsClosed), actions,
+            timeline,buckets,omittedMarkers:number(x.omittedMarkers) };
     }
     function request(token, path, body) {
         return new Promise((resolve,reject) => GM_xmlhttpRequest({
@@ -75,7 +84,8 @@
         }));
     }
     async function upload() {
-        if (!enabled || busy || Date.now()-lastAttempt < 60000) return;
+        if (!enabled || busy) return;
+        if (Date.now()-lastAttempt < 60000) { status = 'Aguarde intervalo de 60 s'; render(); return; }
         const summary = readSummary();
         if (!summary || !summary.records) { status = 'Sem registros: inicie o Data Logger'; render(); return; }
         const signature = JSON.stringify(summary);
@@ -85,7 +95,7 @@
         busy = true; lastAttempt = Date.now(); status = 'Enviando'; render();
         const timestamp = new Date().toISOString();
         const id = timestamp.replace(/[:.]/g,'-')+'-'+Array.from(crypto.getRandomValues(new Uint32Array(2)),n=>n.toString(16)).join('');
-        const payload = JSON.stringify({format:'logger-public-summary/1',exported:timestamp,...summary},null,2);
+        const payload = JSON.stringify({format:'logger-public-summary/2',exported:timestamp,...summary},null,2);
         try {
             await request(token,timestamp.slice(0,10)+'/'+id+'.json',{message:'Add aggregate logger statistics',branch:'main',content:btoa(payload)});
             lastSignature = signature; lastUpload = new Date().toLocaleTimeString(); status = 'Enviado';
