@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.0.1
+// @version      3.0.2
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -26,16 +26,16 @@
     const visible = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
     const editing = () => document.activeElement?.matches('input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]');
     const keys = new Set();
-    let ws = null, alive = false, power = false, choosing = false;
+    let ws = null, alive = false, power = false, movement = 0;
     let weapon = 0, aim = null, wood = null, stone = null, attacking = false;
     let opened = false, gearStyle = null, capture = null;
     const moveKeys = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
-    const stop = () => keys.clear();
+    const stop = () => { keys.clear(); movement = 0; };
     const originalSend = WebSocket.prototype.send;
     const bound = new WeakSet();
     const bytes = data => data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer,data.byteOffset,data.byteLength) : null;
     function send(...data) { if (ws?.readyState === 1) originalSend.call(ws, new Uint8Array(data)); }
-    function resetLife() { alive = false; power = false; choosing = false; wood = stone = null; weapon = 0; aim = null; attacking = false; stop(); }
+    function resetLife() { alive = false; power = false; wood = stone = null; weapon = 0; aim = null; attacking = false; stop(); }
     function bind(socket) {
         if (bound.has(socket)) return;
         bound.add(socket);
@@ -47,7 +47,7 @@
                     ws = socket; resetLife(); alive = true;
                     power = m[4].includes(POWERMILL); opened = false; syncUI();
                 } else if (socket === ws && m[0] === 14) {
-                    choosing = true; stop(); syncUI();
+                    // Available upgrades are not a modal: do not pause movement or placement.
                 } else if (socket === ws && m[0] === 19) {
                     resetLife(); opened = false; syncUI();
                 }
@@ -82,25 +82,25 @@
             if (p[0] === 14 && p.length === 2) {
                 if (p[1] === POWERMILL) power = true;
                 if (p[1] === 14) power = false;
-                choosing = false; stop(); syncUI();
+                syncUI(); if (power) queueMicrotask(autoMill);
             }
             if (p[0] === 0 && p[1] <= 1) weapon = p[1];
             if (p[0] === 13 && p.length === 3) aim = [p[1],p[2]];
             if (p[0] === 19) attacking = true;
             if (p[0] === 18) attacking = false;
-            if ((p[0] === 6 && p[1] === 0) || p[0] === 15) stop();
+            if (p[0] === 6 && p.length === 2) { movement = p[1] & 15; if (movement) queueMicrotask(autoMill); }
+            if (p[0] === 15) stop();
         }
         return result;
     };
     function blocked() {
-        return document.hidden || editing() || choosing || opened ||
+        return document.hidden || editing() || opened ||
             ['homepage','pop-ui','hat-menu','clan-menu','chat-wrapper'].some(id => visible(get(id)));
     }
     function autoMill() {
         if (!cfg.autoPowerMill || !alive || !power || blocked() || attacking || ws?.readyState !== 1) return;
-        const pressed = (a,b) => keys.has(a) || keys.has(b);
-        const x = Number(pressed('KeyD','ArrowRight')) - Number(pressed('KeyA','ArrowLeft'));
-        const y = Number(pressed('KeyS','ArrowDown')) - Number(pressed('KeyW','ArrowUp'));
+        const x = Number(!!(movement & 8)) - Number(!!(movement & 4));
+        const y = Number(!!(movement & 2)) - Number(!!(movement & 1));
         if (!x && !y) return;
         const available = wood === null || stone === null ? 3 : Math.min(3,Math.floor(wood/100),Math.floor(stone/50));
         if (available < 1) return;
@@ -169,7 +169,7 @@
     window.addEventListener('keyup', e => keys.delete(e.code),true);
     window.addEventListener('blur',stop);
     document.addEventListener('visibilitychange',stop);
-    document.addEventListener('focusin',stop);
+    document.addEventListener('focusin',()=>{ if (editing()) stop(); });
     document.addEventListener('click', e => {
         if (!(e.target instanceof Element)) return;
         if (e.target.closest('#change-server')) stop();
@@ -227,7 +227,7 @@
     function syncUI() {
         const root=get('aio-options'); if (!root) return;
         const check=root.querySelector('#aio-power'); if (check) check.checked=cfg.autoPowerMill;
-        const status=root.querySelector('#aio-status'); if (status) status.textContent=!cfg.autoPowerMill?'Desativado':!alive?'Aguardando partida':!power?'Aguardando upgrade PowerMill':choosing?'Pausado: escolha de item':'Ativado';
+        const status=root.querySelector('#aio-status'); if (status) status.textContent=!cfg.autoPowerMill?'Desativado':!alive?'Aguardando partida':!power?'Aguardando upgrade PowerMill':'Ativado';
         root.querySelectorAll('[data-aio-bind]').forEach(b=>{b.textContent=capture===b.dataset.aioBind?'Pressione uma tecla':keyLabel(cfg[b.dataset.aioBind]);});
     }
     function setup() {
