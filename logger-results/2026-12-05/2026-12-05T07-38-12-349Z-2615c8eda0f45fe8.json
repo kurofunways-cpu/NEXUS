@@ -1,0 +1,66 @@
+{
+  "format": "logger-public-summary/2",
+  "exported": "2026-12-05T07:38:12.349Z",
+  "records": 417,
+  "inbound": 251,
+  "outbound": 159,
+  "socketsOpened": 0,
+  "socketsClosed": 0,
+  "actions": {
+    "Dano": 2,
+    "Cura": 0,
+    "Comprar chapeu": 0,
+    "Equipar chapeu": 0,
+    "Trocar servidor": 0,
+    "Movimento": 0,
+    "Ataque": 0,
+    "Outro": 0
+  },
+  "timeline": [
+    {
+      "sec": 114,
+      "label": "Dano",
+      "inbound": 140,
+      "outbound": 79
+    },
+    {
+      "sec": 121,
+      "label": "Dano",
+      "inbound": 223,
+      "outbound": 142
+    }
+  ],
+  "buckets": [
+    {
+      "sec": 0,
+      "inbound": 59,
+      "outbound": 39
+    },
+    {
+      "sec": 5,
+      "inbound": 31,
+      "outbound": 16
+    },
+    {
+      "sec": 105,
+      "inbound": 4,
+      "outbound": 5
+    },
+    {
+      "sec": 110,
+      "inbound": 49,
+      "outbound": 19
+    },
+    {
+      "sec": 115,
+      "inbound": 61,
+      "outbound": 49
+    },
+    {
+      "sec": 120,
+      "inbound": 47,
+      "outbound": 31
+    }
+  ],
+  "omittedMarkers": 0
+}
