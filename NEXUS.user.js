@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.5.9
+// @version      3.6.0
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1101,7 +1101,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.5.9',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.6.0',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
@@ -1141,8 +1141,31 @@
         showRanking: ['#nav-ranking'],
         showQuests: ['#nav-quests','#nav-quest','#nav-missions'],
         showLogo: ['#logo'],
-        showExtras: ['#shop-io-games','#google_play','#landscape','#nav-discord','#discord-button','#nav-craft','#craft-link','#account-info','#account-container','#user-info','#top-wrap-right']
+        showExtras: ['#landscape','#nav-discord','#discord-button','#nav-craft','#craft-link','#account-info','#account-container','#user-info','#top-wrap-right']
     };
+    const shortcutNames={'nav-game':'Game','nav-profile':'Profile','nav-shop':'Shop','nav-skins':'Skins','nav-ranking':'Ranking','nav-quests':'Quests','nav-quest':'Quests','nav-missions':'Missions'};
+    function setupHomeShortcuts(onHome){
+        const root=document.documentElement;
+        if(!root)return;
+        if(!get('aio-shortcut-style')){
+            const style=document.createElement('style');style.id='aio-shortcut-style';style.textContent="\nhtml.aio-shortcuts-slate .aio-native-shortcut{position:relative!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;flex:0 1 auto!important;box-sizing:border-box!important;width:auto!important;min-width:76px!important;max-width:180px!important;height:38px!important;min-height:38px!important;padding:0 14px!important;margin:3px!important;overflow:hidden!important;background:#35424a!important;border:1px solid #53636c!important;border-radius:8px!important;box-shadow:none!important;text-shadow:none!important;font:0/1 system-ui,Arial,sans-serif!important;color:transparent!important;cursor:pointer!important;vertical-align:middle!important}\nhtml.aio-shortcuts-slate .aio-native-shortcut > *{opacity:0!important}\nhtml.aio-shortcuts-slate .aio-native-shortcut::after{content:attr(data-aio-shortcut);position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;color:#e8eef0;font:650 13px/1 system-ui,Arial,sans-serif;letter-spacing:.1px}\nhtml.aio-shortcuts-slate .aio-native-shortcut:hover{background:#40545c!important;border-color:#92b5c7!important}\nhtml.aio-shortcuts-slate .aio-native-shortcut:focus-visible{outline:2px solid #92b5c7!important;outline-offset:2px}\nhtml.aio-shortcuts-slate .aio-native-shortcut:is(.active,.selected,[aria-selected=true],[aria-current=page]){background:#40545c!important;border-color:#92b5c7!important}\nhtml.aio-shortcuts-slate .aio-native-shortcut-row{display:flex!important;align-items:center!important;justify-content:center!important;flex-wrap:wrap!important;gap:4px!important;max-width:94vw!important}\nhtml.aio-shortcuts-slate.aio-clean-home #nav-game,\nhtml.aio-shortcuts-slate.aio-hide-showProfile #nav-profile,\nhtml.aio-shortcuts-slate.aio-hide-showShop #nav-shop,\nhtml.aio-shortcuts-slate.aio-hide-showSkins #nav-skins,\nhtml.aio-shortcuts-slate.aio-hide-showRanking #nav-ranking,\nhtml.aio-shortcuts-slate.aio-hide-showQuests :is(#nav-quests,#nav-quest,#nav-missions,.aio-quest-nav){display:none!important}\n";
+            (document.head||root).append(style);
+        }
+        root.classList.toggle('aio-shortcuts-slate',!!cfg.homeTheme&&!!cfg.cleanMenu&&onHome);
+        if(!cfg.homeTheme||!cfg.cleanMenu||!onHome)return;
+        const nodes=Object.entries(shortcutNames).map(([id,name])=>{
+            const el=get(id);if(!el)return null;
+            if(el.dataset.aioShortcut!==name)el.dataset.aioShortcut=name;
+            el.classList.add('aio-native-shortcut');
+            return el;
+        }).filter(Boolean);
+        // Reflow only a verified native navigation row, never the main menu.
+        const parents=new Set(nodes.map(el=>el.parentElement).filter(Boolean));
+        for(const parent of parents){
+            const children=[...parent.children];
+            if(children.length>=2&&children.every(el=>nodes.includes(el)))parent.classList.add('aio-native-shortcut-row');
+        }
+    }
     function setupCleanMenu(){
         const root=document.documentElement;
         if(!root)return;
@@ -1150,7 +1173,7 @@
             const style=document.createElement('style');style.id='aio-clean-menu-style';
             style.textContent=[
                 'html.aio-clean-menu #homepage :is(#cross-promo,#bottom-wrap,#game-left-content-main,#game-right-content-main,#game-bottom-content,#left-content,#right-content,#shop-io-games,#google_play){display:none!important}',
-                'html.aio-clean-menu #nav-game{display:none!important}',
+                'html.aio-clean-home #nav-game{display:none!important}',
                 'html.aio-clean-menu #homepage #game-content{justify-content:center!important}',
                 'html.aio-clean-menu #homepage #main-content{width:auto!important}',
                 'html.aio-clean-menu #homepage .background-img-play{display:none!important}',
@@ -1165,7 +1188,13 @@
         // Keep account and navigation accessible outside the homepage when in other screens.
         const home=get('homepage');
         const onHome=!!home&&visible(home);
-        for(const field of Object.keys(homeVisibility))root.classList.toggle('aio-hide-'+field,!!cfg.cleanMenu&&onHome&&!cfg[field]);
+        const play=get('play');
+        const onMain=onHome&&(!play||visible(play));
+        root.classList.toggle('aio-clean-home',!!cfg.cleanMenu&&onMain);
+        // Keep native navigation and the return-to-game control accessible
+        // inside Shop, Profile, Skins and Ranking.
+        for(const field of Object.keys(homeVisibility))root.classList.toggle('aio-hide-'+field,!!cfg.cleanMenu&&onMain&&!cfg[field]);
+        setupHomeShortcuts(onHome);
         // Some builds use a different ID for the quest tab. Detect an exact label
         // only among native navigation elements, not the shop or other page content.
         if(home){
@@ -1540,6 +1569,11 @@
         const themeCheck=root.querySelector('#aio-home-theme-toggle'); if(themeCheck)themeCheck.checked=cfg.homeTheme;
         const gameThemeCheck=root.querySelector('#aio-game-theme-toggle'); if(gameThemeCheck)gameThemeCheck.checked=cfg.gameTheme;
         for(const [id,field] of [["aio-clean-menu","cleanMenu"],["aio-show-profile","showProfile"],["aio-show-shop","showShop"],["aio-show-skins","showSkins"],["aio-show-ranking","showRanking"],["aio-show-quests","showQuests"],["aio-show-logo","showLogo"],["aio-show-extras","showExtras"]]){const input=root.querySelector('#'+id);if(input)input.checked=!!cfg[field];}
+        const shortcutGroup=root.querySelector('[data-clean-dependent]');
+        if(shortcutGroup){
+            shortcutGroup.classList.toggle('aio-appearance-disabled',!cfg.cleanMenu);
+            for(const input of shortcutGroup.querySelectorAll('input'))input.disabled=!cfg.cleanMenu;
+        }
         const liveCheck=root.querySelector('#aio-live-servers-toggle'); if(liveCheck)liveCheck.checked=cfg.liveServers;
         const preferCheck=root.querySelector('#aio-prefer-frankfurt'); if(preferCheck)preferCheck.checked=cfg.preferFrankfurt;
         const state=!cfg.autoPowerMill?'Disabled':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':millCount===MILL_LIMIT?'PowerMill limit reached (8/8)':restoreFault?'Paused · select a weapon manually':manualSelection||performance.now()<manualUntil?'Paused · manual selection':millFailures>=3?'Paused · no placement confirmation':batchPending?'Waiting for placement confirmation':performance.now()<retryAt?'Paused · placement retry':'Ready to place';
@@ -1616,6 +1650,35 @@
             #pop-settings #aio-options input[type=checkbox]:checked{background:var(--sl-accent);border-color:var(--sl-accent)}
             #pop-settings #aio-options input[type=checkbox]:checked:after{left:16px;background:var(--sl-bg)}
             #pop-settings select,#pop-settings input[type=range]{accent-color:var(--sl-accent)}
+
+            #pop-settings.aio-slate-panel{border-radius:12px!important;box-shadow:0 12px 32px #0004!important}
+            #pop-settings #aio-slate-nav button{border-radius:6px;padding:8px 9px}
+            #pop-settings #aio-slate-nav button.aio-active{background:#40545c;color:#e8eef0;box-shadow:inset 2px 0 #92b5c7}
+            #pop-settings .aio-appearance-section > .aio-heading{border-top:0;font-size:17px;padding:2px 0 12px;letter-spacing:.1px}
+            #pop-settings .aio-appearance-card{background:#303c44;border:1px solid #47545d;border-radius:9px;padding:11px 12px 3px;margin:0 0 10px}
+            #pop-settings .aio-appearance-title{font:650 13px/1.35 system-ui;color:#e8eef0}
+            #pop-settings .aio-appearance-desc{font:11px/1.4 system-ui;color:#aab8bf;margin:3px 0 8px}
+            #pop-settings .aio-appearance-row{padding:9px 0;border-top:1px solid #45535b;gap:10px;cursor:pointer}
+            #pop-settings .aio-appearance-copy{min-width:0;display:flex;flex-direction:column;gap:3px}
+            #pop-settings .aio-appearance-copy strong{font:550 12px/1.35 system-ui;color:#e3e9ec}
+            #pop-settings .aio-appearance-copy small{font:11px/1.3 system-ui;color:#aab8bf}
+            #pop-settings .aio-appearance-row:has(input:checked) .aio-appearance-copy strong{color:#d5eaf1}
+            #pop-settings .aio-toggle-wrap{display:flex;align-items:center;gap:6px;flex-shrink:0}
+            #pop-settings #aio-options input[type=checkbox]{width:34px;height:20px;min-width:34px;border-radius:12px;box-sizing:border-box;background:#46535c;border-color:#596a73}
+            #pop-settings #aio-options input[type=checkbox]:after{top:3px;left:3px;width:12px;height:12px;background:#aab8bf}
+            #pop-settings #aio-options input[type=checkbox]:checked{background:#92b5c7;border-color:#92b5c7}
+            #pop-settings #aio-options input[type=checkbox]:checked:after{left:17px;background:#29333b}
+            #pop-settings #aio-options input[type=checkbox]:focus-visible{outline:2px solid #e8eef0;outline-offset:3px}
+            #pop-settings .aio-switch-state{display:inline-flex;justify-content:center;align-items:center;min-width:29px;font:650 9px/1.3 system-ui;letter-spacing:.5px;color:#aab8bf}
+            #pop-settings .aio-switch-state::before{content:'OFF'}
+            #pop-settings input:checked + .aio-switch-state{color:#b4d7e5}
+            #pop-settings input:checked + .aio-switch-state::before{content:'ON'}
+            #pop-settings .aio-appearance-disabled .aio-appearance-row{opacity:.48;cursor:default}
+            #pop-settings .aio-appearance-disabled input{cursor:not-allowed!important}
+            #pop-settings .aio-appearance-note{font:11px/1.45 system-ui;color:#aab8bf;margin:8px 2px 12px}
+            #pop-settings .aio-appearance-diagnostic{padding:9px 2px;border-top:1px solid #47545d;font-size:11px;color:#aab8bf}
+            #pop-settings .aio-appearance-diagnostic button{border-radius:6px;background:#35424a}
+            @media(max-width:480px){#pop-settings .aio-appearance-card{padding:8px 7px 2px}#pop-settings .aio-appearance-copy small{display:none}#pop-settings .aio-toggle-wrap{gap:3px}#pop-settings .aio-switch-state{min-width:22px;font-size:8px}}
             @media(max-width:480px){#pop-settings .aio-slate-content,#pop-settings.aio-slate-content{padding-left:112px!important}#pop-settings #aio-slate-nav{width:85px;left:12px;padding-right:5px}}
             `; (document.head||document.documentElement).append(style);
         }
@@ -1632,11 +1695,12 @@
             automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
             automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
             const appearance=document.createElement('section');
-            appearance.innerHTML="<label class=\"aio-row\">NEXUS main menu theme <input id=\"aio-home-theme-toggle\" type=\"checkbox\"></label><label class=\"aio-row\">In-game Slate theme <input id=\"aio-game-theme-toggle\" type=\"checkbox\"></label><label class=\"aio-row\">Clean main menu (hide promotions and clutter) <input id=\"aio-clean-menu\" type=\"checkbox\"></label><label class=\"aio-row\">Show Profile <input id=\"aio-show-profile\" type=\"checkbox\"></label><label class=\"aio-row\">Show Shop <input id=\"aio-show-shop\" type=\"checkbox\"></label><label class=\"aio-row\">Show Skins <input id=\"aio-show-skins\" type=\"checkbox\"></label><label class=\"aio-row\">Show Ranking <input id=\"aio-show-ranking\" type=\"checkbox\"></label><label class=\"aio-row\">Show Quests <input id=\"aio-show-quests\" type=\"checkbox\"></label><label class=\"aio-row\">Show game logo <input id=\"aio-show-logo\" type=\"checkbox\"></label><label class=\"aio-row\">Show account and extra shortcuts <input id=\"aio-show-extras\" type=\"checkbox\"></label><div style=\"font:11px system-ui;color:#92b5c7;padding:4px 3px 8px\">Clean menu hides promotional areas. Enable individual shortcuts to restore them. Turn off Clean main menu to restore the native layout.</div>";
-            const diagnosticRow=document.createElement('div');diagnosticRow.className='aio-row';
+            appearance.className='aio-appearance-section';
+            appearance.innerHTML="<div class=\"aio-appearance-card\"><div class=\"aio-appearance-title\">Theme</div><div class=\"aio-appearance-desc\">Choose where the Slate style is applied.</div><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Main menu theme</strong><small>Slate styling for the home screen.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-home-theme-toggle\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>In-game theme</strong><small>Slate styling for the game HUD and menus.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-game-theme-toggle\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label></div><div class=\"aio-appearance-card\"><div class=\"aio-appearance-title\">Clean menu</div><div class=\"aio-appearance-desc\">Remove promotions and choose which native shortcuts stay visible.</div><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Clean main menu</strong><small>Hide promotions and visual clutter.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-clean-menu\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label></div><div class=\"aio-appearance-card\" data-clean-dependent=\"true\"><div class=\"aio-appearance-title\">Visible shortcuts</div><div class=\"aio-appearance-desc\">Enable only the shortcuts you need.</div><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Profile</strong><small>Account and player profile.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-show-profile\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Shop</strong><small>Open the native shop.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-show-shop\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Skins</strong><small>Manage your cosmetic items.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-show-skins\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Ranking</strong><small>Open the leaderboard.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-show-ranking\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Quests</strong><small>Open missions when available.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-show-quests\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Game logo</strong><small>Show the original Sploop.io logo.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-show-logo\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Account and extras</strong><small>Show account details and extra native shortcuts.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-show-extras\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label></div><p class=\"aio-appearance-note\">Changes are saved automatically. Turn off Clean main menu to restore the native layout.</p>";
+            const diagnosticRow=document.createElement('div');diagnosticRow.className='aio-row aio-appearance-diagnostic';
             const diagnosticBtn=document.createElement('button');diagnosticBtn.type='button';diagnosticBtn.className='aio-bind';diagnosticBtn.textContent='Copy HUD diagnostics';
             diagnosticBtn.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(hudDiagnostics());diagnosticBtn.textContent='Copied';}catch{const area=document.createElement('textarea');area.value=hudDiagnostics();area.readOnly=true;area.style.cssText='width:100%;height:130px;';diagnosticRow.after(area);area.select();}});
-            diagnosticRow.append(diagnosticBtn);appearance.append(diagnosticRow);
+            diagnosticRow.append(document.createTextNode('Troubleshooting'),diagnosticBtn);appearance.append(diagnosticRow);
             root.append(appearance); collapseGroup(appearance,'Appearance');
             for(const [id,field] of [["aio-home-theme-toggle","homeTheme"],["aio-game-theme-toggle","gameTheme"],["aio-clean-menu","cleanMenu"],["aio-show-profile","showProfile"],["aio-show-shop","showShop"],["aio-show-skins","showSkins"],["aio-show-ranking","showRanking"],["aio-show-quests","showQuests"],["aio-show-logo","showLogo"],["aio-show-extras","showExtras"]]){
                 appearance.querySelector('#'+id).addEventListener('change',e=>{cfg[field]=e.target.checked;save();setupGameTheme();setupHomeTheme();syncServerLock();renderServerList();syncUI();});
