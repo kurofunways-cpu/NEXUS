@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.5.4
+// @version      3.5.5
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -492,7 +492,7 @@
     // Only restyle screen-aligned UI-sized panels and named UI assets.
     // Never change draw coordinates, gameplay data, input, or world textures.
     let hudPlaying=false;
-    const hudStats={calls:0,rectangles:0,images:0,text:0,zones:{},assets:new Set(),canvases:new Set(),styles:new Set(),contexts:new Set(),spritePanels:0,path2D:0,resourcePanels:0,cachedPanels:0,unmatched:new Set()};
+    const hudStats={calls:0,rectangles:0,images:0,text:0,zones:{},assets:new Set(),canvases:new Set(),styles:new Set(),contexts:new Set(),spritePanels:0,path2D:0,resourcePanels:0,cachedPanels:0,textSprites:0,unmatched:new Set()};
     function updateHudVisibility(){
         const home=get('homepage');
         hudPlaying=!!home&&(home.style.display==='none'||getComputedStyle(home).display==='none');
@@ -511,6 +511,18 @@
         if(/^ui_/.test(name)||/\/img\/ui\//.test(path))return 'ui';
         return null;
     }
+    function hudTextKind(text,b,W,H){
+        if(!b)return null;
+        const label=String(text).trim(),center=Math.abs(b.x+b.w/2-W/2);
+        if(/^\d+(?:[.,]\d+)?\s*ms$/i.test(label)&&b.x<.18*W&&b.y<.14*H)return 'ping';
+        if(/^AGE\s*[: ]?\s*\d+$/i.test(label)&&b.y>.62*H&&center<.21*W)return 'age';
+        if(/^CHOOSE\s+ITEM$/i.test(label)&&b.y<.36*H&&center<.22*W)return 'choose';
+        if((/^(?:you\s+(?:have\s+)?(?:killed|eliminated|defeated|slain)\b)/i.test(label)||
+            /\b(?:boss|fallen\s+knight|mammoth|dragon|golden\s+cow)\b.*\b(?:spawn(?:ed|s|ing)?|respawn(?:ed|s|ing)?|slain|killed|defeated|dead|appeared|alive|fallen|returned)\b/i.test(label)||
+            /\b(?:spawn(?:ed|s|ing)?|respawn(?:ed|s|ing)?|slain|killed|defeated|dead|appeared|returned)\b.*\b(?:boss|fallen\s+knight|mammoth|dragon|golden\s+cow)\b/i.test(label)||
+            /^(?:new|next)\s+boss\b/i.test(label))&&center<.34*W&&b.y<.62*H)return 'notice';
+        return null;
+    }
     function hudZone(b,W,H){
         if(!b||W<=0||H<=0)return null;
         const {x,y,w,h}=b, right=x+w, bottom=y+h;
@@ -524,8 +536,9 @@
         if(x>=0&&right<=.20*H&&y>=H-.20*H&&nw>=.014&&nw<=.065&&nh>=.014&&nh<=.065&&nw/nh>.75&&nw/nh<1.3)return 'mapCell';
         if((y>=.70*H||y<=.12*H)&&x>=W*.035&&right<=W*.965&&nw>=.028&&nw<=.16&&nh>=.028&&nh<=.16&&nw/nh>.72&&nw/nh<1.38)return y<=.12*H?'upgrade':'slot';
         if(y>=.68*H&&bottom<=H-.035*H&&nw>=.12&&nw<=.70&&nh>=.004&&nh<=.042&&Math.abs(x+w/2-W/2)<.06*W)return 'xp';
-        // Hover cards are rectangular, not square, and sit next to the item rows.
-        if((y<=.25*H||y>=.53*H)&&x>=W*.02&&right<=W*.98&&nw>=.12&&nw<=.52&&nh>=.065&&nh<=.25&&nw/nh>=1.05&&nw/nh<=4.2)return 'tooltip';
+        if(y<=.25*H&&Math.abs(x+w/2-W/2)<.15*W&&nw>=.18&&nw<=1.05&&nh>=.018&&nh<=.11&&nw/nh>=3)return 'notice';
+        // Item hover cards can extend beyond the inventory row and screen edges.
+        if((y<=.37*H||y>=.43*H)&&x>=-.01*W&&right<=1.015*W&&nw>=.08&&nw<=.72&&nh>=.045&&nh<=.28&&nw/nh>=.85&&nw/nh<=6)return 'tooltip';
         return null;
     }
     function hudAssetZone(kind,b,W,H){
@@ -568,14 +581,15 @@
             if(!stroke&&olive&&max<120)return '#35424a';
             return null;
         }
-        if(zone==='tooltip'){
+        if(zone==='tooltip'||zone==='notice'){
             // Only the native brown hover-card palette; don't recolor arbitrary world shapes.
             if(r>g+4&&g>=b-5&&r-b>=7&&r-b<=80&&max>=40&&max<=155)return stroke?'#4c5a62':'#29333b';
+            if(zone==='notice'&&(neutral||olive)&&max<=140)return '#29333b';
             return null;
         }
         if(zone==='xp'){
             // Preserve the actual progress width and separate fill from its track.
-            if(r>g*1.12&&r>b*1.12&&max<170)return '#35424a';
+            if(r>g*1.09&&r>b*1.09&&max<170)return '#35424a';
             if(r>=150&&g>=90&&b<r*.8)return '#e9a365';
             if((neutral||olive)&&max<145)return stroke?'#4c5a62':'#35424a';
             if(g>r*1.15&&g>b*1.15&&max>120)return '#92b5c7';
@@ -594,6 +608,24 @@
         const orig={};
         for(const name of ['clearRect','beginPath','rect','roundRect','moveTo','lineTo','quadraticCurveTo','bezierCurveTo','arcTo','arc','ellipse','closePath','fill','stroke','fillRect','strokeRect','drawImage','fillText','strokeText'])if(typeof proto[name]==='function')orig[name]=proto[name];
         const paths=new WeakMap(), frames=new WeakMap(), assets=new WeakMap(), pathObjects=new WeakMap();
+        const spriteRecords=new WeakMap(), spriteCopies=new WeakMap();
+        let spriteSerial=0;
+        function smallSource(c){return c&&c.id!=='game-canvas'&&c.width>0&&c.height>0&&c.width<=1600&&c.height<=500&&c.width*c.height<=250000;}
+        function spriteRecord(ctx){
+            const c=ctx.canvas;if(!smallSource(c))return null;
+            let rec=spriteRecords.get(c);
+            if(!rec||rec.w!==c.width||rec.h!==c.height){rec={w:c.width,h:c.height,revision:++spriteSerial,draws:[],mixed:false};spriteRecords.set(c,rec);}
+            return rec;
+        }
+        function markSprite(ctx){const rec=spriteRecord(ctx);if(rec){rec.mixed=true;rec.revision=++spriteSerial;}}
+        function recordText(ctx,name,text,x,y,rest){
+            const rec=spriteRecord(ctx);if(!rec)return;
+            rec.revision=++spriteSerial;
+            if(rec.draws.length>=24){rec.mixed=true;return;}
+            const font=ctx.font,transform=ctx.getTransform();
+            if(typeof text!=='string'&&typeof text!=='number'){rec.mixed=true;return;}
+            rec.draws.push({name,text:String(text),x,y,rest,font,transform,align:ctx.textAlign,baseline:ctx.textBaseline,fill:ctx.fillStyle,stroke:ctx.strokeStyle,width:ctx.lineWidth,alpha:ctx.globalAlpha,direction:ctx.direction,join:ctx.lineJoin});
+        }
         const active=ctx=>{
             if(!cfg.gameTheme||!hudPlaying||ctx.canvas?.id!=='game-canvas')return false;
             hudStats.calls++;
@@ -608,7 +640,7 @@
         const box=(ctx,x,y,w,h)=>hudBounds(ctx.getTransform(),x,y,w,h);
         const zoneFor=(ctx,b)=>hudZone(b,ctx.canvas.width,ctx.canvas.height);
         const remember=(ctx,z,b)=>{
-            if(z==='leaderboard'||z==='minimap'||z==='resource'||z==='toolbar'||z==='slot'||z==='xp'||z==='upgrade'||z==='tooltip'||z==='mapCell'){
+            if(z==='leaderboard'||z==='minimap'||z==='resource'||z==='toolbar'||z==='slot'||z==='xp'||z==='upgrade'||z==='tooltip'||z==='mapCell'||z==='notice'){
                 const regions=frame(ctx).regions;
                 if(regions.length<64)regions.push({zone:z,...b});
             }
@@ -630,6 +662,8 @@
                 return orig[name].apply(ctx,args);
             }finally{ctx[key]=old;ctx.globalAlpha=alpha;}
         };
+        const originalPut=proto.putImageData;
+        if(typeof originalPut==='function')proto.putImageData=function(...args){markSprite(this);return originalPut.apply(this,args);};
         const nativeGetContext=window.HTMLCanvasElement?.prototype?.getContext;
         if(nativeGetContext)window.HTMLCanvasElement.prototype.getContext=function(type,...args){
             const result=nativeGetContext.call(this,type,...args);
@@ -637,6 +671,10 @@
             return result;
         };
         if(orig.clearRect)proto.clearRect=function(...args){
+            const c=this.canvas;if(smallSource(c)){
+                const [x,y,w,h]=args;
+                if(x<=0&&y<=0&&x+w>=c.width&&y+h>=c.height)spriteRecords.delete(c);else markSprite(this);
+            }
             if(active(this))frames.delete(this);
             return orig.clearRect.apply(this,args);
         };
@@ -665,7 +703,7 @@
                 if(Math.abs(end-start)>=Math.PI*2-1e-5){p.invalid=true;return;}
                 span=(span%(Math.PI*2)+Math.PI*2)%(Math.PI*2);
                 // Only short arcs used for rounded corners, not entities or circles.
-                if(span>Math.PI*.55+1e-4||++p.arcs>4){p.invalid=true;return;}
+                if(span>Math.PI+1e-4||++p.arcs>4){p.invalid=true;return;}
                 const at=t=>p.points.push([x+r*Math.cos(t),y+r*Math.sin(t)]);
                 at(start);at(end);
                 for(let k=0;k<4;k++){
@@ -709,17 +747,19 @@
                 const a=p.points[0],b=p.points[1];
                 return box(ctx,Math.min(a[0],b[0]),a[1]-ctx.lineWidth/2,Math.abs(a[0]-b[0]),ctx.lineWidth);
             }
-            if((p.lines<2&&p.arcs!==4)||p.points.length<4||p.points.length>48)return null;
+            if((p.lines<2&&p.arcs!==4&&p.arcs!==2)||p.points.length<4||p.points.length>48)return null;
             let x=Infinity,y=Infinity,r=-Infinity,b=-Infinity;
             for(const [px,py] of p.points){x=Math.min(x,px);y=Math.min(y,py);r=Math.max(r,px);b=Math.max(b,py);}
             // Closed rounded rectangles have axis-aligned edges; other paths are left alone.
             const edges=p.points.filter(([px,py])=>Math.abs(px-x)<.01||Math.abs(px-r)<.01||Math.abs(py-y)<.01||Math.abs(py-b)<.01);
             if(edges.length<p.points.length*.6)return null;
+            if(p.arcs===2&&(r-x)/(b-y)<3)return null;
             return box(ctx,x,y,r-x,b-y);
         }
         for(const name of ['fill','stroke','fillRect','strokeRect']){
             if(!orig[name])continue;
             proto[name]=function(...args){
+                markSprite(this);
                 if(active(this)){
                     const direct=name.endsWith('Rect');
                     const object=!direct&&args[0]&&typeof args[0]==='object'?args[0]:null;
@@ -809,22 +849,60 @@
         // edge-aligned cached panels, once per source. Never sample the main
         // game canvas or a full-size world render. A muted, translucent backing
         // must be present on most of the outer edge before tinting is allowed.
+
+        // The native renderer caches labels on transparent canvases before blitting.
+        // Rebuild only recognized, single-label UI sprites, leaving the world font alone.
+        function textSprite(img,b,W,H){
+            const rec=spriteRecords.get(img);
+            if(!rec||rec.mixed||!rec.draws.length||rec.w!==img.width||rec.h!==img.height)return null;
+            const label=rec.draws[0].text;
+            if(rec.draws.some(d=>d.text!==label))return null;
+            const kind=hudTextKind(label,b,W,H);
+            if(!kind)return null;
+            const prev=spriteCopies.get(img);
+            if(prev?.revision===rec.revision&&prev.kind===kind)return prev.canvas;
+            try{
+                const c=document.createElement('canvas');c.width=img.width;c.height=img.height;
+                const ctx=c.getContext('2d');if(!ctx)return null;
+                // Replay the original positions, baseline and transform. Do not alter the value.
+                for(const d of rec.draws){
+                    const size=d.font.match(/\d+(?:\.\d+)?px/);if(!size)return null;
+                    ctx.setTransform(d.transform);
+                    ctx.font='600 '+size[0]+' system-ui, Arial, sans-serif';
+                    ctx.textAlign=d.align;ctx.textBaseline=d.baseline;ctx.direction=d.direction;
+                    ctx.globalAlpha=d.alpha;ctx.lineJoin=d.join;
+                    ctx.lineWidth=Math.min(d.width,Math.max(1,parseFloat(size[0])*.10));
+                    ctx.fillStyle=kind==='notice'?'#e9a365':'#e8eef0';ctx.strokeStyle='#222c33';
+                    orig[d.name].call(ctx,d.text,d.x,d.y,...d.rest);
+                }
+                spriteCopies.set(img,{revision:rec.revision,kind,canvas:c});hudStats.textSprites++;
+                return c;
+            }catch{return null;}
+        }
         const cachedHud=new WeakMap();
         function cachedPanel(img,zone){
-            if(!['leaderboard','toolbar','resource','slot','upgrade','tooltip','xp'].includes(zone))return null;
+            if(!['leaderboard','toolbar','resource','slot','upgrade','tooltip','xp','notice'].includes(zone))return null;
             if(!img||img.id==='game-canvas'||img===get('game-canvas')||img.src||img.currentSrc||typeof img.getContext!=='function')return null;
             const w=img.width,h=img.height;
             if(w<16||h<8||w>768||h>768||w*h>160000)return null;
             let info=cachedHud.get(img);
-            if(!info||info.w!==w||info.h!==h||info.zone!==zone)info={w,h,zone,result:null,at:0};
+            const revision=spriteRecords.get(img)?.revision;
+            if(!info||info.w!==w||info.h!==h||info.zone!==zone||info.revision!==revision)info={w,h,zone,revision,result:null,at:0};
             const now=performance.now();
             // The cached UI may change (e.g. leaderboard text); never reuse a
             // rendered copy across calls. Only cache negative classification briefly.
             if(info.at&&now-info.at<1000&&info.result===false)return null;
+            if(revision!==undefined&&info.result&&info.result!==false)return info.result;
             try{
                 const c=img.getContext('2d');if(!c)return null;
                 const raw=c.getImageData(0,0,w,h),d=raw.data;
-                const muted=(r,g,b,a)=>a>25&&a<250&&Math.max(r,g,b)<145&&Math.max(r,g,b)-Math.min(r,g,b)<65;
+                const muted=(r,g,b,a)=>{
+                    const max=Math.max(r,g,b),min=Math.min(r,g,b);
+                    const brown=r>g+4&&g>=b-5&&r-b>=7&&r-b<=80&&max>=40&&max<=155;
+                    if(zone==='tooltip'||zone==='notice')return a>25&&brown;
+                    if(zone==='xp')return a>25&&r>g*1.09&&r>b*1.09&&max<170;
+                    return a>25&&a<250&&max<145&&max-min<65;
+                };
                 let good=0,total=0;
                 for(let y=2;y<h-2;y+=Math.max(1,Math.floor(h/10)))for(let x=2;x<w-2;x+=Math.max(1,Math.floor(w/10))){
                     if(x>w*.2&&x<w*.8&&y>h*.2&&y<h*.8)continue;
@@ -835,14 +913,16 @@
                 const output=document.createElement('canvas');output.width=w;output.height=h;
                 for(let i=0;i<d.length;i+=4){
                     if(!muted(d[i],d[i+1],d[i+2],d[i+3]))continue;
-                    const shade=zone==='slot'||zone==='upgrade'?[53,66,74]:[34,44,51];
+                    const shade=['slot','upgrade','xp'].includes(zone)?[53,66,74]:[34,44,51];
                     d[i]=shade[0];d[i+1]=shade[1];d[i+2]=shade[2];d[i+3]=Math.max(d[i+3],210);
                 }
                 output.getContext('2d').putImageData(raw,0,0);hudStats.cachedPanels++;
+                if(revision!==undefined){info.result=output;info.at=now;cachedHud.set(img,info);}
                 return output;
             }catch{info.at=now;info.result=false;cachedHud.set(img,info);return null;}
         }
         if(orig.drawImage)proto.drawImage=function(img,...args){
+            markSprite(this);
             if(active(this)&&img){
                 const source=img.currentSrc||img.src||'',kind=hudAssetKind(source);
                 if(kind||(!source&&typeof img.getContext==='function')){
@@ -850,6 +930,7 @@
                     const d=args.length===8?args.slice(4):args.length===4?args:args.length===2?[...args,img.naturalWidth||img.width,img.naturalHeight||img.height]:null;
                     if(d){
                         const b=box(this,...d);
+                        if(!kind&&args.length!==8){const label=textSprite(img,b,this.canvas.width,this.canvas.height);if(label)return orig.drawImage.call(this,label,...args);}
                         const z=kind?hudAssetZone(kind,b,this.canvas.width,this.canvas.height):zoneFor(this,b);
                         if(z){
                             if(isItemAsset(source)&&['slot','upgrade'].includes(z))paintItemBacking(this,b,z);
@@ -866,28 +947,28 @@
         for(const name of ['fillText','strokeText']){
             if(!orig[name])continue;
             proto[name]=function(text,x,y,...rest){
+                recordText(this,name,text,x,y,rest);
                 if(active(this)&&(typeof text==='string'||typeof text==='number')&&String(text).length<=120){
                     const b=box(this,x,y,0,0),W=this.canvas.width,H=this.canvas.height;
                     if(b){
                         const label=String(text).trim();
                         const regions=frames.get(this)?.regions||[];
                         const inHud=regions.some(r=>b.x>=r.x-2&&b.x<=r.x+r.w+2&&b.y>=r.y-2&&b.y<=r.y+r.h+3);
-                        const age=/^AGE\s+\d+$/i.test(label)&&b.y>.66*H&&b.y<.96*H&&Math.abs(b.x-W/2)<.14*W;
+                        const semantic=hudTextKind(label,b,W,H),age=semantic==='age';
                         const numeric=/^\d[\d,.]*(?:[kmb])?$/i.test(label)&&b.x>W-.16*H&&(b.y>.67*H||b.y<.45*H);
-                        const choose=/^CHOOSE ITEM$/i.test(label)&&b.y<.34*H&&Math.abs(b.x-W/2)<.18*W;
-                        const ping=/^\d+\s*ms$/i.test(label)&&b.x<.15*W&&b.y<.12*H;
+                        const choose=semantic==='choose',ping=semantic==='ping',notice=semantic==='notice';
                         const grid=/^[A-D][1-4]$/.test(label)&&b.x<.20*H&&b.y>.78*H;
                         const kill=/^\d+$/.test(label)&&b.x>W-.16*H&&b.y>.20*H&&b.y<.55*H;
                         const score=/^\d[\d,.]*(?:[kmb])?$/i.test(label)&&b.x>W-.36*H&&b.y<.38*H;
-                        if(inHud||age||numeric||choose||ping||grid||kill||score){
+                        if(inHud||age||numeric||choose||ping||grid||kill||score||notice){
                             const font=this.font,stroke=this.strokeStyle,width=this.lineWidth,fill=this.fillStyle;
                             const size=font.match(/\d+(?:\.\d+)?px/);
                             if(size){
                                 hudStats.text++;
                                 try{
-                                    this.font='650 '+size[0]+' system-ui, Arial, sans-serif';
-                                    if(name==='strokeText'){this.strokeStyle='#222c33';this.lineWidth=Math.min(width,2.5);}
-                                    else if(age||choose||ping||kill)this.fillStyle='#e8eef0';
+                                    this.font='600 '+size[0]+' system-ui, Arial, sans-serif';
+                                    if(name==='strokeText'){this.strokeStyle='#222c33';this.lineWidth=Math.min(width,Math.max(1,parseFloat(size[0])*.10));}
+                                    else if(age||choose||ping||kill||notice)this.fillStyle=notice?'#e9a365':'#e8eef0';
                                     return orig[name].call(this,text,x,y,...rest);
                                 }finally{this.font=font;this.strokeStyle=stroke;this.lineWidth=width;this.fillStyle=fill;}
                             }
@@ -904,7 +985,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.5.4',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.5.5',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
@@ -927,6 +1008,11 @@
             (document.head||document.documentElement).append(extra);
         }
         document.documentElement.classList.toggle('aio-game-slate',!!cfg.gameTheme);
+        if(!get('aio-hud-label-style')){
+            const labels=document.createElement('style');labels.id='aio-hud-label-style';
+            labels.textContent='html.aio-game-slate :is(#ping,#pinginner,#ping-count,#pingCount,#age-text,#age-value,#age-display,#choose-item,#choose-item-text,#boss-notification,#boss-message,#kill-notification,#kill-message,#game-notification){font-family:system-ui,Arial,sans-serif!important;font-weight:600!important;color:#e8eef0!important;text-shadow:none!important;-webkit-text-stroke:0!important} html.aio-game-slate :is(#boss-notification,#boss-message,#kill-notification,#kill-message,#game-notification){background-color:#29333b!important;border-color:#4c5a62!important;border-radius:8px!important} html.aio-game-slate :is(#xp-bar,#age-bar){background-color:#35424a!important;border-color:#4c5a62!important} html.aio-game-slate :is(#xp-bar-fill,#age-bar-fill,#age-progress){background-color:#e9a365!important}';
+            (document.head||document.documentElement).append(labels);
+        }
         updateHudVisibility();
     }
 
