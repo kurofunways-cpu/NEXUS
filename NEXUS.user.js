@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.8.5
+// @version      3.8.6
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -226,6 +226,7 @@
                 if (m[0] === 35 && Array.isArray(m[4])) {
                     ws = socket; resetLife(); alive = true; preferredDone=true; myId = Number(m[1]);
                     hatSandboxLife=currentMode()==='sandbox';
+                    if(cfg.autoBuyHats&&hatSandboxLife)queueMicrotask(autoBuyHatTick);
                     inventory = m[4].slice(); power = inventory.includes(POWERMILL); opened = false; syncUI();
                 } else if (socket === ws && m[0] === 14) {
                     // Available upgrades are not a modal: do not pause movement or placement.
@@ -410,14 +411,12 @@
         } else if (p[0] === 8 && p.length >= 17) {
             const v = new DataView(p.buffer,p.byteOffset,p.byteLength);
             wood = v.getUint32(9,true); stone = v.getUint32(13,true);observeMillResources(performance.now());
-            if(p.length>=21){hatGold=v.getUint32(17,true);hatGoldAt=performance.now();hatGoldRevision++;queueMicrotask(autoBuyHatTick);}
         } else if (p[0] === 20) { const scan = scanPlayers(p,myId), now=performance.now();
             if (now-lastPlayerTick>1000) clearSince=null;
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
             lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
             recordWinterPositions(now);observeManual(now);settleMill(now);publishPeerPosition(now);
-            if(cfg.autoBuyHats&&hatSandboxLife&&!hatPending&&!hatBuyFault)queueMicrotask(autoBuyHatTick);
             if(nexusPeers.size)renderNexusArrows(now);
             renderPlayerArrow(); syncUI(); autoMill(); }
     }
@@ -1492,22 +1491,23 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.8.5',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.8.6',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
 
 
     // Sandbox-only auto-buy. Use native shop buttons rather than guessing
-    // packet IDs. Reserve the entire batch cost before sending purchases.
+    // packet IDs. Sandbox starts with ample gold; native purchase handlers
+    // and the server validate affordability. Do not wait for a balance packet.
     const HAT_BUY_CATALOG=[
         ['Bush Hat',250],['Berserker Gear',5000],['Jungle Gear',3000],['Crystal Gear',5000],
         ['Spike Gear',1000],['Immunity Gear',4000],['Boost Hat',1500],['Apple Hat',150],
         ['Scuba Gear',4000],['Hood',3500],['Demolist',4000],['Winter Hat',700],["Pumpking's Curse",1000]
     ];
-    let hatGold=null,hatGoldAt=0,hatGoldRevision=0,hatPending=null,hatBuyNext=0,hatManualUntil=0,hatBuyFault=false,hatSandboxLife=false;
+    let hatPending=null,hatBuyNext=0,hatManualUntil=0,hatBuyFault=false,hatSandboxLife=false;
     function resetAutoBuyHats(){
-        hatGold=null;hatGoldAt=0;hatGoldRevision=0;hatPending=null;hatBuyNext=0;hatManualUntil=0;hatBuyFault=false;hatSandboxLife=false;
+        hatPending=null;hatBuyNext=0;hatManualUntil=0;hatBuyFault=false;hatSandboxLife=false;
     }
     function hatBuyList(content){
         if(!content)return null;
@@ -1528,15 +1528,8 @@
         }
         return out;
     }
-    function hatBuyPlan(list,gold){
-        if(!list||!Number.isInteger(gold)||gold<0)return [];
-        const batch=[];
-        for(const h of list.filter(h=>h.state==='BUY').sort((a,b)=>a.price-b.price||a.id-b.id)){
-            if(h.price>gold)break;
-            if(h.button?.disabled||h.button?.getAttribute('aria-disabled')==='true')continue;
-            batch.push(h);gold-=h.price;
-        }
-        return batch;
+    function hatBuyPlan(list){
+        return (list||[]).filter(h=>h.state==='BUY'&&!h.button.disabled&&h.button.getAttribute('aria-disabled')!=='true');
     }
     function autoBuyHatTick(now=performance.now()){
         const status=get('aio-auto-hat-status');
@@ -1548,20 +1541,19 @@
         if(!list){setText(status,'Waiting for supported shop layout');return;}
         const remaining=list.filter(h=>h.state==='BUY').length;
         if(hatPending){
-            if(hatPending.ids.every(id=>list.some(h=>h.id===id&&h.state!=='BUY'))&&hatGoldRevision>hatPending.revision){
+            if(hatPending.ids.every(id=>list.some(h=>h.id===id&&h.state!=='BUY'))){
                 hatPending=null;hatBuyNext=now;
             }else if(now-hatPending.at>3500){
                 hatPending=null;hatBuyFault=true;setText(status,'Paused · purchase not confirmed. Toggle to retry.');return;
             }else{setText(status,'Waiting for purchase confirmation');return;}
         }
         if(!remaining){setText(status,'All 13 hats purchased');return;}
-        if(hatGold===null||now-hatGoldAt>5000||now-lastPlayerTick>1000){setText(status,'Waiting for gold balance');return;}
         if(now<hatBuyNext||now<hatManualUntil||editing()||attacking||autoAttacking||opened){setText(status,remaining+' hats remaining');return;}
-        const batch=hatBuyPlan(list,hatGold);
-        if(!batch.length){setText(status,remaining+' hats remaining · waiting for gold');return;}
+        const batch=hatBuyPlan(list);
+        if(!batch.length){setText(status,remaining+' hats remaining · native purchase unavailable');return;}
         // One bounded batch, one native purchase per unowned hat. No artificial
         // delay between clicks, no repeated requests while awaiting confirmation.
-        const pending={ids:[],at:now,revision:hatGoldRevision};
+        const pending={ids:[],at:now};
         hatPending=pending;
         try{
             for(const h of batch){
@@ -2413,7 +2405,7 @@
             automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
             automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
             const autoHats=document.createElement('div');autoHats.className='aio-appearance-card';
-            autoHats.innerHTML='<div class="aio-appearance-title">Hat purchases</div><div class="aio-appearance-desc">Sandbox only. Buy all affordable unowned hats in one batch using match gold. Purchases reduce your score.</div><label class="aio-row">Auto buy all hats (Sandbox) <input id="aio-auto-hat-buy" type="checkbox"></label><div id="aio-auto-hat-status" style="font:11px system-ui;color:#92b5c7">Disabled</div>';
+            autoHats.innerHTML='<div class="aio-appearance-title">Hat purchases</div><div class="aio-appearance-desc">Sandbox only. Buy unowned hats immediately in one batch using the native shop. Purchases reduce your score.</div><label class="aio-row">Auto buy all hats (Sandbox) <input id="aio-auto-hat-buy" type="checkbox"></label><div id="aio-auto-hat-status" style="font:11px system-ui;color:#92b5c7">Disabled</div>';
             automation.append(autoHats);
             autoHats.querySelector('#aio-auto-hat-buy').checked=!!cfg.autoBuyHats;
             autoHats.querySelector('#aio-auto-hat-buy').addEventListener('change',e=>{cfg.autoBuyHats=e.target.checked;hatBuyFault=false;hatBuyNext=performance.now();save();queueMicrotask(autoBuyHatTick);});
