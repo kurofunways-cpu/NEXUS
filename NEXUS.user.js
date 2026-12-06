@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.8.3
+// @version      3.8.4
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -18,7 +18,7 @@
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, winterHatSkin: 'original', winterHatForOthers: false, cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:true, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, winterHatSkin: 'original', winterHatForOthers: false, cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:true, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...stored, collapsed: stored.collapsed || {},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -208,7 +208,7 @@
     document.addEventListener('visibilitychange',()=>{if(document.hidden){clearPeerArrows();if(!cfg.nexusBackground)disconnectPeers();}else peerTick();});
 
     function resetLife() {
-        ownPosition=null;disconnectPeers();resetWinterTracking();
+        ownPosition=null;disconnectPeers();resetWinterTracking();resetAutoBuyHats();
         for (const arrow of playerArrows.values()) arrow.remove();
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
         myId = null; nearby = null; lastPlayerTick = 0; alive = false; power = false;
@@ -409,6 +409,7 @@
         } else if (p[0] === 8 && p.length >= 17) {
             const v = new DataView(p.buffer,p.byteOffset,p.byteLength);
             wood = v.getUint32(9,true); stone = v.getUint32(13,true);observeMillResources(performance.now());
+            if(p.length>=21){hatGold=v.getUint32(17,true);hatGoldAt=performance.now();hatGoldRevision++;}
         } else if (p[0] === 20) { const scan = scanPlayers(p,myId), now=performance.now();
             if (now-lastPlayerTick>1000) clearSince=null;
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
@@ -434,6 +435,7 @@
         }
         const result = originalSend.call(this,data);
         if (p && this === ws) {
+            if(p[0]===5&&p.length===2)hatManualUntil=performance.now()+2000;
             if (p[0] === 14 && p.length === 2) {
                 if (p[1] === POWERMILL) power = true;
                 if (p[1] === 14) power = false;
@@ -1488,10 +1490,76 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.8.3',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.8.4',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
+
+
+    // Auto-buy uses only ordinary purchase requests and actual game gold.
+    // The first eleven IDs are documented by public clients; the last two
+    // follow the current official store order. Require an exact complete
+    // store layout, and stop on any missing server-confirmed purchase.
+    const HAT_BUY_CATALOG=[
+        ['Bush Hat',250],['Berserker Gear',5000],['Jungle Gear',3000],['Crystal Gear',5000],
+        ['Spike Gear',1000],['Immunity Gear',4000],['Boost Hat',1500],['Apple Hat',150],
+        ['Scuba Gear',4000],['Hood',3500],['Demolist',4000],['Winter Hat',700],["Pumpking's Curse",1000]
+    ];
+    let hatGold=null,hatGoldAt=0,hatGoldRevision=0,hatPending=null,hatBuyNext=0,hatManualUntil=0,hatBuyFault=false;
+    function resetAutoBuyHats(){
+        hatGold=null;hatGoldAt=0;hatGoldRevision=0;hatPending=null;hatBuyNext=0;hatManualUntil=0;hatBuyFault=false;
+    }
+    function hatBuyList(content){
+        if(!content)return null;
+        const items=[...content.querySelectorAll('.menu-item')];
+        if(items.length!==HAT_BUY_CATALOG.length)return null;
+        const out=[];
+        for(let i=0;i<items.length;i++){
+            const item=items[i],header=item.querySelector('.header'),button=item.querySelector('.hat_action_button');
+            const [name,price]=HAT_BUY_CATALOG[i];
+            if(!header||!button||header.textContent.trim().toLowerCase()!==name.toLowerCase())return null;
+            const state=button.textContent.trim().toUpperCase();
+            if(state==='BUY'){
+                const priceNode=item.querySelector('.hat_price_tag,.pricing');
+                const raw=priceNode?.textContent.trim().replace(/[,\s]/g,'');
+                if(!raw||!/^[0-9]+$/.test(raw)||Number(raw)!==price)return null;
+            }else if(!['EQUIP','UNEQUIP','EQUIPPED'].includes(state))return null;
+            out.push({id:i+1,name,price,state});
+        }
+        return out;
+    }
+    function hatBuyPlan(list,gold){
+        if(!list||!Number.isInteger(gold)||gold<0)return null;
+        return list.filter(h=>h.state==='BUY'&&h.price<=gold).sort((a,b)=>a.price-b.price||a.id-b.id)[0]||null;
+    }
+    function autoBuyHatTick(now=performance.now()){
+        const status=get('aio-auto-hat-status');
+        if(!cfg.autoBuyHats){setText(status,'Disabled');return;}
+        if(!alive||ws?.readyState!==1||document.hidden){setText(status,'Waiting for a match');return;}
+        if(hatBuyFault){setText(status,'Paused · purchase not confirmed. Toggle to retry.');return;}
+        const list=hatBuyList(get('hat_menu_content'));
+        if(!list){setText(status,'Waiting for supported shop layout');return;}
+        const remaining=list.filter(h=>h.state==='BUY').length;
+        if(hatPending){
+            const entry=list.find(h=>h.id===hatPending.id);
+            if(entry&&entry.state!=='BUY'&&hatGoldRevision>hatPending.revision){
+                hatPending=null;hatBuyNext=now+650;
+            }else if(now-hatPending.at>3500){
+                hatPending=null;hatBuyFault=true;setText(status,'Paused · purchase not confirmed. Toggle to retry.');
+            }else setText(status,'Waiting for purchase confirmation');
+            return;
+        }
+        if(!remaining){setText(status,'All 13 hats purchased');return;}
+        if(hatGold===null||now-hatGoldAt>5000||now-lastPlayerTick>1000){setText(status,'Waiting for gold balance');return;}
+        const next=hatBuyPlan(list,hatGold);
+        if(!next){setText(status,remaining+' hats remaining · waiting for gold');return;}
+        if(now<hatBuyNext||now<hatManualUntil||editing()||attacking||autoAttacking||opened){setText(status,remaining+' hats remaining');return;}
+        // One request at a time. Never mark the hat bought locally, equip a
+        // previously purchased hat, or decrement the displayed gold.
+        hatPending={id:next.id,at:now,revision:hatGoldRevision};
+        try{send(5,next.id);setText(status,'Buying '+next.name+'…');}
+        catch{hatPending=null;hatBuyFault=true;}
+    }
 
     // Hat shop: preserve the original item nodes, prices, and purchase/equip events.
     function paintHatShop(){
@@ -2330,6 +2398,11 @@
             automation.querySelector('#aio-live-servers-toggle').addEventListener('change',e=>{cfg.liveServers=e.target.checked;save();renderServerList();refreshServerDirectory();syncUI();});
             automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
             automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
+            const autoHats=document.createElement('div');autoHats.className='aio-appearance-card';
+            autoHats.innerHTML='<div class="aio-appearance-title">Hat purchases</div><div class="aio-appearance-desc">Automatically buy unowned hats using match gold, cheapest first. Purchases reduce your score. Nothing is unlocked for free.</div><label class="aio-row">Auto buy all hats <input id="aio-auto-hat-buy" type="checkbox"></label><div id="aio-auto-hat-status" style="font:11px system-ui;color:#92b5c7">Disabled</div>';
+            automation.append(autoHats);
+            autoHats.querySelector('#aio-auto-hat-buy').checked=!!cfg.autoBuyHats;
+            autoHats.querySelector('#aio-auto-hat-buy').addEventListener('change',e=>{cfg.autoBuyHats=e.target.checked;hatBuyFault=false;hatBuyNext=performance.now()+650;save();});
             const peers=document.createElement('div');peers.className='aio-appearance-card';
             peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">Automatically discover participating NEXUS users on the same game server. The shared relay is configured centrally; no player URL or key is needed. When enabled, your in-game position, temporary game player ID and chosen hat skin are visible to anyone connected to the public server room.</div><label class="aio-row">Share position and show yellow arrows <input type="checkbox" id="aio-nexus-peers"></label><label class="aio-row">Share while tab is in background <input type="checkbox" id="aio-peer-background"></label><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div><div id="aio-peer-detail" style="font:10px/1.5 system-ui;color:#aab8bf;overflow-wrap:anywhere"></div>';
             automation.append(peers);
@@ -2378,5 +2451,6 @@
     setInterval(()=>{updateHudVisibility();renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
     setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();setupHatShop();},500);
     setInterval(peerTick,200);
+    setInterval(autoBuyHatTick,500);
     if(document.readyState==='complete') initialize(); else window.addEventListener('load',initialize,{once:true});
 })();
