@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.1
+// @version      3.9.2
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1058,21 +1058,26 @@
     }
     let hatSkinUnmatched=0;
     function winterHatDraw(ctx,img,args){
-        if(ctx.canvas?.id!=='game-canvas'||!isWinterHatSource(img)||!alive||!ownPosition||!validGamePlayerId(myId))return null;
+        if(!isWinterHatSource(img))return null;
+        const shopCanvas=ctx.canvas?.id!=='game-canvas'&&!!ctx.canvas?.closest?.('#hat-menu');
+        if(!shopCanvas&&(ctx.canvas?.id!=='game-canvas'||!alive||!ownPosition||!validGamePlayerId(myId)))return null;
         const now=performance.now();
-        if(now-lastPlayerTick>1000)return null;
+        if(!shopCanvas&&now-lastPlayerTick>1000)return null;
         const w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
         if(!w||!h)return null;
         const dest=args.length===2?[...args,w,h]:args.length===4?args:args.length===8?args.slice(4):null;
         if(!dest||!dest.every(Number.isFinite))return null;
         const [x,y,dw,dh]=dest;
-        const matrix=ctx.getTransform(),scale=Math.sqrt(Math.abs(matrix.a*matrix.d-matrix.b*matrix.c));
-        const cx=x+dw/2,cy=y+dh/2;
-        const screenX=matrix.a*cx+matrix.c*cy+matrix.e,screenY=matrix.b*cx+matrix.d*cy+matrix.f;
-        const wearer=resolveWinterWearer(playerDirections,ownPosition,screenX,screenY,ctx.canvas.width,ctx.canvas.height,scale,myId,now,winterPositionHistory,winterRenderTracks);
-        if(!wearer){hatSkinUnmatched++;return null;}
-        const peers=cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1?nexusPeers:new Map();
-        const skinId=skinForWearer(wearer,myId,playerDirections,peers,now,selectedWinterSkin().id,!!cfg.winterHatForOthers);
+        let skinId=selectedWinterSkin().id;
+        if(!shopCanvas){
+            const matrix=ctx.getTransform(),scale=Math.sqrt(Math.abs(matrix.a*matrix.d-matrix.b*matrix.c));
+            const cx=x+dw/2,cy=y+dh/2;
+            const screenX=matrix.a*cx+matrix.c*cy+matrix.e,screenY=matrix.b*cx+matrix.d*cy+matrix.f;
+            const wearer=resolveWinterWearer(playerDirections,ownPosition,screenX,screenY,ctx.canvas.width,ctx.canvas.height,scale,myId,now,winterPositionHistory,winterRenderTracks);
+            if(!wearer){hatSkinUnmatched++;return null;}
+            const peers=cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1?nexusPeers:new Map();
+            skinId=skinForWearer(wearer,myId,playerDirections,peers,now,selectedWinterSkin().id,!!cfg.winterHatForOthers);
+        }
         if(skinId==='original')return null;
         const image=winterHatImage(skinId);
         if(!image?.complete||!image.naturalWidth||!image.naturalHeight)return null;
@@ -1085,6 +1090,82 @@
         }else return null;
         return {image,args:mapped};
     }
+
+    // Change the visible DOM icon, not the native image source or game state.
+    // Keeping src intact also keeps the per-player world renderer working.
+    const winterUiMarked=new Set();
+    const winterUiImageClass='aio-winter-ui-image',winterUiBackgroundClass='aio-winter-ui-background';
+    const winterUiSelector='img[src*="hat_14." i],img[srcset*="hat_14." i],[style*="hat_14." i],.aio-winter-ui-image,.aio-winter-ui-background';
+    const winterUiPath=source=>typeof source==='string'&&/(?:^|\/)hat_14\.(?:webp|png)(?:[?#][^\s]*)?$/i.test(source.trim());
+    function winterUiBackground(el){
+        const background=el.style?.backgroundImage||'';
+        return [...background.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/gi)].some(m=>winterUiPath(m[2]));
+    }
+    function winterUiNativeImage(el){
+        return el.tagName==='IMG'&&(winterUiPath(el.currentSrc)||winterUiPath(el.getAttribute('src'))||
+            (el.getAttribute('srcset')||'').split(',').some(v=>winterUiPath(v.trim().split(/\s+/)[0])));
+    }
+    function winterUiStyle(skin){
+        let style=get('aio-winter-ui-style');
+        if(!style){style=document.createElement('style');style.id='aio-winter-ui-style';(document.head||document.documentElement).append(style);}
+        if(style.dataset.skin===skin.id)return;
+        style.dataset.skin=skin.id;
+        // The value is exclusively generated from the bundled, validated catalog.
+        const url='url('+JSON.stringify(skin.src)+')';
+        style.textContent=skin.id==='original'?'':'.'+winterUiImageClass+'{content:'+url+'!important;object-fit:contain!important}.'+winterUiBackgroundClass+'{background-image:'+url+'!important;background-size:contain!important;background-position:center!important;background-repeat:no-repeat!important}';
+    }
+    function patchWinterUiElement(el,enabled,forceImage=false,forceBackground=false){
+        if(!el||el.nodeType!==1||el.closest('#aio-options'))return;
+        const image=enabled&&(forceImage||winterUiNativeImage(el));
+        const background=enabled&&!image&&(forceBackground||winterUiBackground(el));
+        el.classList.toggle(winterUiImageClass,image);
+        el.classList.toggle(winterUiBackgroundClass,background);
+        if(image||background)winterUiMarked.add(el);else winterUiMarked.delete(el);
+    }
+    function patchWinterHatUi(){
+        if(!document.documentElement)return;
+        const skin=selectedWinterSkin(),enabled=skin.id!=='original';
+        winterUiStyle(skin);
+        for(const el of winterUiMarked)if(!el.isConnected||!enabled){
+            el.classList.remove(winterUiImageClass,winterUiBackgroundClass);winterUiMarked.delete(el);
+        }
+        if(!enabled)return;
+        // Exact asset filenames cover shop, equipped previews and other DOM icons.
+        for(const el of document.querySelectorAll(winterUiSelector))patchWinterUiElement(el,true);
+        // Some native shops use a separate icon filename or CSS class. Only
+        // fall back on the exact named Winter Hat row and a unique icon.
+        const shop=get('hat_menu_content');
+        if(!shop)return;
+        for(const row of shop.querySelectorAll('.menu-item')){
+            if(row.querySelector('.header')?.textContent.trim().toLowerCase()!=='winter hat')continue;
+            const imgs=[...row.querySelectorAll('img')].filter(el=>!el.closest('button,.hat_action_button,.action'));
+            if(imgs.length===1){patchWinterUiElement(imgs[0],true,true);continue;}
+            if(imgs.length)continue;
+            const backgrounds=[...row.querySelectorAll('[style]')].filter(el=>!el.closest('button,.hat_action_button,.action')&&/^url\(/i.test(el.style.backgroundImage||''));
+            if(backgrounds.length===1)patchWinterUiElement(backgrounds[0],true,false,true);
+        }
+    }
+    let winterUiObserver=null,winterUiQueued=false;
+    function scheduleWinterHatUi(){
+        if(winterUiQueued)return;
+        winterUiQueued=true;
+        requestAnimationFrame(()=>{winterUiQueued=false;patchWinterHatUi();});
+    }
+    function observeWinterHatUi(){
+        if(winterUiObserver||!document.documentElement)return;
+        winterUiObserver=new MutationObserver(records=>{
+            if(selectedWinterSkin().id==='original')return;
+            for(const m of records){
+                const el=m.target.nodeType===1?m.target:m.target.parentElement;
+                if(el?.closest('#aio-options,#aio-winter-ui-style'))continue;
+                if(el?.closest('#hat-menu')||el?.matches(winterUiSelector)){scheduleWinterHatUi();return;}
+                if(m.type==='childList'&&[...m.addedNodes].some(n=>n.nodeType===1&&(n.matches('#hat-menu,'+winterUiSelector)||n.querySelector('#hat-menu,'+winterUiSelector)))){scheduleWinterHatUi();return;}
+            }
+        });
+        winterUiObserver.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['src','srcset','style']});
+        patchWinterHatUi();
+    }
+
     function paintWinterHatSelection(){
         const section=get('aio-hat-skins');
         if(!section)return;
@@ -1114,7 +1195,7 @@
                 e.stopPropagation();
                 cfg.winterHatSkin=skin.id;
                 if(skin.id!=='original')winterHatImage(skin.id);
-                save();paintWinterHatSelection();publishPeerPosition(performance.now());
+                save();paintWinterHatSelection();patchWinterHatUi();publishPeerPosition(performance.now());
             });
             grid.append(card);
         }
@@ -1552,7 +1633,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.1',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.2',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -1896,6 +1977,7 @@
             else menu.prepend(control);
         }
         paintHatShop();
+        if(!winterUiObserver)observeWinterHatUi();
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
@@ -2536,6 +2618,7 @@
         }
         setupGameTheme();
         setupHatShop();
+        observeWinterHatUi();
         setup();
         const panel=get('pop-settings');
         if (panel) new MutationObserver(setup).observe(panel,{childList:true,subtree:true});
