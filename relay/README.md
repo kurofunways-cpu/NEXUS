@@ -13,3 +13,5 @@ Reference: https://developers.cloudflare.com/durable-objects/examples/websocket-
 Version 3.7.4 adds relay status acknowledgements and optional background-tab sharing. Clients display a short room fingerprint and counts of sent, received and accepted position messages. The worker must redeploy to provide acknowledgement status.
 
 Version 3.7.8 optionally relays the temporary unsigned 16-bit in-game player ID alongside coordinates to deduplicate local and relay arrows. It is not an account identifier or authenticated identity; older clients remain compatible.
+
+Version 3.8.2 includes the chosen Winter Hat cosmetic ID in existing opt-in position packets. Only six fixed IDs are accepted; no images or personal data are transmitted. Local rendering matches native visible players to peer positions and temporary game IDs; uncertain matches retain the original sprite. The optional non-NEXUS fallback is local only.
