@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.7
+// @version      3.9.8
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -472,7 +472,7 @@
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
             lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
-            recordWinterPositions(now);updateMillTravel(now);observeManual(now);settleMill(now);publishPeerPosition(now);
+            recordWinterPositions(now);updateMillTravel(now);observeManual(now);settleMill(now);holdOneAdvance(now);publishPeerPosition(now);
             if(nexusPeers.size)renderNexusArrows(now);
             renderPlayerArrow(); syncUI(); autoMill(); }
     }
@@ -1651,7 +1651,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.7',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.8',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2370,28 +2370,43 @@
         window.addEventListener(type,guardServer,{capture:true,passive:false});
     }
 
-    // Undisplayed convenience shortcut: switch while physical 1 is held.
-    // Native SELECT_BY_TYPE: primary=0, secondary=1. The server resolves
-    // equipped weapon IDs, including upgrades. No synthetic keyboard events.
-    const HOLD_ONE_SEQUENCE=[0,1],HOLD_ONE_INTERVAL=50;
-    let holdOneDown=false,holdOneTimer=null,holdOneIndex=0,holdOneSocket=null;
+    // Hold physical 1: a short tap selects primary, a deliberate hold
+    // alternates slots only after a new server snapshot confirms each change.
+    const HOLD_ONE_THRESHOLD=180,HOLD_ONE_INTERVAL=50,HOLD_ONE_ACK_TIMEOUT=700;
+    let holdOneDown=false,holdOneTimer=null,holdOneSocket=null,holdOneStarted=0;
+    let holdOnePending=null,holdOneSlot=0,holdOneLastSent=0;
     function stopHoldOne(){
-        holdOneDown=false;holdOneIndex=0;holdOneSocket=null;
+        holdOneDown=false;holdOneSocket=null;holdOnePending=null;holdOneSlot=0;
         if(holdOneTimer!==null){clearTimeout(holdOneTimer);holdOneTimer=null;}
     }
     function holdOneAllowed(){
         return alive&&!blocked()&&!capture&&ws?.readyState===1&&ws.bufferedAmount<2048&&
             !Object.keys(bindings).some(k=>cfg[k]==='Digit1');
     }
+    function holdOneSelect(slot,now){
+        noteSelection(0,slot,now);
+        holdOnePending={slot,before:heldItem,snapshot,at:now};
+        holdOneLastSent=now;
+        try{send(0,slot);}catch{stopHoldOne();}
+    }
+    function holdOneAdvance(now=performance.now()){
+        if(!holdOneDown)return;
+        if(!holdOneAllowed()||ws!==holdOneSocket){stopHoldOne();return;}
+        const p=holdOnePending;
+        if(p){
+            // The first selection can legitimately be a no-op (primary
+            // already equipped). Subsequent selections require a changed ID.
+            if(snapshot>p.snapshot&&heldItem!==null&&(p.initial||heldItem!==p.before)){
+                holdOneSlot=p.slot;holdOnePending=null;
+            }else if(now-p.at>=HOLD_ONE_ACK_TIMEOUT){stopHoldOne();return;}
+            else return;
+        }
+        if(now-holdOneStarted<HOLD_ONE_THRESHOLD||now-holdOneLastSent<HOLD_ONE_INTERVAL)return;
+        holdOneSelect(1-holdOneSlot,now);
+    }
     function holdOneTick(){
         holdOneTimer=null;
-        if(!holdOneDown||!holdOneAllowed()||ws!==holdOneSocket){stopHoldOne();return;}
-        const slot=HOLD_ONE_SEQUENCE[holdOneIndex];
-        // Treat this as a manual selection so PowerMill never restores a
-        // previous item over the deliberate weapon swap.
-        noteSelection(0,slot);
-        try{send(0,slot);}catch{stopHoldOne();return;}
-        holdOneIndex=(holdOneIndex+1)%HOLD_ONE_SEQUENCE.length;
+        holdOneAdvance();
         if(holdOneDown)holdOneTimer=setTimeout(holdOneTick,HOLD_ONE_INTERVAL);
     }
     function holdOneKeyDown(e){
@@ -2408,11 +2423,11 @@
             return false;
         }
         if(!holdOneDown){
-            holdOneDown=true;holdOneIndex=0;holdOneSocket=ws;
-            holdOneTick();
+            holdOneDown=true;holdOneSocket=ws;holdOneStarted=performance.now();
+            holdOneSelect(0,holdOneStarted);
+            if(holdOnePending)holdOnePending.initial=true;
+            if(holdOneDown)holdOneTimer=setTimeout(holdOneTick,HOLD_ONE_THRESHOLD);
         }
-        // The immediate first request selects the primary weapon, as a tap
-        // normally would. Consume native keydown to avoid a duplicate request.
         consume(e);return true;
     }
 
