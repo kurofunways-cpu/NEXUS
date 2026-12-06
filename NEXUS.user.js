@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.7.9
+// @version      3.8.0
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1291,7 +1291,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.7.9',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.8.0',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -1303,7 +1303,7 @@
         const on=!!cfg.hatShopTransparent;
         menu.classList.toggle('aio-hat-transparent',on);
         control.setAttribute('aria-checked',String(on));
-        control.title=on?'Restore shop background':'Make shop background transparent';
+        control.title=on?'Restore full shop layout':'Make shop transparent and compact';
         const square=control.querySelector('.aio-hat-square');
         if(square)square.textContent=on?'✓':'';
     }
@@ -1432,6 +1432,87 @@
                     color:#f0f5f7!important;
                     text-shadow:0 1px 3px #111,0 0 3px #111!important;
                     -webkit-text-stroke:0!important;
+                }
+
+                /* Compact layout only while Transparent shop is checked.
+                   Native item elements and their purchase/equip handlers stay intact. */
+                html #hat-menu#hat-menu#hat-menu.aio-hat-transparent.aio-hat-large {
+                    width:min(750px,94vw)!important;
+                    max-width:94vw!important;
+                    padding:6px!important;
+                }
+                html #hat-menu#hat-menu#hat-menu.aio-hat-transparent #hat_menu_content {
+                    padding:2px!important;
+                    margin-top:4px!important;
+                    max-height:calc(94vh - 90px)!important;
+                }
+                html #hat-menu#hat-menu#hat-menu.aio-hat-transparent .aio-hat-grid {
+                    grid-template-columns:repeat(auto-fit,minmax(96px,1fr))!important;
+                    gap:3px!important;
+                    grid-auto-rows:auto!important;
+                    align-items:start!important;
+                    justify-content:center!important;
+                    padding:0!important;
+                }
+                html #hat-menu#hat-menu#hat-menu.aio-hat-transparent .menu-item {
+                    display:flex!important;
+                    flex-direction:column!important;
+                    flex-wrap:nowrap!important;
+                    align-items:center!important;
+                    justify-content:flex-start!important;
+                    gap:2px!important;
+                    padding:3px 1px!important;
+                    margin:0!important;
+                    min-height:0!important;
+                    height:auto!important;
+                }
+                html #hat-menu#hat-menu#hat-menu.aio-hat-transparent .menu-item :is(.header,.description):not(:is(button,.action,.hat_action_button,.green-button,.orange-button,.red-button,[role="button"]) *) {
+                    display:none!important;
+                }
+                html #hat-menu#hat-menu#hat-menu.aio-hat-transparent .menu-item .column-flex-extra:has(:is(.header,.description)):not(:has(:is(img,canvas,svg,button,a,[role="button"],.action,.hat_action_button,.green-button,.red-button,.orange-button,.dark-blue-button,.dark-blue-button-3,.pricing,.hat_price_tag,.menu-pricing))) {
+                    display:none!important;
+                }
+                html #hat-menu#hat-menu#hat-menu.aio-hat-transparent .menu-item :is(.column-flex,.column-flex-extra,.menu-pricing) {
+                    flex:0 0 auto!important;
+                    width:auto!important;
+                    min-width:0!important;
+                    max-width:100%!important;
+                    padding:0!important;
+                    margin:0!important;
+                    align-items:center!important;
+                    justify-content:center!important;
+                    gap:2px!important;
+                }
+                html #hat-menu#hat-menu#hat-menu.aio-hat-transparent .menu-item img {
+                    max-width:48px!important;
+                    max-height:48px!important;
+                    object-fit:contain!important;
+                    margin:0!important;
+                }
+                html #hat-menu#hat-menu#hat-menu.aio-hat-transparent .menu-item .menu-pricing {
+                    display:flex!important;
+                    flex-direction:column!important;
+                    align-items:center!important;
+                    justify-content:center!important;
+                    gap:3px!important;
+                }
+                html #hat-menu#hat-menu#hat-menu.aio-hat-transparent .menu-item :is(.pricing,.hat_price_tag) {
+                    margin:0!important;
+                    padding:0!important;
+                    font-size:11px!important;
+                    text-align:center!important;
+                }
+                html #hat-menu#hat-menu#hat-menu.aio-hat-transparent .menu-item :is(.hat_action_button,.action,button,.green-button,.orange-button,.red-button,.dark-blue-button,.dark-blue-button-3) {
+                    width:66px!important;
+                    min-width:0!important;
+                    max-width:100%!important;
+                    min-height:25px!important;
+                    height:auto!important;
+                    padding:4px 2px!important;
+                    margin:0!important;
+                    font-size:11px!important;
+                    line-height:1.15!important;
+                    box-sizing:border-box!important;
                 }
             `;
             (document.head||document.documentElement).append(style);
