@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.19
+// @version      3.9.20
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1654,7 +1654,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.19',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.20',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2722,6 +2722,9 @@
             }
             syncUI(); return;
         }
+        if(e.isTrusted&&!e.repeat&&e.ctrlKey&&e.altKey&&!e.metaKey&&e.code==='KeyS'&&visible(get('pop-settings'))){
+            consume(e);secretOpen();return;
+        }
         if (editing()) {stopHoldOne();return;}
         if(e.isTrusted&&e.code==='KeyQ'&&alive&&!blocked()&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){
             if(!foodKeyDown)holdOneFoodKey(true);
@@ -2824,6 +2827,59 @@
         setText(root.querySelector('#aio-status'),state);
         root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Press a key':keyLabel(cfg[b.dataset.aioBind])));
     }
+    // Creator authentication: no password or private feature implementation is bundled.
+    const SECRET_ENDPOINT='https://nexus-peer-relay.kurofunways.workers.dev/secret/';
+    const SECRET_STORAGE='NEXUS.creator.session.v1';
+    let secretAuthorized=false,secretBusy=false,secretEpoch=0;
+    function secretToken(){try{return localStorage.getItem(SECRET_STORAGE)||'';}catch{return '';}}
+    function secretStore(token){try{if(token)localStorage.setItem(SECRET_STORAGE,token);else localStorage.removeItem(SECRET_STORAGE);}catch{}}
+    function secretSetAuthorized(value){if(secretAuthorized===value)return;secretAuthorized=value;if(!value&&cfg.slateTab==='secret')cfg.slateTab='automation';setup();}
+    async function secretRequest(action,payload){
+        const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
+        try{
+            const r=await fetch(SECRET_ENDPOINT+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),credentials:'omit',cache:'no-store',signal:controller.signal});
+            if(!r.ok)return {ok:false,status:r.status};
+            const data=await r.json();return {ok:data.ok===true,token:data.token};
+        }finally{clearTimeout(timer);}
+    }
+    async function secretValidate(){
+        const token=secretToken();if(!token||secretBusy)return;
+        const epoch=secretEpoch;secretBusy=true;
+        try{
+            const r=await secretRequest('session',{token});
+            if(epoch!==secretEpoch)return;
+            if(!r.ok){if(r.status===401)secretStore('');secretSetAuthorized(false);return;}
+            secretSetAuthorized(true);
+        }catch{if(epoch===secretEpoch)secretSetAuthorized(false);}
+        finally{secretBusy=false;}
+    }
+    async function secretLogout(){
+        const token=secretToken();secretEpoch++;secretStore('');secretSetAuthorized(false);
+        if(token)try{await secretRequest('logout',{token});}catch{}
+    }
+    function secretOpen(){
+        if(secretAuthorized){cfg.slateTab='secret';setup();return;}
+        if(secretBusy||get('aio-secret-dialog'))return;
+        const d=document.createElement('dialog');d.id='aio-secret-dialog';
+        d.style.cssText='color:#e3e9ec;background:#29333b;border:1px solid #596a73;border-radius:8px;padding:20px;max-width:90vw;z-index:2147483647;font:14px system-ui;';
+        const form=document.createElement('form');form.innerHTML='<strong>Secret</strong><p>Creator access</p><input type="password" aria-label="Password" autocomplete="off" maxlength="128" required style="width:220px;max-width:70vw;padding:8px;"><p aria-live="polite" style="min-height:1em"></p><button type="submit">Unlock</button> <button type="button">Cancel</button>';
+        const input=form.querySelector('input'),status=form.querySelector('[aria-live]'),button=form.querySelector('[type=submit]');
+        form.querySelector('[type=button]').addEventListener('click',()=>d.close());
+        d.addEventListener('close',()=>{input.value='';d.remove();});
+        form.addEventListener('submit',async e=>{
+            e.preventDefault();if(secretBusy)return;secretBusy=true;button.disabled=true;
+            const password=input.value;input.value='';status.textContent='Checking…';const epoch=secretEpoch;
+            try{
+                const r=await secretRequest('login',{password});
+                if(epoch!==secretEpoch)return;
+                if(r.ok&&typeof r.token==='string'&&/^[a-f0-9]{64}$/.test(r.token)){
+                    secretStore(r.token);secretSetAuthorized(true);cfg.slateTab='secret';setup();if(d.open)d.close();
+                }else status.textContent=r.status===429?'Too many attempts. Try later.':r.status===503||r.status===404?'Server not configured.':'Access denied.';
+            }catch{status.textContent='Server unavailable.';}
+            finally{secretBusy=false;button.disabled=false;}
+        });
+        d.append(form);document.body.append(d);d.showModal();input.focus();
+    }
     // Slate: keep native controls in their existing DOM locations.
     const labels = {'Graphics':'Graphics','Texture Packs':'Texture Packs','Keybinds':'Game keybinds','Audio':'Audio','Sound':'Sound','Controls':'Controls','General':'General','Gameplay':'Gameplay','Interface':'Interface','Language':'Language'};
     function setupSlate(panel, content) {
@@ -2848,7 +2904,19 @@
             tabs.set(group.dataset.slateTab,name?(labels[name]||name):'Game');
         }
         const root=get('aio-options');
-        if (root) root.dataset.slateTab='custom';
+        if (root) {
+            root.dataset.slateTab='custom';
+            let secret=root.querySelector('[data-aio-group="Secret"]');
+            if(secretAuthorized){
+                tabs.set('secret','Secret');
+                if(!secret){
+                    secret=document.createElement('section');secret.dataset.aioGroup='Secret';
+                    const p=document.createElement('p');p.textContent='Creator access verified. No private features configured yet.';
+                    const b=document.createElement('button');b.type='button';b.textContent='Lock Secret';b.className='aio-bind';b.addEventListener('click',secretLogout);
+                    secret.append(p,b);root.append(secret);
+                }
+            }else if(secret)secret.remove();
+        }
         if (!tabs.has(cfg.slateTab)) cfg.slateTab='automation';
         const signature=JSON.stringify([...tabs]);
         if (nav.dataset.signature!==signature) {
@@ -2861,8 +2929,8 @@
         }
         for (const group of groups) group.classList.toggle('aio-slate-hidden',group.dataset.slateTab!==cfg.slateTab);
         if (root) {
-            root.classList.toggle('aio-slate-hidden',!['automation','appearance','hats','binds'].includes(cfg.slateTab));
-            const groupName={automation:'Automation',appearance:'Appearance',hats:'Hat skins',binds:'Custom keybinds'}[cfg.slateTab];
+            root.classList.toggle('aio-slate-hidden',!['automation','appearance','hats','binds','secret'].includes(cfg.slateTab));
+            const groupName={automation:'Automation',appearance:'Appearance',hats:'Hat skins',binds:'Custom keybinds',secret:'Secret'}[cfg.slateTab];
             for (const group of root.children) group.classList.toggle('aio-slate-hidden',group.dataset.aioGroup!==groupName);
         }
         for (const b of nav.children) {
@@ -3003,6 +3071,8 @@
     setInterval(()=>{updateHudVisibility();renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
     setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();setupHatShop();},500);
     setInterval(peerTick,200);
+    setInterval(secretValidate,300000);
+    if(document.readyState==='complete')secretValidate();else window.addEventListener('load',secretValidate,{once:true});
     setInterval(autoBuyHatTick,100);
     if(document.readyState==='complete') initialize(); else window.addEventListener('load',initialize,{once:true});
 })();
