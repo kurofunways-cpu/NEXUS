@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.17
+// @version      3.9.18
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -52,7 +52,7 @@
     const effectiveMillCount=()=>millCount===null?millEstimate:Math.max(millCount,millEstimate);
     let opened = false, gearStyle = null, capture = null;
     const moveKeys = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
-    const stop = () => { keys.clear(); movement = 0; stopHoldOne(); };
+    const stop = () => { keys.clear(); movement = 0; foodKeyDown=false; stopHoldOne(); };
     const NativeWebSocket=window.WebSocket;
     const originalSend = WebSocket.prototype.send;
     const bound = new WeakSet();
@@ -533,7 +533,7 @@
         if(aim||job.aim)send(13,...(aim||job.aim));
     }
     function canMill() {
-        return cfg.autoPowerMill && alive && power && !holdOneDown && !blocked() && !playersBlocked() &&
+        return cfg.autoPowerMill && alive && power && !holdOneDown && !foodKeyDown && !isFoodItem(heldItem) && !blocked() && !playersBlocked() &&
             !attacking && !autoAttacking && !manualSelection && heldItem!==null &&
             heldItem!==POWERMILL && !restorePending && !restoreFault && !batchPending &&
             performance.now()>=manualUntil && performance.now()>=retryAt && effectiveMillCount()<MILL_LIMIT &&
@@ -1654,7 +1654,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.17',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.18',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2380,6 +2380,8 @@
     let holdOnePending=null,holdOneSlot=0,holdOneLastSent=0,holdOneCode=null;
     let holdOneManual=null,holdOneResumeAt=0;
     const holdOneWeaponIds=[null,null];
+    let foodKeyDown=false;
+    const isFoodItem=id=>id===10||id===12;
     const HOLD_MANUAL_SETTLE=100;
     const HOLD_SPIN_PERIOD=600,HOLD_SPIN_SEND_INTERVAL=50,HOLD_SPIN_PULSE_INTERVAL=85;
     let holdSpinActive=false,holdSpinFrame=null,holdSpinStarted=0,holdSpinBase=0,holdSpinLastSent=-Infinity;
@@ -2587,7 +2589,7 @@
             !Object.keys(bindings).some(k=>cfg[k]===(holdOneCode||'Digit1'));
     }
     function holdOneWeaponSlot(id){
-        if(!Number.isInteger(id))return -1;
+        if(!Number.isInteger(id)||isFoodItem(id))return -1;
         const learned=holdOneWeaponIds.indexOf(id);
         return learned>=0?learned:inventory.slice(0,2).indexOf(id);
     }
@@ -2595,6 +2597,13 @@
         if(slot>=0)holdOneSlot=slot;
         holdOneManual=null;holdOnePending=null;
         holdOneResumeAt=now+HOLD_MANUAL_SETTLE;
+    }
+    function holdOneFoodKey(active,now=performance.now()){
+        foodKeyDown=active;
+        if(active){
+            manualPriority(now);
+            if(holdOneDown){holdOnePending=null;stopHoldSpin();}
+        }else if(holdOneDown){holdOneResumeAt=Math.max(holdOneResumeAt,now+HOLD_MANUAL_SETTLE);}
     }
     function holdOneManualSelection(op,id,now=performance.now()){
         if(!holdOneDown)return;
@@ -2637,8 +2646,17 @@
     function holdOneAdvance(now=performance.now()){
         if(!holdOneDown)return;
         if(!holdOneAllowed()||ws!==holdOneSocket){stopHoldOne();return;}
+        if(foodKeyDown)return;
         holdOneObserveManual(now);
         if(holdOneManual||now<holdOneResumeAt)return;
+        // If a food snapshot arrives during a pending weapon swap, never
+        // learn it as a weapon or overwrite the native food selection.
+        if(isFoodItem(heldItem)){
+            holdOnePending=null;
+            holdOneManual={op:0,id:2,used:false,attacking:false,at:now,snapshot,
+                seenBuild:true,cancelRequested:false,weaponSamples:0,lastWeaponSnapshot:snapshot,weaponId:null};
+            stopHoldSpin();return;
+        }
         if(holdOneCode==='Digit2'&&now-holdOneStarted>=HOLD_ONE_THRESHOLD)startHoldSpin(now);
         if(!holdOneDown)return;
         const p=holdOnePending;
@@ -2676,8 +2694,11 @@
         }
         if(!holdOneDown){
             holdOneDown=true;holdOneCode=e.code;holdOneSocket=ws;holdOneStarted=performance.now();
-            holdOneSelect(e.code==='Digit2'?1:0,holdOneStarted);
-            if(holdOnePending)holdOnePending.initial=true;
+            holdOneSlot=e.code==='Digit2'?1:0;
+            if(!foodKeyDown){
+                holdOneSelect(holdOneSlot,holdOneStarted);
+                if(holdOnePending)holdOnePending.initial=true;
+            }
             if(holdOneDown)holdOneTimer=setTimeout(holdOneTick,HOLD_ONE_THRESHOLD);
         }
         consume(e);return true;
@@ -2693,6 +2714,9 @@
             syncUI(); return;
         }
         if (editing()) {stopHoldOne();return;}
+        if(e.isTrusted&&e.code==='KeyQ'&&alive&&!blocked()&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){
+            if(!foodKeyDown)holdOneFoodKey(true);
+        }
         if(holdOneKeyDown(e))return;
         if (!e.repeat) {
             for (const k of Object.keys(actions)) {
@@ -2706,7 +2730,10 @@
             if (first) queueMicrotask(autoMill);
         }
     },true);
-    window.addEventListener('keyup', e => {if(e.isTrusted&&e.code===holdOneCode)stopHoldOne();keys.delete(e.code);},true);
+    window.addEventListener('keyup', e => {
+        if(e.isTrusted&&e.code==='KeyQ'&&foodKeyDown)holdOneFoodKey(false);
+        if(e.isTrusted&&e.code===holdOneCode)stopHoldOne();keys.delete(e.code);
+    },true);
     window.addEventListener('mouseup',e=>{if(e.isTrusted&&e.button===0)holdOneManualAttack(false);},true);
     window.addEventListener('blur',stop);
     document.addEventListener('visibilitychange',stop);
