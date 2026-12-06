@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.15
+// @version      3.9.16
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -514,7 +514,7 @@
                 if(next&&next!==movement&&next!==lastAttemptMove){millFailures=0;retryAt=0;}
                 movement=next;if(movement)queueMicrotask(autoMill);
             }
-            if (p[0] === 15) {stop();lastAttemptMove=0;}
+            if (p[0] === 15) {movement=0;lastAttemptMove=0;}
         }
         return result;
     };
@@ -1655,7 +1655,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.15',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.16',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2435,7 +2435,7 @@
                 matrix.a<=0||matrix.d<=0)return rotate.call(this,angle);
             const x=(matrix.e-this.canvas.width/2)/scale,y=(matrix.f-this.canvas.height/2)/scale;
             const centerDistance=Math.hypot(x,y),previous=localTracks.get(this);
-            const recent=previous&&previous.started===holdSpinStarted&&now-previous.at<=240;
+            const recent=previous&&previous.started===holdSpinStarted&&now-previous.at<=500;
             const step=recent?Math.hypot(x-previous.x,y-previous.y):Infinity;
             // Keep the identified local pivot across camera interpolation.
             const following=recent&&centerDistance<=110&&step<=72;
@@ -2455,6 +2455,12 @@
                 }
             }
             const offsets=[spinAngleDiff(angle,mouse),spinAngleDiff(angle,pivotMouse)];
+            // Native attacks can briefly render from the last transmitted
+            // aim instead of the current pointer. Accept that direction too.
+            if(aim&&aim.length===2){
+                const nativeAim=(aim[0]|(aim[1]<<8))*spinTau/65535-Math.PI;
+                offsets.push(spinAngleDiff(angle,nativeAim));
+            }
             const nearest=offsets.map(offset=>({offset,cardinal:Math.round(offset/(Math.PI/2))*Math.PI/2}))
                 .sort((a,b)=>Math.abs(spinAngleDiff(a.offset,a.cardinal))-Math.abs(spinAngleDiff(b.offset,b.cardinal)))[0];
             const error=Math.abs(spinAngleDiff(nearest.offset,nearest.cardinal));
@@ -2463,7 +2469,7 @@
             let offset=nearest.cardinal;
             if(following){
                 const sameLayer=offsets.some(v=>Math.abs(spinAngleDiff(v,previous.offset))<=1.05);
-                if(sameLayer||error>0.35)offset=previous.offset;
+                if(attacking||autoAttacking||sameLayer||error>0.35)offset=previous.offset;
             }else if(error>0.35)return rotate.call(this,angle);
             localTracks.set(this,{x,y,at:now,offset,started:holdSpinStarted});
             const applied=spinAngleDiff(spinVisualAngle(now)+offset,0);
