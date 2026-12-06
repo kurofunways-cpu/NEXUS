@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.6
+// @version      3.9.7
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1651,7 +1651,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.6',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.7',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2370,10 +2370,10 @@
         window.addEventListener(type,guardServer,{capture:true,passive:false});
     }
 
-    // Undisplayed convenience shortcut: hold physical 1 for one second.
+    // Undisplayed convenience shortcut: switch while physical 1 is held.
     // Native SELECT_BY_TYPE: primary=0, secondary=1. The server resolves
     // equipped weapon IDs, including upgrades. No synthetic keyboard events.
-    const HOLD_ONE_SEQUENCE=[1,0],HOLD_ONE_DELAY=1000,HOLD_ONE_INTERVAL=16;
+    const HOLD_ONE_SEQUENCE=[0,1],HOLD_ONE_INTERVAL=50;
     let holdOneDown=false,holdOneTimer=null,holdOneIndex=0,holdOneSocket=null;
     function stopHoldOne(){
         holdOneDown=false;holdOneIndex=0;holdOneSocket=null;
@@ -2409,10 +2409,11 @@
         }
         if(!holdOneDown){
             holdOneDown=true;holdOneIndex=0;holdOneSocket=ws;
-            holdOneTimer=setTimeout(holdOneTick,HOLD_ONE_DELAY);
+            holdOneTick();
         }
-        // Preserve the real first keydown so a tap works normally.
-        return false;
+        // The immediate first request selects the primary weapon, as a tap
+        // normally would. Consume native keydown to avoid a duplicate request.
+        consume(e);return true;
     }
 
     window.addEventListener('keydown', e => {
