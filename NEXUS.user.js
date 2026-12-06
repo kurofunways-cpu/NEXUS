@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.7.0
+// @version      3.7.1
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -18,10 +18,13 @@
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, cleanMenu: true, topNavigation: true, nexusPeers:false, nexusRelay:'', nexusRoom:'', showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, cleanMenu: true, topNavigation: true, nexusPeers:false, nexusRelay:'', nexusPublicConsent:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...stored, collapsed: stored.collapsed || {},
         native: stored.native || read('SploopSavedSettings')
     };
+    // Public discovery is a new sharing scope. Do not silently migrate private consent.
+    if(cfg.nexusPublicConsent!==true)cfg.nexusPeers=false;
+    delete cfg.nexusRoom;
     // Retire individual shortcut settings; preserve the rest of the saved configuration.
     for(const key of ['showProfile','showShop','showSkins','showRanking','showQuests'])delete cfg[key];
     // Migrate old localized group keys without changing any saved preferences.
@@ -52,8 +55,8 @@
     const bytes = data => data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer,data.byteOffset,data.byteLength) : null;
     function send(...data) { if (ws?.readyState === 1) originalSend.call(ws, new Uint8Array(data)); }
 
-    // Voluntary, private, in-game coordinate sharing. No game credentials or
-    // nicknames are transmitted. A self-hosted relay is required.
+    // Opt-in server-wide in-game coordinate sharing. No player keys, nicknames
+    // or credentials are sent. Participants must use the same relay.
     let ownPosition=null, peerSocket=null, peerKey='', peerEpoch=0, peerConnectPending=false;
     let peerRetryAt=0, peerLastSent=0, peerStatus='Disabled';
     const nexusPeers=new Map(), nexusArrows=new Map();
@@ -65,13 +68,13 @@
         }catch{return null;}
     }
     function peerConfig(){
-        if(!cfg.nexusPeers||!alive||!ownPosition||performance.now()-lastPlayerTick>1500||document.hidden||ws?.readyState!==1)return null;
-        const game=peerGameKey(), room=String(cfg.nexusRoom||'').trim();
-        if(!game||!/^[a-f0-9]{32,64}$/i.test(room))return null;
+        if(!cfg.nexusPeers||!cfg.nexusPublicConsent||!alive||!ownPosition||performance.now()-lastPlayerTick>1500||document.hidden||ws?.readyState!==1)return null;
+        const game=peerGameKey();
+        if(!game)return null;
         try{
             const u=new URL(cfg.nexusRelay);
             if(u.protocol!=='wss:'||u.username||u.password||u.search||u.hash)return null;
-            return {base:u.href.replace(/\/+$/,''),game,room:room.toLowerCase()};
+            return {base:u.href.replace(/\/+$/,''),game};
         }catch{return null;}
     }
     function clearPeerArrows(){
@@ -100,8 +103,8 @@
         peerConnectPending=true;
         const epoch=++peerEpoch;
         try{
-            // The token is not transmitted; the hash partitions by game world.
-            const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('nexus-peers-v1|'+options.game+'|'+options.room));
+            // Deterministic public room per game server; no player-specific key.
+            const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('nexus-peers-public-v2|'+options.game));
             const room=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
             if(epoch!==peerEpoch||!peerConfig()||peerKey!==key)return;
             const s=new NativeWebSocket(options.base+'/room/'+room);
@@ -140,7 +143,7 @@
         const now=performance.now(),opt=peerConfig();
         if(!opt){
             if(peerSocket||peerConnectPending||peerKey)disconnectPeers();
-            peerStatus=!cfg.nexusPeers?'Disabled':!cfg.nexusRelay||!cfg.nexusRoom?'Relay URL and room key required':'Waiting for a match or valid configuration';
+            peerStatus=!cfg.nexusPeers?'Disabled':!cfg.nexusRelay?'Shared relay URL required':'Waiting for a match or valid configuration';
         }else{
             const key=JSON.stringify(opt);
             if(peerKey!==key){disconnectPeers();peerKey=key;peerRetryAt=0;}
@@ -1209,7 +1212,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.7.0',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.7.1',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
@@ -1800,17 +1803,16 @@
             automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
             automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
             const peers=document.createElement('div');peers.className='aio-appearance-card';
-            peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">Yellow arrows to consenting NEXUS users in your private room and game server. Shares in-game coordinates with your relay.</div><label class="aio-row">Share position and show peers <input type="checkbox" id="aio-nexus-peers"></label><label class="aio-row">Relay URL <input id="aio-peer-relay" type="text" placeholder="wss://your-relay.workers.dev" autocomplete="off"></label><label class="aio-row">Private room key <input id="aio-peer-room" type="password" placeholder="32–64 hex characters" autocomplete="off"></label><div class="aio-row"><button type="button" class="aio-bind" id="aio-peer-generate">Generate key</button><button type="button" class="aio-bind" id="aio-peer-apply">Save connection</button></div><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div>';
+            peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">Automatically discover other participating NEXUS users on the same game server. When enabled, your in-game position is visible to anyone connected to the public server room. No room key is needed.</div><label class="aio-row">Share position and show yellow arrows <input type="checkbox" id="aio-nexus-peers"></label><label class="aio-row">Shared relay URL <input id="aio-peer-relay" type="text" placeholder="wss://your-relay.workers.dev" autocomplete="off"></label><div class="aio-row"><button type="button" class="aio-bind" id="aio-peer-apply">Save connection</button></div><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div>';
             automation.append(peers);
-            const relayInput=peers.querySelector('#aio-peer-relay'),roomInput=peers.querySelector('#aio-peer-room');
-            relayInput.value=cfg.nexusRelay||'';roomInput.value=cfg.nexusRoom||'';
-            peers.querySelector('#aio-nexus-peers').addEventListener('change',e=>{cfg.nexusPeers=e.target.checked;save();disconnectPeers();peerTick();});
-            peers.querySelector('#aio-peer-generate').addEventListener('click',()=>{roomInput.value=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');roomInput.type='text';roomInput.select();});
+            const relayInput=peers.querySelector('#aio-peer-relay');
+            relayInput.value=cfg.nexusRelay||'';
+            peers.querySelector('#aio-nexus-peers').addEventListener('change',e=>{cfg.nexusPeers=e.target.checked;cfg.nexusPublicConsent=e.target.checked;save();disconnectPeers();peerTick();});
             peers.querySelector('#aio-peer-apply').addEventListener('click',()=>{
-                const room=roomInput.value.trim();let base;
-                try{base=new URL(relayInput.value.trim());if(base.protocol!=='wss:'||base.username||base.password||base.search||base.hash||!/^[a-f0-9]{32,64}$/i.test(room))throw Error();}
-                catch{setText(get('aio-peer-status'),'Invalid WSS URL or private room key');return;}
-                cfg.nexusRelay=base.href;cfg.nexusRoom=room;roomInput.type='password';save();disconnectPeers();peerTick();
+                let base;
+                try{base=new URL(relayInput.value.trim());if(base.protocol!=='wss:'||base.username||base.password||base.search||base.hash)throw Error();}
+                catch{setText(get('aio-peer-status'),'Invalid WSS URL');return;}
+                cfg.nexusRelay=base.href;save();disconnectPeers();peerTick();
             });
             const appearance=document.createElement('section');
             appearance.className='aio-appearance-section';

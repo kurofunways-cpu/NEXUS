@@ -1,10 +1,9 @@
-# NEXUS private peer relay
+# NEXUS peer relay
 
-This feature is disabled by default. It requires a deployed Cloudflare Worker with Durable Objects. The repository itself is not a running WebSocket server.
+The relay allows automatic server-wide discovery of consenting NEXUS participants. No player key or private room code is required. Everyone must use the same deployed relay URL and enable sharing in Automation > NEXUS peers.
 
-From this directory, run `npx wrangler login` and `npx wrangler deploy`. Review your Cloudflare plan, quotas and possible charges. Use the resulting HTTPS worker hostname with the `wss://` scheme in NEXUS > Automation > NEXUS peers.
+Version 3.7.1 uses a deterministic public room derived from the game WebSocket host and path. Query strings, nicknames, cookies and game credentials are not transmitted. The relay receives in-game x/y coordinates and assigns temporary connection IDs. Public rooms are not secret or authenticated; other clients can join or spoof coordinates. The relay operator can see coordinates and connection metadata. Sharing is disabled by default; previous private-room users must enable it again to consent to public discovery. No database of positions is maintained. Positions expire locally after 3.5 seconds, and sharing stops on death, disconnect, hidden tab or disabling the feature.
 
-Generate a private room key and privately share it and the same relay URL with consenting friends. Each user saves the connection and enables sharing. Only players in the same game WebSocket host/path and private room are matched. The client sends only in-game x/y coordinates; the relay assigns temporary connection IDs. No game nicknames, cookies or credentials are sent. The relay operator can see coordinates and connection metadata. The hash of the room key and game server acts as a bearer capability; keep the key and resulting room URL private. This is not cryptographic proof that a client runs the official script, and clients may spoof coordinates. No database of positions is maintained. Positions expire locally after 3.5 seconds and sharing stops on death, disconnect, hidden tab or disabling the feature.
+The same relay code from 3.7.0 supports public rooms without redeployment. For a new relay, from this directory run `npx wrangler login` and `npx wrangler deploy`. Review your Cloudflare plan, quotas and possible charges. Use its hostname with the `wss://` scheme. The repository itself is not a running server.
 
 Cloudflare reference: https://developers.cloudflare.com/durable-objects/examples/websocket-hibernation-server/
-Sploop protocol reference: https://greasyfork.org/en/scripts/550560-sploop-io-socket-api/code
