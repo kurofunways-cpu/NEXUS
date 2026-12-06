@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.1.5
+// @version      3.1.6
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -294,26 +294,31 @@
         if (select && document.body && !box) {
             box=document.createElement('label');
             box.id='aio-server-lock-home';
-            box.style.cssText='position:fixed;z-index:10001;display:none;align-items:center;gap:5px;padding:5px 7px;background:#29333b;color:#e3e9ec;border:1px solid #47545d;border-radius:4px;font:600 11px/1.3 system-ui,Arial,sans-serif;cursor:pointer;white-space:nowrap;box-sizing:border-box;pointer-events:auto;';
+            box.style.cssText='position:fixed;z-index:10001;display:none;align-items:center;justify-content:center;box-sizing:border-box;border:3px solid #20251b;border-radius:9px;cursor:pointer;pointer-events:auto;user-select:none;box-shadow:0 3px 0 #20251b;overflow:hidden;';
+            const style=document.createElement('style');style.id='aio-native-lock-style';
+            style.textContent='#aio-server-lock-home[data-locked="true"]{background:#e5823d;box-shadow:inset 0 -4px 0 #b85c2a,0 3px 0 #20251b!important}#aio-server-lock-home[data-locked="false"]{background:#00666a;box-shadow:inset 0 -4px 0 #00494b,0 3px 0 #20251b!important}#aio-server-lock-home:focus-within{outline:2px solid #f4edce;outline-offset:2px}#aio-server-lock-home svg{width:63%;height:63%;overflow:visible;pointer-events:none}#aio-server-lock-home .aio-open-lock,#aio-server-lock-home[data-locked="false"] .aio-closed-lock{display:none}#aio-server-lock-home[data-locked="false"] .aio-open-lock{display:block}';
+            (document.head||document.documentElement).append(style);
             const check=document.createElement('input');
-            check.type='checkbox';check.id='aio-server-lock-home-check';check.style.cssText='margin:0;width:16px;height:16px;accent-color:#92b5c7;cursor:pointer;';
+            check.type='checkbox';check.id='aio-server-lock-home-check';check.style.cssText='position:absolute;width:100%;height:100%;inset:0;margin:0;opacity:0;cursor:pointer;z-index:1;';
             check.setAttribute('aria-label','Travar troca de servidor');
             check.addEventListener('change',()=>setServerLock(check.checked));
-            const label=document.createElement('span');label.textContent='Lock';
-            box.append(check,label);document.body.append(box);
+            const icon=document.createElement('span');icon.style.cssText='display:flex;align-items:center;justify-content:center;width:100%;height:100%;pointer-events:none;';
+            icon.innerHTML='<svg viewBox="0 0 32 32" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><g stroke="#252820" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path class="aio-closed-lock" d="M9 15V10a7 7 0 0 1 14 0v5h-4v-5a3 3 0 0 0-6 0v5Z" fill="#f3eed9"/><path class="aio-open-lock" d="M9 15V10a7 7 0 0 1 14 0h-4a3 3 0 0 0-6 0v5Z" fill="#f3eed9"/><rect x="5.5" y="13" width="21" height="15" rx="3.5" fill="#f3eed9"/><path d="M16 19v4" fill="none" stroke-width="3.5"/></g></svg>';
+            box.append(check,icon);document.body.append(box);
             // Keep game mouse handlers from seeing gestures on our independent control.
             for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','touchstart','touchend']) box.addEventListener(type,e=>e.stopPropagation());
         }
         if (box) {
-            const check=box.querySelector('input');check.checked=cfg.serverLock;
-            box.title=cfg.serverLock?'Servidor travado. Desmarque para trocar.':'Servidor destravado. Marque para bloquear.';
+            const check=box.querySelector('input');check.checked=cfg.serverLock;box.dataset.locked=String(cfg.serverLock);
+            box.title=cfg.serverLock?'Servidor travado. Clique no cadeado para liberar.':'Servidor destravado. Clique no cadeado para travar.';
             const show=!!select&&visible(select)&&visible(home)&&!visible(get('pop-ui'));
             box.style.display=show?'flex':'none';
             if(show){
                 const rect=select.getBoundingClientRect();
-                const w=box.offsetWidth;
-                box.style.left=Math.max(4,Math.min(rect.right+7,innerWidth-w-4))+'px';
-                box.style.top=Math.max(4,rect.top+(rect.height-box.offsetHeight)/2)+'px';
+                const size=Math.max(26,Math.round(rect.height));
+                box.style.width=size+'px';box.style.height=size+'px';
+                box.style.left=Math.max(4,Math.min(rect.right+5,innerWidth-size-4))+'px';
+                box.style.top=Math.max(4,rect.top+(rect.height-size)/2)+'px';
             }
         }
         for(const [el,previous] of lockOwned){
@@ -340,7 +345,7 @@
             let hint=get('aio-server-lock-hint');
             if(!hint){
                 hint=document.createElement('div');hint.id='aio-server-lock-hint';
-                hint.textContent='NEXUS · Servidor travado. Desmarque Lock no menu para trocar.';
+                hint.textContent='NEXUS · Servidor travado. Abra o cadeado no menu para trocar.';
                 hint.style.cssText='font:600 12px/1.4 system-ui,Arial,sans-serif;color:#e3e9ec;background:#29333b;border:1px solid #47545d;border-radius:4px;padding:5px 8px;margin:6px auto 0;max-width:95%;text-align:center;pointer-events:none;text-shadow:none;';
                 warning.append(hint);
             }
@@ -531,7 +536,7 @@
         if (!get('aio-options')) {
             const root=document.createElement('div'); root.id='aio-options';
             const automation=document.createElement('section');
-            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pausar perto de jogadores <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Seta de jogadores <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Trava de troca de servidor <input id="aio-server-lock" type="checkbox"></label><div style="font:11px system-ui;color:#92b5c7;padding:2px 3px 8px">Desmarque Lock ao lado do seletor para trocar de servidor.</div>';
+            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pausar perto de jogadores <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Seta de jogadores <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Trava de troca de servidor <input id="aio-server-lock" type="checkbox"></label><div style="font:11px system-ui;color:#92b5c7;padding:2px 3px 8px">Abra o cadeado ao lado do seletor para trocar de servidor.</div>';
             root.append(automation); collapseGroup(automation,'Automação');
             automation.querySelector('#aio-pause-players').addEventListener('change',e=>{cfg.pauseForPlayers=e.target.checked;save();syncUI();});
             automation.querySelector('#aio-player-arrow-toggle').addEventListener('change',e=>{cfg.showPlayerArrow=e.target.checked;save();renderPlayerArrow();syncUI();});
