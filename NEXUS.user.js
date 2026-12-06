@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.16
+// @version      3.9.17
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -505,10 +505,9 @@
             }
             if ((p[0] === 0 || p[0] === 2) && p.length === 2){noteSelection(p[0],p[1]);holdOneManualSelection(p[0],p[1]);}
             if (p[0] === 13 && p.length === 3) aim = [p[1],p[2]];
-            if (p[0] === 19 || p[0] === 9) {attacking = true;if(batchPending)batchPending.manual=true;holdOneManualAttack(true);}
+            if (p[0] === 19 || p[0] === 9) {nativeAttackKind=p[0];attacking = true;if(batchPending)batchPending.manual=true;holdOneManualAttack(true);}
             if (p[0] === 18 || p[0] === 8){attacking = false;holdOneManualAttack(false);}
             if (p[0] === 23) {autoAttacking = p.length>1 ? !!p[1] : !autoAttacking;if(batchPending)batchPending.manual=true;}
-            if(p[0]===18||p[0]===8||p[0]===23)holdSpinResumeIdle();
             if (p[0] === 6 && p.length === 2) {
                 const next=p[1]&15;
                 if(next&&next!==movement&&next!==lastAttemptMove){millFailures=0;retryAt=0;}
@@ -1655,7 +1654,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.16',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.17',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2382,9 +2381,10 @@
     let holdOneManual=null,holdOneResumeAt=0;
     const holdOneWeaponIds=[null,null];
     const HOLD_MANUAL_SETTLE=100;
-    const HOLD_SPIN_PERIOD=600,HOLD_SPIN_SEND_INTERVAL=50;
+    const HOLD_SPIN_PERIOD=600,HOLD_SPIN_SEND_INTERVAL=50,HOLD_SPIN_PULSE_INTERVAL=85;
     let holdSpinActive=false,holdSpinFrame=null,holdSpinStarted=0,holdSpinBase=0,holdSpinLastSent=-Infinity;
     let holdSpinRestore=null,holdSpinMouse=null,holdSpinLastDirection=null;
+    let holdSpinLastPulse=-Infinity,nativeAttackKind=19;
     const spinTau=2*Math.PI;
     function spinAngleBytes(angle){
         const normalized=((angle+Math.PI)%spinTau+spinTau)%spinTau;
@@ -2487,50 +2487,73 @@
         send(13,...direction);
         holdSpinLastDirection=direction.slice();
     }
+    // Experimental angle-independent attack pulses. Native controls are
+    // retained as input state; the server receives short attack/stop pairs.
+    function holdSpinPulse(now=performance.now(),force=false){
+        if(!holdSpinActive||!holdOneAllowed()||ws!==holdOneSocket||(!attacking&&!autoAttacking))return;
+        if(!force&&now-holdSpinLastPulse<HOLD_SPIN_PULSE_INTERVAL)return;
+        const direction=holdSpinRealDirection()||spinAngleBytes(holdSpinBase);
+        holdSpinLastPulse=now;
+        try{
+            send(19,...direction);
+            send(18);
+            holdSpinSendDirection(spinAngleBytes(spinVisualAngle(now)));
+            holdSpinLastSent=now;
+        }catch{stopHoldOne();}
+    }
     function holdSpinBeforeNativePacket(p){
         const op=p[0];
         if(op===13&&p.length===3){
-            aim=[p[1],p[2]];
-            if(!attacking&&!autoAttacking)return false;
-            holdSpinLastDirection=aim.slice();
-        }else if(op===19||op===9||op===8||
-            (op===23&&(p.length>1?!!p[1]:!autoAttacking))){
-            // An attack with an embedded direction already contains the
-            // actual native target. Do not substitute the spinning angle.
-            if((op===19||op===9||op===8)&&p.length===3)aim=[p[1],p[2]];
-            holdSpinSendDirection(holdSpinRealDirection());
+            aim=[p[1],p[2]];return false;
+        }
+        if(op===19||op===9){
+            const started=!attacking;
+            nativeAttackKind=op;attacking=true;
+            if(p.length===3)aim=[p[1],p[2]];
+            if(batchPending)batchPending.manual=true;
+            holdSpinPulse(performance.now(),started);
+            return false;
+        }
+        if(op===18||op===8){
+            if(op===8&&p.length===3)aim=[p[1],p[2]];
+            attacking=false;return false;
+        }
+        if(op===23){
+            const was=autoAttacking;
+            autoAttacking=p.length>1?!!p[1]:!autoAttacking;
+            if(batchPending)batchPending.manual=true;
+            if(autoAttacking)holdSpinPulse(performance.now(),!was&&!attacking);
+            return false;
         }
         return true;
     }
-    function holdSpinResumeIdle(now=performance.now()){
-        // Resume the current spin phase as soon as the last native attack
-        // ends rather than waiting for the periodic direction update.
-        if(!holdSpinActive||attacking||autoAttacking||!holdOneAllowed()||ws!==holdOneSocket)return;
-        try{holdSpinSendDirection(spinAngleBytes(spinVisualAngle(now)));holdSpinLastSent=now;}catch{stopHoldOne();}
-    }
     function stopHoldSpin(){
-        const active=holdSpinActive;holdSpinActive=false;holdSpinLastDirection=null;
+        const active=holdSpinActive;holdSpinActive=false;holdSpinLastDirection=null;holdSpinLastPulse=-Infinity;
         if(holdSpinFrame!==null){cancelAnimationFrame(holdSpinFrame);holdSpinFrame=null;}
         const restore=holdSpinRestore;holdSpinRestore=null;
         if(!active||!alive||ws!==holdOneSocket||ws?.readyState!==1||ws.bufferedAmount>=2048)return;
         const direction=aim||(holdSpinMouse?spinAngleBytes(spinMouseAngle(holdSpinMouse)):restore);
-        if(direction){aim=direction;try{send(13,...direction);}catch{}}
+        try{
+            if(direction){aim=direction;send(13,...direction);}
+            // Restore native attack modes when leaving spin (including
+            // temporary suspension for manual building).
+            if(!blocked()){
+                if(autoAttacking)send(23,1);
+                if(attacking&&direction)send(nativeAttackKind,...direction);
+            }else{
+                attacking=false;
+                if(autoAttacking)send(23,1);
+            }
+        }catch{}
     }
     function holdSpinTick(now){
         holdSpinFrame=null;
         if(!holdSpinActive)return;
         if(!holdOneDown||holdOneCode!=='Digit2'||!holdOneAllowed()||ws!==holdOneSocket){stopHoldOne();return;}
-        const angle=spinVisualAngle(now);
+        holdSpinPulse(now);
+        if(!holdSpinActive)return;
         if(now-holdSpinLastSent>=HOLD_SPIN_SEND_INTERVAL){
-            // The server exposes one aim angle: don't overwrite it during
-            // sustained native attacks. Local canvas rotation still runs.
-            const real=attacking||autoAttacking;
-            const direction=real?holdSpinRealDirection():spinAngleBytes(angle);
-            try{
-                if(direction&&(!real||!holdSpinLastDirection||
-                    direction[0]!==holdSpinLastDirection[0]||direction[1]!==holdSpinLastDirection[1]))
-                    holdSpinSendDirection(direction);
-            }catch{stopHoldOne();return;}
+            try{holdSpinSendDirection(spinAngleBytes(spinVisualAngle(now)));}catch{stopHoldOne();return;}
             holdSpinLastSent=now;
         }
         if(holdSpinActive)holdSpinFrame=requestAnimationFrame(holdSpinTick);
@@ -2540,7 +2563,16 @@
         holdSpinRestore=(aim||serverAim)?.slice()||null;
         holdSpinBase=holdSpinMouse?spinMouseAngle(holdSpinMouse):
             holdSpinRestore?((holdSpinRestore[0]|(holdSpinRestore[1]<<8))/65535*spinTau-Math.PI):0;
-        holdSpinStarted=now;holdSpinLastSent=-Infinity;holdSpinLastDirection=null;holdSpinActive=true;
+        holdSpinStarted=now;holdSpinLastSent=-Infinity;holdSpinLastDirection=null;holdSpinLastPulse=-Infinity;holdSpinActive=true;
+        // Pause any sustained server attack already active before the hold.
+        // Its logical state remains available to drive pulses and restoration.
+        try{
+            if(attacking){
+                const direction=holdSpinRealDirection()||spinAngleBytes(holdSpinBase);
+                if(nativeAttackKind===9)send(8,...direction);else send(18);
+            }
+            if(autoAttacking)send(23,0);
+        }catch{stopHoldOne();return;}
         holdSpinTick(now);
     }
     function stopHoldOne(){
