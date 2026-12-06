@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.8.8
+// @version      3.8.9
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -47,9 +47,9 @@
     let aim = null, serverAim = null, wood = null, stone = null, attacking = false, autoAttacking = false;
     let millJob = null, inventory = [], restorePending = null;
     let manualUntil=0, batchPending=null, millFailures=0, retryAt=0, millCount=null, counterSignature=null, lastAttemptMove=0, restoreFault=false;
-    const MILL_LIMIT=8, MANUAL_QUIET=300, MILL_STEP=65;
+    const MILL_LIMIT=8, MANUAL_QUIET=300, MILL_STEP=28, MILL_ACK_QUIET=90, MILL_ACK_TIMEOUT=400;
     let millLastPosition=null,millLastTry=null,millTravel=null,millEstimate=0,millResourceAt=0;
-    const effectiveMillCount=()=>millCount===null?millEstimate:millCount;
+    const effectiveMillCount=()=>millCount===null?millEstimate:Math.max(millCount,millEstimate);
     let opened = false, gearStyle = null, capture = null;
     const moveKeys = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
     const stop = () => { keys.clear(); movement = 0; };
@@ -364,33 +364,49 @@
     }
     function finishMillBatch(success,now){
         batchPending=null;
-        if(success){millFailures=0;retryAt=now+120;}
-        else{millFailures=Math.min(5,millFailures+1);retryAt=now+Math.min(4000,300*2**millFailures);}
+        if(success){millFailures=0;retryAt=now;}
+        else{millFailures=Math.min(5,millFailures+1);retryAt=now+Math.min(500,80*2**millFailures);}
+    }
+    function noteMillAck(job,n,now,field){
+        if(n<=job[field])return;
+        job[field]=n;
+        job.lastAck=now;
+    }
+    function advanceMillBatch(now){
+        const job=batchPending;if(!job)return;
+        const resource=job.manual?0:job.resourceConfirmed;
+        const confirmed=Math.min(job.attempts,Math.max(job.countConfirmed,resource));
+        // Release immediately when all placements are acknowledged. A short
+        // quiet window coalesces partial confirmations from the same batch.
+        if(confirmed&&(confirmed>=job.attempts||now-job.lastAck>=MILL_ACK_QUIET||now-job.at>=MILL_ACK_TIMEOUT)){
+            millEstimate=Math.min(MILL_LIMIT,Math.max(effectiveMillCount(),job.baseEstimate+confirmed));
+            finishMillBatch(true,now);
+        }else if(now-job.at>=MILL_ACK_TIMEOUT)finishMillBatch(false,now);
     }
     function observeCounter(p){
         if(!alive)return;
         const n=decodeMillCount(p);
         if(n===null)return;
-        const old=millCount;
+        const now=performance.now(),old=millCount;
         millCount=n;millEstimate=n;
         if(batchPending){
-            const baseline=batchPending.count;
-            if(baseline!==null&&n>baseline)finishMillBatch(true,performance.now());
-            else if(n===MILL_LIMIT)finishMillBatch(true,performance.now());
+            const baseline=batchPending.count===null?batchPending.baseEstimate:batchPending.count;
+            noteMillAck(batchPending,Math.max(0,n-baseline),now,'countConfirmed');
+            if(n===MILL_LIMIT){finishMillBatch(true,now);return;}
+            advanceMillBatch(now);
         }
         if(old!==null&&n<old){millFailures=0;retryAt=0;millLastTry=null;}
     }
     function observeMillResources(now){
         millResourceAt=now;
         const job=batchPending;
-        // A server count, if available, is the preferred confirmation.
-        if(!job||millCount!==null||job.manual||attacking||autoAttacking)return;
-        const dw=job.wood-wood,ds=job.stone-stone;
-        const n=dw/100;
-        // Only exact paired costs are usable as a fallback, not arbitrary
-        // changes in a single resource or costs following manual input.
+        if(!job||job.manual||attacking||autoAttacking)return;
+        const dw=job.wood-wood,ds=job.stone-stone,n=dw/100;
+        // Exact paired costs also unblock a batch when the count packet is
+        // delayed. Never use unrelated/manual spending as confirmation.
         if(Number.isInteger(n)&&n>=1&&n<=job.attempts&&ds===50*n){
-            job.resourceConfirmed=Math.max(job.resourceConfirmed||0,n);
+            noteMillAck(job,n,now,'resourceConfirmed');
+            advanceMillBatch(now);
         }
     }
     function updateMillTravel(now){
@@ -405,19 +421,13 @@
         else if(millTravel&&now-millTravel.at>250)millTravel=null;
     }
     function settleMill(now){
-        if(batchPending&&now-batchPending.at>=950){
-            const job=batchPending;
-            if(millCount===null&&job.resourceConfirmed&&!job.manual){
-                millEstimate=Math.min(MILL_LIMIT,millEstimate+job.resourceConfirmed);
-                finishMillBatch(true,now);
-            }else finishMillBatch(false,now);
-        }
+        advanceMillBatch(now);
         if(restorePending&&heldItem!==null){
             const pending=restorePending;
             if(snapshot<=pending.snapshot)return;
             if(heldItem===pending.item){
                 pending.stable++;
-                if(pending.stable>=2&&now-pending.at>=100)restorePending=null;
+                if(pending.stable>=2||now-pending.at>=90)restorePending=null;
                 return;
             }
             pending.stable=0;
@@ -541,7 +551,7 @@
         lastPlacedSnapshot=snapshot;lastAttemptMove=movement;
         const startedAt=performance.now();
         millLastTry={x:ownPosition.x,y:ownPosition.y};
-        batchPending={at:startedAt,wood,stone,count:millCount,attempts:available,manual:false,resourceConfirmed:0};
+        batchPending={at:startedAt,wood,stone,count:millCount,baseEstimate:effectiveMillCount(),attempts:available,manual:false,resourceConfirmed:0,countConfirmed:0,lastAck:startedAt};
         const back=Math.atan2(-millTravel.dy,-millTravel.dx);
         millJob={restore,aim:originalAim};
         try{
@@ -1541,7 +1551,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.8.8',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.8.9',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
