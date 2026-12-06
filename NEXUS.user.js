@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.7.1
+// @version      3.7.2
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -60,10 +60,42 @@
     let ownPosition=null, peerSocket=null, peerKey='', peerEpoch=0, peerConnectPending=false;
     let peerRetryAt=0, peerLastSent=0, peerStatus='Disabled';
     const nexusPeers=new Map(), nexusArrows=new Map();
+    const PEER_DIRECTORY='https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/relay/config.json';
+    let publishedRelay='', directoryReady=false, directoryBusy=false, directoryNext=0, directoryFailed=false;
+    function validRelay(value){
+        if(typeof value!=='string'||value.length>512||!value.trim())return '';
+        try{
+            const u=new URL(value.trim());
+            if(u.protocol!=='wss:'||u.username||u.password||u.search||u.hash)return '';
+            return u.href.replace(/\/+$/,'');
+        }catch{return '';}
+    }
+    function selectedRelay(){
+        // Existing installations can retain a locally saved relay until the
+        // project owner publishes the common endpoint. New users need no URL.
+        return directoryReady?(publishedRelay||validRelay(cfg.nexusRelay)):'';
+    }
+    async function discoverRelay(now=performance.now()){
+        if(!cfg.nexusPeers||!cfg.nexusPublicConsent||document.hidden||directoryBusy||now<directoryNext)return;
+        directoryBusy=true;
+        const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),6000);
+        try{
+            const response=await fetch(PEER_DIRECTORY,{cache:'no-store',credentials:'omit',signal:controller.signal});
+            if(!response.ok)throw Error('Relay directory unavailable');
+            const data=await response.json();
+            if(!data||data.version!==1||!(data.relay===null||validRelay(data.relay)))throw Error('Invalid relay directory');
+            publishedRelay=validRelay(data.relay);
+            directoryFailed=false;directoryNext=performance.now()+(publishedRelay?300000:60000);
+        }catch{
+            directoryFailed=true;directoryNext=performance.now()+60000;
+        }finally{
+            clearTimeout(timeout);directoryReady=true;directoryBusy=false;
+        }
+    }
     function peerGameKey(){
         try{
             const u=new URL(ws.url);
-            if(u.protocol!=='wss:'||!u.hostname.endsWith('.sploop.io'))return null;
+            if(u.protocol!=='wss:'||(u.hostname!=='sploop.io'&&!u.hostname.endsWith('.sploop.io')))return null;
             return u.host.toLowerCase()+u.pathname;
         }catch{return null;}
     }
@@ -71,11 +103,8 @@
         if(!cfg.nexusPeers||!cfg.nexusPublicConsent||!alive||!ownPosition||performance.now()-lastPlayerTick>1500||document.hidden||ws?.readyState!==1)return null;
         const game=peerGameKey();
         if(!game)return null;
-        try{
-            const u=new URL(cfg.nexusRelay);
-            if(u.protocol!=='wss:'||u.username||u.password||u.search||u.hash)return null;
-            return {base:u.href.replace(/\/+$/,''),game};
-        }catch{return null;}
+        const base=selectedRelay();
+        return base?{base,game}:null;
     }
     function clearPeerArrows(){
         for(const a of nexusArrows.values())a.remove();
@@ -140,10 +169,12 @@
         for(const [id,a] of nexusArrows)if(!active.has(id)){a.remove();nexusArrows.delete(id);}
     }
     function peerTick(){
-        const now=performance.now(),opt=peerConfig();
+        const now=performance.now();
+        discoverRelay(now);
+        const opt=peerConfig();
         if(!opt){
             if(peerSocket||peerConnectPending||peerKey)disconnectPeers();
-            peerStatus=!cfg.nexusPeers?'Disabled':!cfg.nexusRelay?'Shared relay URL required':'Waiting for a match or valid configuration';
+            peerStatus=!cfg.nexusPeers?'Disabled':!directoryReady?'Finding NEXUS relay…':!selectedRelay()?(directoryFailed?'Relay directory unavailable · retrying':'Awaiting central relay publication'):'Waiting for a match or valid game server';
         }else{
             const key=JSON.stringify(opt);
             if(peerKey!==key){disconnectPeers();peerKey=key;peerRetryAt=0;}
@@ -153,7 +184,7 @@
             }
             renderNexusArrows(now);
         }
-        setText(get('aio-peer-status'),peerStatus+(peerSocket?.readyState===1?' · '+nexusPeers.size+' peers':''));
+        setText(get('aio-peer-status'),peerStatus+(peerSocket?.readyState===1?' · '+nexusPeers.size+' peers'+(!publishedRelay?' (saved relay)':''):''));
     }
     document.addEventListener('visibilitychange',()=>{if(document.hidden)disconnectPeers();});
 
@@ -1212,7 +1243,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.7.1',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.7.2',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
@@ -1803,17 +1834,9 @@
             automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
             automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
             const peers=document.createElement('div');peers.className='aio-appearance-card';
-            peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">Automatically discover other participating NEXUS users on the same game server. When enabled, your in-game position is visible to anyone connected to the public server room. No room key is needed.</div><label class="aio-row">Share position and show yellow arrows <input type="checkbox" id="aio-nexus-peers"></label><label class="aio-row">Shared relay URL <input id="aio-peer-relay" type="text" placeholder="wss://your-relay.workers.dev" autocomplete="off"></label><div class="aio-row"><button type="button" class="aio-bind" id="aio-peer-apply">Save connection</button></div><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div>';
+            peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">Automatically discover participating NEXUS users on the same game server. The shared relay is configured centrally; no player URL or key is needed. When enabled, your in-game position is visible to anyone connected to the public server room.</div><label class="aio-row">Share position and show yellow arrows <input type="checkbox" id="aio-nexus-peers"></label><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div>';
             automation.append(peers);
-            const relayInput=peers.querySelector('#aio-peer-relay');
-            relayInput.value=cfg.nexusRelay||'';
-            peers.querySelector('#aio-nexus-peers').addEventListener('change',e=>{cfg.nexusPeers=e.target.checked;cfg.nexusPublicConsent=e.target.checked;save();disconnectPeers();peerTick();});
-            peers.querySelector('#aio-peer-apply').addEventListener('click',()=>{
-                let base;
-                try{base=new URL(relayInput.value.trim());if(base.protocol!=='wss:'||base.username||base.password||base.search||base.hash)throw Error();}
-                catch{setText(get('aio-peer-status'),'Invalid WSS URL');return;}
-                cfg.nexusRelay=base.href;save();disconnectPeers();peerTick();
-            });
+            peers.querySelector('#aio-nexus-peers').addEventListener('change',e=>{cfg.nexusPeers=e.target.checked;cfg.nexusPublicConsent=e.target.checked;save();disconnectPeers();if(e.target.checked)directoryNext=0;peerTick();});
             const appearance=document.createElement('section');
             appearance.className='aio-appearance-section';
             appearance.innerHTML="<div class=\"aio-appearance-card\"><div class=\"aio-appearance-title\">Theme</div><div class=\"aio-appearance-desc\">Choose where the Slate style is applied.</div><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Main menu theme</strong><small>Slate styling for the home screen.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-home-theme-toggle\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>In-game theme</strong><small>Slate styling for the game HUD and menus.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-game-theme-toggle\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label></div><div class=\"aio-appearance-card\"><div class=\"aio-appearance-title\">Clean menu</div><div class=\"aio-appearance-desc\">Keep the Game page minimal. Other pages retain their native content.</div><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Clean main menu</strong><small>Hide promotions and visual clutter on the Game page.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-clean-menu\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label></div><div class=\"aio-appearance-card\" data-clean-dependent=\"true\"><div class=\"aio-appearance-title\">Navigation</div><div class=\"aio-appearance-desc\">Use the top navigation to open other pages. Select Game to return to the clean menu.</div><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Show top navigation</strong><small>Profile, Shop, Game, Skins, Ranking and Quests when available.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-top-navigation\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Game logo</strong><small>Show the original logo on the Game page.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-show-logo\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Account and extras</strong><small>Show account details and extra shortcuts on the Game page.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-show-extras\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label></div><p class=\"aio-appearance-note\">Changes are saved automatically. Turn off Clean main menu to restore the native layout.</p>";
