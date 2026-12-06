@@ -34,7 +34,7 @@ export class Room extends DurableObject {
       state.ack=now;
     }
     ws.serializeAttachment(state);
-    this.broadcast(ws,{t:'position',id:state.id,x:m.x,y:m.y,...(Number.isInteger(m.gameId)&&m.gameId>=0&&m.gameId<=65535?{gameId:m.gameId}:{}),...(['original','arctic','explorer','festive','royal','shadow'].includes(m.hatSkin)?{hatSkin:m.hatSkin}:{})});
+    this.broadcast(ws,{t:'position',id:state.id,x:m.x,y:m.y,...(Number.isInteger(m.gameId)&&m.gameId>=0&&m.gameId<=65535?{gameId:m.gameId}:{}),...(["original","arctic","explorer","festive","royal","shadow","wolf","fox","penguin","owl","dragon","yeti","rabbit","reindeer","panda","snowman","viking","samurai","knight","astronaut","cyber","witch","mushroom","crystal","phantom","crown"].includes(m.hatSkin)?{hatSkin:m.hatSkin}:{})});
   }
   async webSocketClose(ws){const s=ws.deserializeAttachment();if(s)this.broadcast(ws,{t:'leave',id:s.id});}
   async webSocketError(ws){const s=ws.deserializeAttachment();if(s)this.broadcast(ws,{t:'leave',id:s.id});try{ws.close(1011,'Connection error');}catch{}}
