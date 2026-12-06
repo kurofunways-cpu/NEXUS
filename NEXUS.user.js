@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.2.1
+// @version      3.2.2
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -366,7 +366,33 @@
             #aio-server-lock-home.aio-home-lock[data-locked="false"] svg g{stroke:#29333b!important}
             #aio-home-brand{position:fixed;z-index:10000;display:none;pointer-events:none;text-align:center;color:#edf2f2;font:650 20px/1.2 system-ui,Arial,sans-serif;letter-spacing:3px;text-shadow:0 2px 8px #1e282d}
             #aio-home-brand small{display:block;color:#cad5d8;font:500 10px/1.5 system-ui,Arial,sans-serif;letter-spacing:1.6px;margin-top:3px}
-            @media(prefers-reduced-motion:reduce){#homepage.aio-home-theme *{transition:none!important}}
+            /* Polish: layout, native mode state, and accessible compact lock. */
+            #homepage.aio-home-theme .aio-home-fields{display:grid!important;grid-template-columns:minmax(0,30fr) minmax(0,70fr)!important;gap:8px!important;align-items:center!important}
+            #homepage.aio-home-theme .aio-home-fields > :is(#nickname,#server-select){width:100%!important;min-width:0!important;max-width:none!important;margin:0!important}
+            #homepage.aio-home-theme #server-select{font-size:13px!important;font-weight:600!important;padding-left:9px!important;letter-spacing:0!important}
+            #homepage.aio-home-theme #server-select.aio-lock-inset{padding-right:var(--aio-lock-space,31px)!important}
+            #homepage.aio-home-theme #play-text{position:absolute!important;inset:0!important;margin:0!important;width:100%!important;height:100%!important;display:flex!important;align-items:center!important;justify-content:center!important;line-height:1!important;transform:none!important;padding:0!important;box-sizing:border-box!important}
+            #homepage.aio-home-theme #play{position:relative!important}
+            #homepage.aio-home-theme #event-mode{background:var(--home-field)!important;color:var(--home-muted)!important;font:650 13px system-ui,Arial,sans-serif!important;text-shadow:none!important;border:1px solid var(--home-line)!important;border-radius:8px!important;box-shadow:none!important}
+            #homepage.aio-home-theme :is(.game-mode,#ffa-mode,#sandbox-mode,#battleroyale-mode,#event-mode).aio-mode-active,
+            #homepage.aio-home-theme :is(.game-mode,#ffa-mode,#sandbox-mode,#battleroyale-mode,#event-mode).dark-blue-button-3-active{
+                background:#40545c!important;color:#f0f5f6!important;border:1px solid #92b5c7!important;box-shadow:inset 0 -3px 0 #92b5c7!important
+            }
+            #homepage.aio-home-theme #event-mode *{color:inherit!important;text-shadow:none!important;-webkit-text-stroke:0!important;font-family:system-ui,Arial,sans-serif!important}
+            #homepage.aio-home-theme .aio-home-icon,#top-wrap-left.aio-home-side{
+                background:#29353d!important;border:1px solid #4c5a62!important;border-radius:9px!important;box-shadow:none!important;box-sizing:border-box!important;
+            }
+            #homepage.aio-home-theme .aio-home-icon img,#top-wrap-left.aio-home-side img{filter:grayscale(1) brightness(1.12)!important}
+            #homepage.aio-home-theme .aio-home-icon:hover,#top-wrap-left.aio-home-side:hover{border-color:#92b5c7!important;background:#40545c!important}
+            #aio-server-lock-home.aio-home-lock{border-radius:5px!important;border:1px solid #56656d!important}
+            #aio-server-lock-home.aio-home-lock:focus-within{outline:none!important}
+            #aio-server-lock-home.aio-home-lock:has(input:focus-visible){outline:2px solid #92b5c7!important;outline-offset:2px}
+            #aio-server-lock-home.aio-home-lock input{outline:none!important}
+            #aio-server-lock-home.aio-home-lock[data-locked="true"]{background:#dba16d!important;border-color:#dba16d!important}
+            #aio-server-lock-home.aio-home-lock svg{width:72%;height:72%}
+            #aio-home-brand{font-size:26px;letter-spacing:3.4px;line-height:1.05;font-weight:700}
+            #aio-home-brand small{font-size:10px;letter-spacing:2px;margin-top:3px}
+                        @media(prefers-reduced-motion:reduce){#homepage.aio-home-theme *{transition:none!important}}
             `;
             (document.head||document.documentElement).append(style);
         }
@@ -384,7 +410,29 @@
         if(select){
             select.classList.toggle('aio-lock-inset',cfg.homeTheme);
             const h=select.offsetHeight;
-            if(h>0)select.style.setProperty('--aio-lock-space',Math.round(h*.78)+9+'px');
+            if(h>0)select.style.setProperty('--aio-lock-space',Math.round(h*.62)+8+'px');
+            // Keep the native DOM and listeners; only change a verified two-control row.
+            if(nick && select.parentElement===nick.parentElement && select.parentElement.children.length===2){
+                select.parentElement.classList.toggle('aio-home-fields',cfg.homeTheme);
+            }
+            if(cfg.homeTheme){
+                const fullName=select.selectedOptions?.[0]?.textContent?.trim();
+                if(fullName)select.title=fullName;
+            }
+        }
+        const modes=[...new Set(['ffa-mode','sandbox-mode','battleroyale-mode','event-mode'].map(get).filter(Boolean))];
+        for(const mode of modes){
+            const active=mode.classList.contains('dark-blue-button-3-active')||mode.classList.contains('active')||mode.getAttribute('aria-selected')==='true'||mode.getAttribute('aria-pressed')==='true';
+            mode.classList.toggle('aio-mode-active',cfg.homeTheme&&active);
+        }
+        // Scope icon styling to small native clickable controls in side areas.
+        if(show){
+            const nodes=home.querySelectorAll('button,a,[role="button"],.nav-button,[class*="icon-button"],[class*="side-button"]');
+            for(const el of nodes){
+                if(el===play||el===select||modes.includes(el)||card?.contains(el))continue;
+                const rect=el.getBoundingClientRect();
+                if(rect.width>=22&&rect.width<=85&&rect.height>=22&&rect.height<=85)el.classList.add('aio-home-icon');
+            }
         }
         let brand=get('aio-home-brand');
         if(!brand){
@@ -397,13 +445,13 @@
         brand.style.display=showBrand?'block':'none';
         if(showBrand){
             brand.style.left=rect.left+'px';brand.style.width=rect.width+'px';
-            brand.style.top=Math.max(8,rect.top-54)+'px';
+            brand.style.top=Math.max(8,rect.top-46)+'px';
         }
     }
 
     // Server lock: native disabled control plus capture-phase guards.
     // The checkbox is anchored beside the original server-select, without moving it.
-    const serverControls='#server-select,#change-server,#ffa-mode,#sandbox-mode,#battleroyale-mode';
+    const serverControls='#server-select,#change-server,#ffa-mode,#sandbox-mode,#battleroyale-mode,#event-mode';
     const lockOwned=new Map();
     let lockedSelection=null, lockedSelect=null;
     function setServerLock(value) {
@@ -439,7 +487,7 @@
             box.style.display=show?'flex':'none';
             if(show){
                 const rect=select.getBoundingClientRect();
-                const size=Math.max(20,Math.round(rect.height*(cfg.homeTheme?.76:1)));
+                const size=Math.max(20,Math.round(rect.height*(cfg.homeTheme?.62:1)));
                 box.style.width=size+'px';box.style.height=size+'px';
                 const left=cfg.homeTheme?rect.right-size-4:rect.right+5;
                 box.style.left=Math.max(4,Math.min(left,innerWidth-size-4))+'px';
