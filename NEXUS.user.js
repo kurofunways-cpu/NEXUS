@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.9
+// @version      3.9.10
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1653,7 +1653,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.9',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.10',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2392,9 +2392,57 @@
     window.addEventListener('mousemove',e=>{
         if(e.isTrusted)holdSpinMouse={x:e.clientX,y:e.clientY};
     },true);
-    function spinVisual(point){
-        const canvas=get('game-canvas');if(!canvas)return;
-        canvas.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,clientX:point.x,clientY:point.y,view:window}));
+    // The local player is predicted from the real mouse, independently of
+    // the server angle. Rotate only the local avatar's canvas transform.
+    function spinVisualAngle(now=performance.now()){
+        return holdSpinBase+(now-holdSpinStarted)*spinTau/HOLD_SPIN_PERIOD;
+    }
+    function spinAngleDiff(a,b){return Math.atan2(Math.sin(a-b),Math.cos(a-b));}
+    function spinMatrixEqual(a,b){
+        return ['a','b','c','d','e','f'].every(k=>Math.abs(a[k]-b[k])<0.0001);
+    }
+    function installLocalSpinRenderer(){
+        const proto=window.CanvasRenderingContext2D?.prototype;
+        if(!proto||proto.__nxLocalSpinInstalled||typeof proto.rotate!=='function')return;
+        Object.defineProperty(proto,'__nxLocalSpinInstalled',{value:true});
+        const rotate=proto.rotate,modified=new WeakMap();
+        proto.rotate=function(angle){
+            if(this.canvas?.id!=='game-canvas'||!Number.isFinite(angle))return rotate.call(this,angle);
+            const prior=modified.get(this);
+            if(!holdSpinActive&&!prior)return rotate.call(this,angle);
+            const matrix=this.getTransform();
+            if(prior){
+                // Support renderers that undo a rotation explicitly instead of
+                // using save/restore. Never leave the world transform rotated.
+                if(spinMatrixEqual(matrix,prior.after)){
+                    if(Math.abs(spinAngleDiff(angle,-prior.native))<0.0001){
+                        modified.delete(this);
+                        return rotate.call(this,-prior.applied);
+                    }
+                    return rotate.call(this,angle);
+                }
+                modified.delete(this);
+            }
+            if(!holdSpinActive||!alive||!ownPosition||document.hidden)return rotate.call(this,angle);
+            const scale=Math.hypot(matrix.a,matrix.b),now=performance.now();
+            if(scale<0.05||now-lastPlayerTick>1000||
+                Math.abs(matrix.b)>scale*0.001||Math.abs(matrix.c)>scale*0.001||
+                matrix.a<=0||matrix.d<=0)return rotate.call(this,angle);
+            const x=(matrix.e-this.canvas.width/2)/scale,y=(matrix.f-this.canvas.height/2)/scale;
+            if(Math.hypot(x,y)>28)return rotate.call(this,angle);
+            // Do not rotate a nearby player or another context.
+            if(playerDirections.some(p=>Math.hypot(p.x-ownPosition.x-x,p.y-ownPosition.y-y)<Math.hypot(x,y)+14))return rotate.call(this,angle);
+            const mouse=holdSpinMouse?spinMouseAngle(holdSpinMouse):holdSpinBase;
+            // Native renderers can use different sprite orientation offsets.
+            // Match the native aim up to a quarter-turn; preserve its offset.
+            const offset=spinAngleDiff(angle,mouse);
+            const cardinal=Math.round(offset/(Math.PI/2))*Math.PI/2;
+            if(Math.abs(spinAngleDiff(offset,cardinal))>0.35)return rotate.call(this,angle);
+            const applied=spinAngleDiff(spinVisualAngle(now)+offset,0);
+            const result=rotate.call(this,applied);
+            modified.set(this,{native:angle,applied,after:this.getTransform()});
+            return result;
+        };
     }
     function stopHoldSpin(){
         const active=holdSpinActive;holdSpinActive=false;
@@ -2403,20 +2451,17 @@
         if(!active||!alive||ws!==holdOneSocket||ws?.readyState!==1||ws.bufferedAmount>=2048)return;
         const point=holdSpinMouse;
         const direction=point?spinAngleBytes(spinMouseAngle(point)):restore;
-        if(point&&!blocked())spinVisual(point);
         if(direction){aim=direction;try{send(13,...direction);}catch{}}
     }
     function holdSpinTick(now){
         holdSpinFrame=null;
         if(!holdSpinActive)return;
         if(!holdOneDown||holdOneCode!=='Digit2'||!holdOneAllowed()||ws!==holdOneSocket){stopHoldOne();return;}
-        const angle=holdSpinBase+(now-holdSpinStarted)*spinTau/HOLD_SPIN_PERIOD;
+        const angle=spinVisualAngle(now);
         if(now-holdSpinLastSent>=HOLD_SPIN_SEND_INTERVAL){
             try{send(13,...spinAngleBytes(angle));}catch{stopHoldOne();return;}
             holdSpinLastSent=now;
         }
-        const radius=Math.max(1,Math.min(innerWidth,innerHeight)*0.35);
-        spinVisual({x:innerWidth/2+Math.cos(angle)*radius,y:innerHeight/2+Math.sin(angle)*radius});
         if(holdSpinActive)holdSpinFrame=requestAnimationFrame(holdSpinTick);
     }
     function startHoldSpin(now){
@@ -2765,6 +2810,7 @@
         }
     }
     setupCanvasTheme();
+    installLocalSpinRenderer();
     // Refresh only the visual overlay between packets; placement remains tick-driven.
     setInterval(()=>{updateHudVisibility();renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
     setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();setupHatShop();},500);
