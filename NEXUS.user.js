@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.5.1
+// @version      3.5.2
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -491,17 +491,23 @@
     // Slate Canvas HUD. The game draws much of its HUD into game-canvas.
     // Only restyle screen-aligned UI-sized panels and named UI assets.
     // Never change draw coordinates, gameplay data, input, or world textures.
+    let hudPlaying=false;
+    const hudStats={calls:0,rectangles:0,images:0,text:0,zones:{},assets:new Set(),canvases:new Set(),styles:new Set()};
+    function updateHudVisibility(){
+        const home=get('homepage');
+        hudPlaying=!!home&&(home.style.display==='none'||getComputedStyle(home).display==='none');
+    }
     function hudZone(b,W,H){
         if(!b||W<=0||H<=0)return null;
         const {x,y,w,h}=b, right=x+w, bottom=y+h;
         const nw=w/H, nh=h/H;
         if(w<=0||h<=0||x<-.01*W||y<-.01*H||right>1.015*W||bottom>1.015*H)return null;
-        if(right>=W-.035*H&&y<=.16*H&&nw>=.15&&nw<=.42&&nh>=.15&&nh<=.48)return 'leaderboard';
-        if(right>=W-.25*H&&x>W-.43*H&&y<.075*H&&nw>=.025&&nw<=.09&&nh>=.025&&nh<=.09&&nw/nh>.65&&nw/nh<1.6)return 'toolbar';
-        if(x<=.04*H&&bottom>=H-.035*H&&nw>=.07&&nw<=.22&&nh>=.07&&nh<=.22&&nw/nh>.65&&nw/nh<1.6)return 'minimap';
-        if(right>=W-.035*H&&y>=.61*H&&nw>=.065&&nw<=.28&&nh>=.018&&nh<=.085&&nw/nh>=1.35)return 'resource';
+        if(right>=W-.06*H&&y<=.18*H&&nw>=.15&&nw<=.45&&nh>=.13&&nh<=.55)return 'leaderboard';
+        if(right>=W-.30*H&&x>W-.48*H&&y<.09*H&&nw>=.025&&nw<=.09&&nh>=.025&&nh<=.09&&nw/nh>.65&&nw/nh<1.6)return 'toolbar';
+        if(x<=.055*H&&bottom>=H-.055*H&&nw>=.07&&nw<=.24&&nh>=.07&&nh<=.24&&nw/nh>.65&&nw/nh<1.6)return 'minimap';
+        if(right>=W-.06*H&&y>=.61*H&&nw>=.05&&nw<=.30&&nh>=.014&&nh<=.09&&nw/nh>=1.35)return 'resource';
         if(y>=.70*H&&bottom<=1.015*H&&x>=W*.19&&right<=W*.81&&nw>=.028&&nw<=.15&&nh>=.028&&nh<=.15&&nw/nh>.72&&nw/nh<1.38)return 'slot';
-        if(y>=.68*H&&bottom<=H-.035*H&&nw>=.14&&nw<=.70&&nh>=.006&&nh<=.038&&Math.abs(x+w/2-W/2)<.06*W)return 'xp';
+        if(y>=.68*H&&bottom<=H-.035*H&&nw>=.12&&nw<=.70&&nh>=.004&&nh<=.042&&Math.abs(x+w/2-W/2)<.06*W)return 'xp';
         return null;
     }
     function hudBounds(matrix,x,y,w,h){
@@ -510,6 +516,7 @@
     }
     function hudColor(value){
         if(typeof value!=='string')return null;
+        if(/^#[\da-f]{3,4}$/i.test(value))value='#'+value.slice(1).split('').map(v=>v+v).join('');
         if(/^#[\da-f]{6}(?:[\da-f]{2})?$/i.test(value)){
             return [parseInt(value.slice(1,3),16),parseInt(value.slice(3,5),16),parseInt(value.slice(5,7),16),value.length===9?parseInt(value.slice(7,9),16)/255:1];
         }
@@ -543,7 +550,12 @@
         const orig={};
         for(const name of ['clearRect','beginPath','rect','roundRect','moveTo','lineTo','quadraticCurveTo','bezierCurveTo','arcTo','arc','ellipse','closePath','fill','stroke','fillRect','strokeRect','drawImage','fillText','strokeText'])if(typeof proto[name]==='function')orig[name]=proto[name];
         const paths=new WeakMap(), frames=new WeakMap(), assets=new WeakMap();
-        const active=ctx=>cfg.gameTheme&&alive&&ctx.canvas?.id==='game-canvas';
+        const active=ctx=>{
+            if(!cfg.gameTheme||!hudPlaying||ctx.canvas?.id!=='game-canvas')return false;
+            hudStats.calls++;
+            if(hudStats.canvases.size<8)hudStats.canvases.add(ctx.canvas.id+': '+ctx.canvas.width+'x'+ctx.canvas.height);
+            return true;
+        };
         const frame=ctx=>{
             let value=frames.get(ctx);
             if(!value){value={regions:[]};frames.set(ctx,value);}
@@ -552,7 +564,7 @@
         const box=(ctx,x,y,w,h)=>hudBounds(ctx.getTransform(),x,y,w,h);
         const zoneFor=(ctx,b)=>hudZone(b,ctx.canvas.width,ctx.canvas.height);
         const remember=(ctx,z,b)=>{
-            if(z==='leaderboard'||z==='minimap'||z==='resource'||z==='toolbar'||z==='slot'){
+            if(z==='leaderboard'||z==='minimap'||z==='resource'||z==='toolbar'||z==='slot'||z==='xp'){
                 const regions=frame(ctx).regions;
                 if(regions.length<64)regions.push({zone:z,...b});
             }
@@ -560,8 +572,11 @@
         const paint=(ctx,name,args,z,b)=>{
             const key=name==='stroke'||name==='strokeRect'?'strokeStyle':'fillStyle';
             const old=ctx[key], replacement=hudPaint(z,old,key==='strokeStyle');
+            if(hudStats.styles.size<36&&typeof old==='string')hudStats.styles.add(z+': '+old);
+            hudStats.zones[z]=(hudStats.zones[z]||0)+1;
             if(!replacement)return orig[name].apply(ctx,args);
-            if(key==='fillStyle')remember(ctx,z,b);
+            hudStats.rectangles++;
+            if(key==='fillStyle'||z==='xp')remember(ctx,z,b);
             const alpha=ctx.globalAlpha;
             try{
                 ctx[key]=replacement;
@@ -606,16 +621,20 @@
                 return orig[name].apply(this,args);
             };
         }
-        function pathBox(ctx){
+        function pathBox(ctx,stroke=false){
             const p=paths.get(ctx);
             if(!p||p.invalid)return null;
             if(p.rect)return box(ctx,...p.rect);
-            if(p.lines<3||p.points.length<4||p.points.length>28)return null;
+            if(stroke&&p.lines===1&&p.points.length===2&&Math.abs(p.points[0][1]-p.points[1][1])<.01&&ctx.lineWidth>=2){
+                const a=p.points[0],b=p.points[1];
+                return box(ctx,Math.min(a[0],b[0]),a[1]-ctx.lineWidth/2,Math.abs(a[0]-b[0]),ctx.lineWidth);
+            }
+            if(p.lines<2||p.points.length<4||p.points.length>28)return null;
             let x=Infinity,y=Infinity,r=-Infinity,b=-Infinity;
             for(const [px,py] of p.points){x=Math.min(x,px);y=Math.min(y,py);r=Math.max(r,px);b=Math.max(b,py);}
             // Closed rounded rectangles have axis-aligned edges; other paths are left alone.
             const edges=p.points.filter(([px,py])=>px===x||px===r||py===y||py===b);
-            if(edges.length<p.points.length*.8)return null;
+            if(edges.length<p.points.length*.6)return null;
             return box(ctx,x,y,r-x,b-y);
         }
         for(const name of ['fill','stroke','fillRect','strokeRect']){
@@ -625,8 +644,12 @@
                     const direct=name.endsWith('Rect');
                     // Path2D objects cannot be safely inspected; leave them unchanged.
                     if(direct||args.length===0||name==='fill'&&typeof args[0]==='string'){
-                        const b=direct?box(this,...args.slice(0,4)):pathBox(this);
-                        const z=zoneFor(this,b);
+                        const b=direct?box(this,...args.slice(0,4)):pathBox(this,name==='stroke');
+                        let z=zoneFor(this,b);
+                        if(!z&&b){
+                            const track=frames.get(this)?.regions.find(r=>r.zone==='xp'&&b.x>=r.x-2&&b.x+b.w<=r.x+r.w+2&&Math.abs(b.y-r.y)<4&&Math.abs(b.h-r.h)<5);
+                            if(track)z='xp';
+                        }
                         if(z)return paint(this,name,args,z,b);
                     }
                 }
@@ -639,7 +662,7 @@
             const src=img?.currentSrc||img?.src;
             if(typeof src!=='string')return null;
             const name=src.split(/[?#]/)[0].split('/').pop().toLowerCase();
-            if(!/(?:^ui_|(?:^|_)button|(?:^|_)map(?:_|\.|$)|(?:^|_)resource|leaderboard|(?:^|_)slot|(?:^|_)xp_bar|(?:^|_)age_bar|inv_(?:background|bg|frame|slot|button))/.test(name))return null;
+            if(!/(?:^ui_|button|(?:mini)?map|resource|leaderboard|slot|xp_bar|age_bar|inv_(?:background|bg|frame|slot|button))/.test(name))return null;
             if(/^(?:inv_)(?!background|bg|frame|slot|button)/.test(name))return null;
             const w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
             if(!w||!h||w*h>1024*1024)return null;
@@ -655,9 +678,13 @@
                 let changed=0;
                 for(let i=0;i<d.length;i+=4){
                     const r=d[i],g=d[i+1],b=d[i+2];
-                    if(d[i+3]===0||g<r-9||r<b-8||g-b<8||g-b>75||g>152||r<30||b<15||g-r>45)continue;
+                    if(d[i+3]===0)continue;
+                    const max=Math.max(r,g,b),min=Math.min(r,g,b);
+                    const mutedOlive=g>=r-9&&r>=b-8&&g-b>=7&&g-b<=80&&g<=170&&g-r<=45;
+                    const mutedPanel=max<=125&&max-min<=30&&d[i+3]<245;
+                    if(!mutedOlive&&!mutedPanel)continue;
                     const lum=(r+g+b)/3;
-                    d[i]=Math.round(lum*.65+13);d[i+1]=Math.round(lum*.72+17);d[i+2]=Math.round(lum*.78+22);changed++;
+                    d[i]=Math.round(lum*.43+19);d[i+1]=Math.round(lum*.48+28);d[i+2]=Math.round(lum*.51+36);changed++;
                 }
                 if(changed){c.putImageData(image,0,0);result=canvas;}
             }catch{/* Cross-origin or unsupported images retain the native appearance. */}
@@ -667,14 +694,15 @@
             if(active(this)&&img&&(img.src||img.currentSrc)){
                 // Fast reject world assets before measuring transforms.
                 const source=img.currentSrc||img.src;
-                if(/(?:ui_|button|map|resource|leaderboard|slot|age_bar|xp_bar)/i.test(source)){
+                if(/(?:ui_|inv_|button|map|resource|leaderboard|slot|age_bar|xp_bar)/i.test(source)){
+                    if(hudStats.assets.size<60)hudStats.assets.add(source.split(/[?#]/)[0].split('/').pop());
                     const d=args.length===8?args.slice(4):args.length===4?args:args.length===2?[...args,img.naturalWidth||img.width,img.naturalHeight||img.height]:null;
                     if(d){
                         const b=box(this,...d),z=zoneFor(this,b);
                         if(z){
                             remember(this,z,b);
                             const image=slateAsset(img,z);
-                            if(image)return orig.drawImage.call(this,image,...args);
+                            if(image){hudStats.images++;return orig.drawImage.call(this,image,...args);}
                         }
                     }
                 }
@@ -696,6 +724,7 @@
                             const font=this.font,stroke=this.strokeStyle,width=this.lineWidth,fill=this.fillStyle;
                             const size=font.match(/\d+(?:\.\d+)?px/);
                             if(size){
+                                hudStats.text++;
                                 try{
                                     this.font='650 '+size[0]+' system-ui, Arial, sans-serif';
                                     if(name==='strokeText'){this.strokeStyle='#222c33';this.lineWidth=Math.min(width,2.5);}
@@ -709,6 +738,14 @@
                 return orig[name].call(this,text,x,y,...rest);
             };
         }
+    }
+
+
+    function hudDiagnostics(){
+        const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right'].map(id=>{
+            const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
+        }).filter(Boolean);
+        return JSON.stringify({version:'3.5.2',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
@@ -726,6 +763,7 @@
             (document.head||document.documentElement).append(polish);
         }
         document.documentElement.classList.toggle('aio-game-slate',!!cfg.gameTheme);
+        updateHudVisibility();
     }
 
 
@@ -1229,6 +1267,10 @@
             automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
             const appearance=document.createElement('section');
             appearance.innerHTML="<label class=\"aio-row\">NEXUS main menu theme <input id=\"aio-home-theme-toggle\" type=\"checkbox\"></label><label class=\"aio-row\">In-game Slate theme <input id=\"aio-game-theme-toggle\" type=\"checkbox\"></label><label class=\"aio-row\">Clean main menu (hide promotions and clutter) <input id=\"aio-clean-menu\" type=\"checkbox\"></label><label class=\"aio-row\">Show Profile <input id=\"aio-show-profile\" type=\"checkbox\"></label><label class=\"aio-row\">Show Shop <input id=\"aio-show-shop\" type=\"checkbox\"></label><label class=\"aio-row\">Show Skins <input id=\"aio-show-skins\" type=\"checkbox\"></label><label class=\"aio-row\">Show Ranking <input id=\"aio-show-ranking\" type=\"checkbox\"></label><label class=\"aio-row\">Show Quests <input id=\"aio-show-quests\" type=\"checkbox\"></label><label class=\"aio-row\">Show game logo <input id=\"aio-show-logo\" type=\"checkbox\"></label><label class=\"aio-row\">Show account and extra shortcuts <input id=\"aio-show-extras\" type=\"checkbox\"></label><div style=\"font:11px system-ui;color:#92b5c7;padding:4px 3px 8px\">Clean menu hides promotional areas. Enable individual shortcuts to restore them. Turn off Clean main menu to restore the native layout.</div>";
+            const diagnosticRow=document.createElement('div');diagnosticRow.className='aio-row';
+            const diagnosticBtn=document.createElement('button');diagnosticBtn.type='button';diagnosticBtn.className='aio-bind';diagnosticBtn.textContent='Copy HUD diagnostics';
+            diagnosticBtn.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(hudDiagnostics());diagnosticBtn.textContent='Copied';}catch{const area=document.createElement('textarea');area.value=hudDiagnostics();area.readOnly=true;area.style.cssText='width:100%;height:130px;';diagnosticRow.after(area);area.select();}});
+            diagnosticRow.append(diagnosticBtn);appearance.append(diagnosticRow);
             root.append(appearance); collapseGroup(appearance,'Appearance');
             for(const [id,field] of [["aio-home-theme-toggle","homeTheme"],["aio-game-theme-toggle","gameTheme"],["aio-clean-menu","cleanMenu"],["aio-show-profile","showProfile"],["aio-show-shop","showShop"],["aio-show-skins","showSkins"],["aio-show-ranking","showRanking"],["aio-show-quests","showQuests"],["aio-show-logo","showLogo"],["aio-show-extras","showExtras"]]){
                 appearance.querySelector('#'+id).addEventListener('change',e=>{cfg[field]=e.target.checked;save();setupGameTheme();setupHomeTheme();syncServerLock();renderServerList();syncUI();});
@@ -1255,7 +1297,7 @@
     }
     setupCanvasTheme();
     // Refresh only the visual overlay between packets; placement remains tick-driven.
-    setInterval(()=>{renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
+    setInterval(()=>{updateHudVisibility();renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
     setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();},500);
     if(document.readyState==='complete') initialize(); else window.addEventListener('load',initialize,{once:true});
 })();
