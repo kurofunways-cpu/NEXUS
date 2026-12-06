@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.11
+// @version      3.9.12
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1653,7 +1653,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.11',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.12',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2407,7 +2407,7 @@
         const proto=window.CanvasRenderingContext2D?.prototype;
         if(!proto||proto.__nxLocalSpinInstalled||typeof proto.rotate!=='function')return;
         Object.defineProperty(proto,'__nxLocalSpinInstalled',{value:true});
-        const rotate=proto.rotate,modified=new WeakMap();
+        const rotate=proto.rotate,modified=new WeakMap(),localTracks=new WeakMap();
         proto.rotate=function(angle){
             if(this.canvas?.id!=='game-canvas'||!Number.isFinite(angle))return rotate.call(this,angle);
             const prior=modified.get(this);
@@ -2431,15 +2431,38 @@
                 Math.abs(matrix.b)>scale*0.001||Math.abs(matrix.c)>scale*0.001||
                 matrix.a<=0||matrix.d<=0)return rotate.call(this,angle);
             const x=(matrix.e-this.canvas.width/2)/scale,y=(matrix.f-this.canvas.height/2)/scale;
-            if(Math.hypot(x,y)>28)return rotate.call(this,angle);
-            // Do not rotate a nearby player or another context.
-            if(playerDirections.some(p=>Math.hypot(p.x-ownPosition.x-x,p.y-ownPosition.y-y)<Math.hypot(x,y)+14))return rotate.call(this,angle);
+            const centerDistance=Math.hypot(x,y),previous=localTracks.get(this);
+            const recent=previous&&previous.started===holdSpinStarted&&now-previous.at<=240;
+            const step=recent?Math.hypot(x-previous.x,y-previous.y):Infinity;
+            // Keep the identified local pivot across camera interpolation.
+            const following=recent&&centerDistance<=110&&step<=72;
+            if(centerDistance>32&&!following)return rotate.call(this,angle);
+            const localDistance=following?Math.min(centerDistance,step):centerDistance;
+            if(playerDirections.some(p=>Math.hypot(p.x-ownPosition.x-x,p.y-ownPosition.y-y)+12<localDistance))
+                return rotate.call(this,angle);
             const mouse=holdSpinMouse?spinMouseAngle(holdSpinMouse):holdSpinBase;
-            // Native renderers can use different sprite orientation offsets.
-            // Match the native aim up to a quarter-turn; preserve its offset.
-            const offset=spinAngleDiff(angle,mouse);
-            const cardinal=Math.round(offset/(Math.PI/2))*Math.PI/2;
-            if(Math.abs(spinAngleDiff(offset,cardinal))>0.35)return rotate.call(this,angle);
+            let pivotMouse=mouse;
+            if(holdSpinMouse&&typeof this.canvas.getBoundingClientRect==='function'){
+                const r=this.canvas.getBoundingClientRect();
+                if(r.width>0&&r.height>0){
+                    const px=r.left+matrix.e*r.width/this.canvas.width;
+                    const py=r.top+matrix.f*r.height/this.canvas.height;
+                    if(Math.hypot(holdSpinMouse.x-px,holdSpinMouse.y-py)>3)
+                        pivotMouse=Math.atan2(holdSpinMouse.y-py,holdSpinMouse.x-px);
+                }
+            }
+            const offsets=[spinAngleDiff(angle,mouse),spinAngleDiff(angle,pivotMouse)];
+            const nearest=offsets.map(offset=>({offset,cardinal:Math.round(offset/(Math.PI/2))*Math.PI/2}))
+                .sort((a,b)=>Math.abs(spinAngleDiff(a.offset,a.cardinal))-Math.abs(spinAngleDiff(b.offset,b.cardinal)))[0];
+            const error=Math.abs(spinAngleDiff(nearest.offset,nearest.cardinal));
+            // Preserve a previously established orientation through short aim
+            // disagreements instead of reverting to the mouse for one frame.
+            let offset=nearest.cardinal;
+            if(following){
+                const sameLayer=offsets.some(v=>Math.abs(spinAngleDiff(v,previous.offset))<=1.05);
+                if(sameLayer||error>0.35)offset=previous.offset;
+            }else if(error>0.35)return rotate.call(this,angle);
+            localTracks.set(this,{x,y,at:now,offset,started:holdSpinStarted});
             const applied=spinAngleDiff(spinVisualAngle(now)+offset,0);
             const result=rotate.call(this,applied);
             modified.set(this,{native:angle,applied,after:this.getTransform()});
