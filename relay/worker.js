@@ -1,4 +1,4 @@
-// NEXUS private position relay. Cloudflare Durable Objects.
+// NEXUS opt-in position relay. Cloudflare Durable Objects.
 import { DurableObject } from 'cloudflare:workers';
 const allowedOrigin=o=>o==='https://sploop.io'||(/^https:\/\/[a-z0-9-]+\.sploop\.io$/i.test(o||''));
 const position=m=>m&&m.t==='position'&&Number.isInteger(m.x)&&Number.isInteger(m.y)&&m.x>=0&&m.x<=65535&&m.y>=0&&m.y<=65535;
@@ -15,7 +15,7 @@ export class Room extends DurableObject {
     if(this.ctx.getWebSockets().length>=64)return new Response('Room full',{status:429});
     const pair=new WebSocketPair(),client=pair[0],server=pair[1];
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({id:crypto.randomUUID(),last:0});
+    server.serializeAttachment({id:crypto.randomUUID(),last:0,accepted:0,ack:0});
     return new Response(null,{status:101,webSocket:client});
   }
   broadcast(sender,packet){
@@ -28,7 +28,12 @@ export class Room extends DurableObject {
     if(!position(m))return;
     const state=ws.deserializeAttachment();if(!state)return;
     const now=Date.now();if(now-state.last<400)return;
-    state.last=now;ws.serializeAttachment(state);
+    state.last=now;state.accepted=(state.accepted||0)+1;
+    if(!state.ack||now-state.ack>=3000){
+      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted}));}catch{}
+      state.ack=now;
+    }
+    ws.serializeAttachment(state);
     this.broadcast(ws,{t:'position',id:state.id,x:m.x,y:m.y});
   }
   async webSocketClose(ws){const s=ws.deserializeAttachment();if(s)this.broadcast(ws,{t:'leave',id:s.id});}
