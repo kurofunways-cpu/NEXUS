@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.5.3
+// @version      3.5.4
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -492,10 +492,24 @@
     // Only restyle screen-aligned UI-sized panels and named UI assets.
     // Never change draw coordinates, gameplay data, input, or world textures.
     let hudPlaying=false;
-    const hudStats={calls:0,rectangles:0,images:0,text:0,zones:{},assets:new Set(),canvases:new Set(),styles:new Set(),contexts:new Set(),spritePanels:0,path2D:0};
+    const hudStats={calls:0,rectangles:0,images:0,text:0,zones:{},assets:new Set(),canvases:new Set(),styles:new Set(),contexts:new Set(),spritePanels:0,path2D:0,resourcePanels:0,cachedPanels:0,unmatched:new Set()};
     function updateHudVisibility(){
         const home=get('homepage');
         hudPlaying=!!home&&(home.style.display==='none'||getComputedStyle(home).display==='none');
+    }
+    // Asset families documented by Visual Extension, Sploop.io Plus and
+    // Crystall Texture. Do not treat entity/weapon textures as UI backgrounds.
+    function hudAssetKind(source){
+        const path=String(source||'').split(/[?#]/)[0].toLowerCase();
+        const name=path.split('/').pop();
+        if(/^inv_(?:background|bg|frame|slot|button)(?:[_.-]|$)/.test(name))return 'panel';
+        if(/\/img\/items\//.test(path)||/^inv_/.test(name))return 'item';
+        if(/(?:^|_)resource(?:_|\.|$)/.test(name)||/^(?:food|wood|stone|gold)_icon\./.test(name))return 'resource';
+        if(/(?:^|_)skull(?:_|\.|$)/.test(name))return 'kill';
+        if(/^(?:ui_)?(?:mini_?map|map)(?:_|\.|$)/.test(name))return 'map';
+        if(/^(?:ui_)?(?:leaderboard|slot|age_bar|xp_bar|tooltip|button)(?:_|\.|$)/.test(name))return 'panel';
+        if(/^ui_/.test(name)||/\/img\/ui\//.test(path))return 'ui';
+        return null;
     }
     function hudZone(b,W,H){
         if(!b||W<=0||H<=0)return null;
@@ -505,12 +519,28 @@
         if(right>=W-.06*H&&y<=.18*H&&nw>=.15&&nw<=.45&&nh>=.13&&nh<=.55)return 'leaderboard';
         if(right>=W-.30*H&&x>W-.48*H&&y<.09*H&&nw>=.025&&nw<=.09&&nh>=.025&&nh<=.09&&nw/nh>.65&&nw/nh<1.6)return 'toolbar';
         if(x<=.055*H&&bottom>=H-.055*H&&nw>=.07&&nw<=.24&&nh>=.07&&nh<=.24&&nw/nh>.65&&nw/nh<1.6)return 'minimap';
-        if(right>=W-.06*H&&y>=.61*H&&nw>=.05&&nw<=.30&&nh>=.014&&nh<=.09&&nw/nh>=1.35)return 'resource';
-        if((y>=.70*H||y<=.12*H)&&x>=W*.08&&right<=W*.92&&nw>=.028&&nw<=.16&&nh>=.028&&nh<=.16&&nw/nh>.72&&nw/nh<1.38)return y<=.12*H?'upgrade':'slot';
+        if(right>=W-.06*H&&y>=.58*H&&nw>=.04&&nw<=.32&&nh>=.012&&nh<=.095&&nw/nh>=1.25)return 'resource';
+        // Four-by-four minimap cells. Require the exact bottom-left area.
+        if(x>=0&&right<=.20*H&&y>=H-.20*H&&nw>=.014&&nw<=.065&&nh>=.014&&nh<=.065&&nw/nh>.75&&nw/nh<1.3)return 'mapCell';
+        if((y>=.70*H||y<=.12*H)&&x>=W*.035&&right<=W*.965&&nw>=.028&&nw<=.16&&nh>=.028&&nh<=.16&&nw/nh>.72&&nw/nh<1.38)return y<=.12*H?'upgrade':'slot';
         if(y>=.68*H&&bottom<=H-.035*H&&nw>=.12&&nw<=.70&&nh>=.004&&nh<=.042&&Math.abs(x+w/2-W/2)<.06*W)return 'xp';
         // Hover cards are rectangular, not square, and sit next to the item rows.
         if((y<=.25*H||y>=.53*H)&&x>=W*.02&&right<=W*.98&&nw>=.12&&nw<=.52&&nh>=.065&&nh<=.25&&nw/nh>=1.05&&nw/nh<=4.2)return 'tooltip';
         return null;
+    }
+    function hudAssetZone(kind,b,W,H){
+        if(!b||!kind||!W||!H)return null;
+        const {x,y,w,h}=b,r=x+w,d=y+h;
+        if(w<=0||h<=0||x<-.01*W||r>W+.02*H||y<-.01*H||d>H+.02*H)return null;
+        const size=Math.max(w,h)/H, ratio=w/h;
+        if(kind==='item'&&size>=.025&&size<=.16&&ratio>.65&&ratio<1.5&&x>=W*.035&&r<=W*.965){
+            if(y>=.79*H)return 'slot';
+            if(y<.15*H)return 'upgrade';
+        }
+        if(kind==='resource'&&x>=W-.25*H&&y>=.57*H&&size>=.012&&size<=.13)return 'resourceIcon';
+        if(kind==='kill'&&x>=W-.16*H&&y<.57*H&&size<=.10)return 'killIcon';
+        if(kind==='map'&&x<.045*H&&d>=H-.06*H&&size<=.25)return 'minimap';
+        return hudZone(b,W,H);
     }
     function hudBounds(matrix,x,y,w,h){
         if(!matrix||Math.abs(matrix.b)>1e-5||Math.abs(matrix.c)>1e-5||matrix.a<=0||matrix.d<=0||![x,y,w,h].every(Number.isFinite))return null;
@@ -531,9 +561,16 @@
         const [r,g,b,a]=c, max=Math.max(r,g,b),min=Math.min(r,g,b);
         const neutral=max-min<=34,olive=g>=r-12&&r>=b-8&&g-b<=80&&max<=160;
         const translucent=a<.9;
+        if(zone==='mapCell'){
+            // Keep snow, sand, water and markers distinguishable. Only tint the
+            // neutral/olive cell background or dark grid stroke.
+            if(stroke&&max<125&&max-min<70)return '#53636c';
+            if(!stroke&&olive&&max<120)return '#35424a';
+            return null;
+        }
         if(zone==='tooltip'){
             // Only the native brown hover-card palette; don't recolor arbitrary world shapes.
-            if(r>g+5&&g>=b-3&&r-b>=9&&r-b<=80&&max>=45&&max<=145)return stroke?'#4c5a62':'#29333b';
+            if(r>g+4&&g>=b-5&&r-b>=7&&r-b<=80&&max>=40&&max<=155)return stroke?'#4c5a62':'#29333b';
             return null;
         }
         if(zone==='xp'){
@@ -544,7 +581,7 @@
             if(g>r*1.15&&g>b*1.15&&max>120)return '#92b5c7';
             return null;
         }
-        if(stroke&&((neutral||olive)&&max<=155))return '#4c5a62';
+        if(stroke&&((neutral||olive)&&max<=155))return '#596a73';
         if(!stroke&&((neutral||olive)&&max<=160||translucent&&max<115)){
             return zone==='slot'||zone==='upgrade'?'rgba(53,66,74,.92)':'rgba(34,44,51,.91)';
         }
@@ -571,7 +608,7 @@
         const box=(ctx,x,y,w,h)=>hudBounds(ctx.getTransform(),x,y,w,h);
         const zoneFor=(ctx,b)=>hudZone(b,ctx.canvas.width,ctx.canvas.height);
         const remember=(ctx,z,b)=>{
-            if(z==='leaderboard'||z==='minimap'||z==='resource'||z==='toolbar'||z==='slot'||z==='xp'||z==='upgrade'||z==='tooltip'){
+            if(z==='leaderboard'||z==='minimap'||z==='resource'||z==='toolbar'||z==='slot'||z==='xp'||z==='upgrade'||z==='tooltip'||z==='mapCell'){
                 const regions=frame(ctx).regions;
                 if(regions.length<64)regions.push({zone:z,...b});
             }
@@ -581,7 +618,7 @@
             const old=ctx[key], replacement=hudPaint(z,old,key==='strokeStyle');
             if(hudStats.styles.size<36&&typeof old==='string')hudStats.styles.add(z+': '+old);
             hudStats.zones[z]=(hudStats.zones[z]||0)+1;
-            if(!replacement)return orig[name].apply(ctx,args);
+            if(!replacement){if(hudStats.unmatched.size<40&&typeof old==='string')hudStats.unmatched.add(z+': '+old);return orig[name].apply(ctx,args);}
             hudStats.rectangles++;
             if(key==='fillStyle'||z==='xp')remember(ctx,z,b);
             const alpha=ctx.globalAlpha;
@@ -667,7 +704,7 @@
         function pathBox(ctx,stroke=false,object=null){
             const p=object?pathObjects.get(object):paths.get(ctx);
             if(!p||p.invalid)return null;
-            if(p.rect)return box(ctx,...p.rect);
+            if(p.rect){const [x,y,w,h]=p.rect;return box(ctx,x+Math.min(0,w),y+Math.min(0,h),Math.abs(w),Math.abs(h));}
             if(stroke&&p.lines===1&&p.points.length===2&&Math.abs(p.points[0][1]-p.points[1][1])<.01&&ctx.lineWidth>=2){
                 const a=p.points[0],b=p.points[1];
                 return box(ctx,Math.min(a[0],b[0]),a[1]-ctx.lineWidth/2,Math.abs(a[0]-b[0]),ctx.lineWidth);
@@ -688,7 +725,7 @@
                     const object=!direct&&args[0]&&typeof args[0]==='object'?args[0]:null;
                     if(direct||args.length===0||name==='fill'&&typeof args[0]==='string'||object&&pathObjects.has(object)){
                         if(object)hudStats.path2D++;
-                        const b=direct?box(this,...args.slice(0,4)):pathBox(this,name==='stroke',object);
+                        const b=direct?box(this,args[0]+Math.min(0,args[2]),args[1]+Math.min(0,args[3]),Math.abs(args[2]),Math.abs(args[3])):pathBox(this,name==='stroke',object);
                         let z=zoneFor(this,b);
                         if(!z&&b){
                             const track=frames.get(this)?.regions.find(r=>r.zone==='xp'&&b.x>=r.x-2&&b.x+b.w<=r.x+r.w+2&&Math.abs(b.y-r.y)<4&&Math.abs(b.h-r.h)<5);
@@ -705,9 +742,8 @@
         function slateAsset(img,zone){
             const src=img?.currentSrc||img?.src;
             if(typeof src!=='string')return null;
-            const name=src.split(/[?#]/)[0].split('/').pop().toLowerCase();
-            if(!/(?:^ui_|button|(?:mini)?map|resource|leaderboard|slot|xp_bar|age_bar|inv_(?:background|bg|frame|slot|button))/.test(name))return null;
-            if(/^(?:inv_)(?!background|bg|frame|slot|button)/.test(name))return null;
+            const kind=hudAssetKind(src);
+            if(!['panel','ui','map'].includes(kind))return null;
             const w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
             if(!w||!h||w*h>1024*1024)return null;
             let cache=assets.get(img);
@@ -726,7 +762,8 @@
                     const max=Math.max(r,g,b),min=Math.min(r,g,b);
                     const mutedOlive=g>=r-9&&r>=b-8&&g-b>=7&&g-b<=80&&g<=170&&g-r<=45;
                     const mutedPanel=max<=125&&max-min<=30&&d[i+3]<245;
-                    if(!mutedOlive&&!mutedPanel)continue;
+                    const brownPanel=zone==='tooltip'&&r>g+4&&g>=b-5&&r-b>=7&&r-b<=80&&max<=155;
+                    if(!mutedOlive&&!mutedPanel&&!brownPanel)continue;
                     const lum=(r+g+b)/3;
                     d[i]=Math.round(lum*.43+19);d[i+1]=Math.round(lum*.48+28);d[i+2]=Math.round(lum*.51+36);changed++;
                 }
@@ -736,17 +773,14 @@
         }
         // Draw a Slate backing behind identified inventory artwork, independent of
         // the game's choice of cached paths or background textures.
-        function isItemAsset(source){
-            const name=String(source).split(/[?#]/)[0].split('/').pop().toLowerCase();
-            return /^inv_/.test(name)&&!/^inv_(?:background|bg|frame|slot|button)/.test(name);
-        }
+        function isItemAsset(source){return hudAssetKind(source)==='item';}
         function paintItemBacking(ctx,b,zone){
             if(!b||!['slot','upgrade'].includes(zone)||b.w/b.h<.7||b.w/b.h>1.4||!orig.roundRect||!orig.beginPath||!orig.fill||!orig.stroke)return;
             // Keep the native artwork, interaction geometry, and current path intact.
             const Path=window.Path2D;
             if(!Path||typeof ctx.save!=='function'||typeof ctx.setTransform!=='function')return;
             const size=Math.min(b.w,b.h),pad=size*.035;
-            const p=new Path();p.roundRect(b.x+pad,b.y+pad,b.w-2*pad,b.h-2*pad,Math.max(3,size*.085));
+            const p=new Path();if(typeof p.roundRect!=='function')return;p.roundRect(b.x+pad,b.y+pad,b.w-2*pad,b.h-2*pad,Math.max(3,size*.085));
             ctx.save();
             try{
                 ctx.setTransform(1,0,0,1,0,0);
@@ -757,19 +791,71 @@
                 remember(ctx,zone,b);hudStats.spritePanels++;
             }finally{ctx.restore();}
         }
+
+        // Resource icons are intentionally not recolored. Restyle the backing
+        // before drawing the original icon, so the existing text stays on top.
+        function resourceBacking(ctx,b){
+            if(!window.Path2D||!ctx.save||!ctx.setTransform||!orig.fill)return;
+            const W=ctx.canvas.width,H=ctx.canvas.height;
+            const x=b.x+b.w*.55,y=b.y+b.h*.18,w=W-x,h=b.h*.66;
+            if(w<.025*H||w>.22*H||h<.01*H||h>.085*H)return;
+            const p=new window.Path2D();if(typeof p.roundRect!=='function')return;
+            p.roundRect(x,y,w,h,Math.min(6,h*.16));
+            ctx.save();
+            try{ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.fillStyle='rgba(34,44,51,.92)';orig.fill.call(ctx,p);hudStats.resourcePanels++;}
+            finally{ctx.restore();}
+        }
+        // Some client builds draw cached UI canvases. Inspect only small,
+        // edge-aligned cached panels, once per source. Never sample the main
+        // game canvas or a full-size world render. A muted, translucent backing
+        // must be present on most of the outer edge before tinting is allowed.
+        const cachedHud=new WeakMap();
+        function cachedPanel(img,zone){
+            if(!['leaderboard','toolbar','resource','slot','upgrade','tooltip','xp'].includes(zone))return null;
+            if(!img||img.id==='game-canvas'||img===get('game-canvas')||img.src||img.currentSrc||typeof img.getContext!=='function')return null;
+            const w=img.width,h=img.height;
+            if(w<16||h<8||w>768||h>768||w*h>160000)return null;
+            let info=cachedHud.get(img);
+            if(!info||info.w!==w||info.h!==h||info.zone!==zone)info={w,h,zone,result:null,at:0};
+            const now=performance.now();
+            // The cached UI may change (e.g. leaderboard text); never reuse a
+            // rendered copy across calls. Only cache negative classification briefly.
+            if(info.at&&now-info.at<1000&&info.result===false)return null;
+            try{
+                const c=img.getContext('2d');if(!c)return null;
+                const raw=c.getImageData(0,0,w,h),d=raw.data;
+                const muted=(r,g,b,a)=>a>25&&a<250&&Math.max(r,g,b)<145&&Math.max(r,g,b)-Math.min(r,g,b)<65;
+                let good=0,total=0;
+                for(let y=2;y<h-2;y+=Math.max(1,Math.floor(h/10)))for(let x=2;x<w-2;x+=Math.max(1,Math.floor(w/10))){
+                    if(x>w*.2&&x<w*.8&&y>h*.2&&y<h*.8)continue;
+                    const i=(y*w+x)*4;if(d[i+3]===0)continue;total++;
+                    if(muted(d[i],d[i+1],d[i+2],d[i+3]))good++;
+                }
+                if(total<8||good/total<.7){info.at=now;info.result=false;cachedHud.set(img,info);return null;}
+                const output=document.createElement('canvas');output.width=w;output.height=h;
+                for(let i=0;i<d.length;i+=4){
+                    if(!muted(d[i],d[i+1],d[i+2],d[i+3]))continue;
+                    const shade=zone==='slot'||zone==='upgrade'?[53,66,74]:[34,44,51];
+                    d[i]=shade[0];d[i+1]=shade[1];d[i+2]=shade[2];d[i+3]=Math.max(d[i+3],210);
+                }
+                output.getContext('2d').putImageData(raw,0,0);hudStats.cachedPanels++;
+                return output;
+            }catch{info.at=now;info.result=false;cachedHud.set(img,info);return null;}
+        }
         if(orig.drawImage)proto.drawImage=function(img,...args){
-            if(active(this)&&img&&(img.src||img.currentSrc)){
-                // Fast reject world assets before measuring transforms.
-                const source=img.currentSrc||img.src;
-                if(/(?:ui_|inv_|button|map|resource|leaderboard|slot|age_bar|xp_bar)/i.test(source)){
-                    if(hudStats.assets.size<60)hudStats.assets.add(source.split(/[?#]/)[0].split('/').pop());
+            if(active(this)&&img){
+                const source=img.currentSrc||img.src||'',kind=hudAssetKind(source);
+                if(kind||(!source&&typeof img.getContext==='function')){
+                    if(kind&&hudStats.assets.size<100)hudStats.assets.add(source.split(/[?#]/)[0].split('/').pop());
                     const d=args.length===8?args.slice(4):args.length===4?args:args.length===2?[...args,img.naturalWidth||img.width,img.naturalHeight||img.height]:null;
                     if(d){
-                        const b=box(this,...d),z=zoneFor(this,b);
+                        const b=box(this,...d);
+                        const z=kind?hudAssetZone(kind,b,this.canvas.width,this.canvas.height):zoneFor(this,b);
                         if(z){
                             if(isItemAsset(source)&&['slot','upgrade'].includes(z))paintItemBacking(this,b,z);
+                            if(z==='resourceIcon')resourceBacking(this,b);
                             remember(this,z,b);
-                            const image=slateAsset(img,z);
+                            const image=kind?slateAsset(img,z):cachedPanel(img,z);
                             if(image){hudStats.images++;return orig.drawImage.call(this,image,...args);}
                         }
                     }
@@ -780,18 +866,20 @@
         for(const name of ['fillText','strokeText']){
             if(!orig[name])continue;
             proto[name]=function(text,x,y,...rest){
-                if(active(this)&&typeof text==='string'&&text.length<=64){
+                if(active(this)&&(typeof text==='string'||typeof text==='number')&&String(text).length<=120){
                     const b=box(this,x,y,0,0),W=this.canvas.width,H=this.canvas.height;
                     if(b){
-                        const label=text.trim();
+                        const label=String(text).trim();
                         const regions=frames.get(this)?.regions||[];
                         const inHud=regions.some(r=>b.x>=r.x-2&&b.x<=r.x+r.w+2&&b.y>=r.y-2&&b.y<=r.y+r.h+3);
                         const age=/^AGE\s+\d+$/i.test(label)&&b.y>.66*H&&b.y<.96*H&&Math.abs(b.x-W/2)<.14*W;
                         const numeric=/^\d[\d,.]*(?:[kmb])?$/i.test(label)&&b.x>W-.16*H&&(b.y>.67*H||b.y<.45*H);
                         const choose=/^CHOOSE ITEM$/i.test(label)&&b.y<.34*H&&Math.abs(b.x-W/2)<.18*W;
                         const ping=/^\d+\s*ms$/i.test(label)&&b.x<.15*W&&b.y<.12*H;
-                        const grid=/^[A-D][1-4]$/.test(label)&&b.x<.18*H&&b.y>.78*H;
-                        if(inHud||age||numeric||choose||ping||grid){
+                        const grid=/^[A-D][1-4]$/.test(label)&&b.x<.20*H&&b.y>.78*H;
+                        const kill=/^\d+$/.test(label)&&b.x>W-.16*H&&b.y>.20*H&&b.y<.55*H;
+                        const score=/^\d[\d,.]*(?:[kmb])?$/i.test(label)&&b.x>W-.36*H&&b.y<.38*H;
+                        if(inHud||age||numeric||choose||ping||grid||kill||score){
                             const font=this.font,stroke=this.strokeStyle,width=this.lineWidth,fill=this.fillStyle;
                             const size=font.match(/\d+(?:\.\d+)?px/);
                             if(size){
@@ -799,7 +887,7 @@
                                 try{
                                     this.font='650 '+size[0]+' system-ui, Arial, sans-serif';
                                     if(name==='strokeText'){this.strokeStyle='#222c33';this.lineWidth=Math.min(width,2.5);}
-                                    else if(age||choose||ping)this.fillStyle='#e8eef0';
+                                    else if(age||choose||ping||kill)this.fillStyle='#e8eef0';
                                     return orig[name].call(this,text,x,y,...rest);
                                 }finally{this.font=font;this.strokeStyle=stroke;this.lineWidth=width;this.fillStyle=fill;}
                             }
@@ -813,10 +901,10 @@
 
 
     function hudDiagnostics(){
-        const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right'].map(id=>{
+        const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.5.3',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.5.4',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
@@ -832,6 +920,11 @@
             const polish=document.createElement('style');polish.id='aio-hud-polish-style';
             polish.textContent='html.aio-game-slate :is(#leaderboard,#leaderboard-container,#leaderboard-wrapper,#leaderboard-list,#kill-counter,#kills-counter,#age-bar,#age-bar-container,#xp-bar,#resource-container,#resources-container,#inventory,#inventory-container,#hotbar,#hotbar-container,#minimap-wrapper){border-color:#4c5a62!important;border-radius:8px!important;box-shadow:none!important;font-family:system-ui,Arial,sans-serif!important;text-shadow:none!important}html.aio-game-slate :is(#leaderboard,#leaderboard-container,#leaderboard-wrapper,#resources-container,#resource-container,#hotbar-container,#minimap-wrapper){background-color:rgba(34,44,51,.88)!important}html.aio-game-slate :is(#age-bar,#xp-bar){background-color:#35424a!important}html.aio-game-slate :is(#age-bar-fill,#xp-bar-fill,#age-progress){background-color:#92b5c7!important}html.aio-game-slate :is(#top-wrap-right,#game-top-right,#game-buttons) :is(button,[role="button"],.game-button){background-color:#35424a!important;border-color:#4c5a62!important;border-radius:7px!important;box-shadow:none!important}';
             (document.head||document.documentElement).append(polish);
+        }
+        if(!get('aio-hud-extra-style')){
+            const extra=document.createElement('style');extra.id='aio-hud-extra-style';
+            extra.textContent='html.aio-game-slate :is(#tooltip,#item-tooltip,#upgrade-tooltip,#item-info,#pop-pack-builder,#pop-confirmation) {background-color:#29333b!important;color:#e8eef0!important;border-color:#4c5a62!important;border-radius:9px!important;box-shadow:none!important;text-shadow:none!important;font-family:system-ui,Arial,sans-serif!important} html.aio-game-slate :is(#tooltip,#item-tooltip,#upgrade-tooltip,#item-info) :is(.title,.description,.header,.name){text-shadow:none!important;-webkit-text-stroke:0!important;font-family:system-ui,Arial,sans-serif!important} html.aio-game-slate #pop-pack-builder :is(button,select,input[type="text"],textarea){border-radius:6px!important;border-color:#4c5a62!important;font-family:system-ui,Arial,sans-serif!important;text-shadow:none!important}';
+            (document.head||document.documentElement).append(extra);
         }
         document.documentElement.classList.toggle('aio-game-slate',!!cfg.gameTheme);
         updateHudVisibility();
