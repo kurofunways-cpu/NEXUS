@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.3
+// @version      3.9.4
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -52,7 +52,7 @@
     const effectiveMillCount=()=>millCount===null?millEstimate:Math.max(millCount,millEstimate);
     let opened = false, gearStyle = null, capture = null;
     const moveKeys = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
-    const stop = () => { keys.clear(); movement = 0; };
+    const stop = () => { keys.clear(); movement = 0; stopHoldOne(); };
     const NativeWebSocket=window.WebSocket;
     const originalSend = WebSocket.prototype.send;
     const bound = new WeakSet();
@@ -1651,7 +1651,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.3',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.4',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2369,7 +2369,63 @@
     for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','dblclick','auxclick','touchstart','touchend','wheel','keydown','keyup','input','change']){
         window.addEventListener(type,guardServer,{capture:true,passive:false});
     }
+
+    // Undisplayed convenience shortcut: hold physical 1 for one second.
+    // Dispatch normal local game key events; do not guess weapon IDs.
+    const HOLD_ONE_SEQUENCE=[1,2,2,1],HOLD_ONE_DELAY=1000,HOLD_ONE_INTERVAL=100;
+    let holdOneDown=false,holdOneTimer=null,holdOneIndex=0,holdOneSocket=null;
+    const holdOneEvents=new WeakSet();
+    function stopHoldOne(){
+        holdOneDown=false;holdOneIndex=0;holdOneSocket=null;
+        if(holdOneTimer!==null){clearTimeout(holdOneTimer);holdOneTimer=null;}
+    }
+    function holdOneAllowed(){
+        return alive&&!blocked()&&!capture&&ws?.readyState===1&&ws.bufferedAmount<2048&&
+            !Object.keys(bindings).some(k=>cfg[k]==='Digit1');
+    }
+    function dispatchHoldOneDigit(digit){
+        const code='Digit'+digit,key=String(digit),number=48+digit;
+        const target=document.activeElement||document.body||document;
+        for(const type of ['keydown','keyup']){
+            const e=new KeyboardEvent(type,{key,code,bubbles:true,cancelable:true,composed:true,keyCode:number,which:number});
+            // Chromium/game handlers may use legacy keyCode/which.
+            if(e.keyCode!==number)Object.defineProperty(e,'keyCode',{get:()=>number});
+            if(e.which!==number)Object.defineProperty(e,'which',{get:()=>number});
+            holdOneEvents.add(e);
+            target.dispatchEvent(e);
+        }
+    }
+    function holdOneTick(){
+        holdOneTimer=null;
+        if(!holdOneDown||!holdOneAllowed()||ws!==holdOneSocket){stopHoldOne();return;}
+        manualPriority();
+        dispatchHoldOneDigit(HOLD_ONE_SEQUENCE[holdOneIndex]);
+        holdOneIndex=(holdOneIndex+1)%HOLD_ONE_SEQUENCE.length;
+        if(holdOneDown)holdOneTimer=setTimeout(holdOneTick,HOLD_ONE_INTERVAL);
+    }
+    function holdOneKeyDown(e){
+        if(!e.isTrusted)return false;
+        if(e.code!=='Digit1'){
+            if(/^Digit[0-9]$|^Numpad[0-9]$/.test(e.code))stopHoldOne();
+            return false;
+        }
+        if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!holdOneAllowed()){
+            stopHoldOne();return false;
+        }
+        if(e.repeat){
+            if(holdOneDown){consume(e);return true;}
+            return false;
+        }
+        if(!holdOneDown){
+            holdOneDown=true;holdOneIndex=0;holdOneSocket=ws;
+            holdOneTimer=setTimeout(holdOneTick,HOLD_ONE_DELAY);
+        }
+        // Preserve the real first keydown so a tap works normally.
+        return false;
+    }
+
     window.addEventListener('keydown', e => {
+        if(holdOneEvents.has(e))return;
         if (capture) {
             consume(e); if (e.repeat) return;
             const field = capture; capture = null;
@@ -2378,7 +2434,8 @@
             }
             syncUI(); return;
         }
-        if (editing()) return;
+        if (editing()) {stopHoldOne();return;}
+        if(holdOneKeyDown(e))return;
         if (!e.repeat) {
             for (const k of Object.keys(actions)) {
                 if (e.code !== cfg[k]) continue;
@@ -2391,7 +2448,7 @@
             if (first) queueMicrotask(autoMill);
         }
     },true);
-    window.addEventListener('keyup', e => keys.delete(e.code),true);
+    window.addEventListener('keyup', e => {if(e.isTrusted&&e.code==='Digit1')stopHoldOne();keys.delete(e.code);},true);
     window.addEventListener('blur',stop);
     document.addEventListener('visibilitychange',stop);
     document.addEventListener('focusin',()=>{ if (editing()) stop(); });
