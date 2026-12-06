@@ -11,3 +11,5 @@ Version 3.7.2 uses the same server-wide room protocol as 3.7.1, so the existing 
 Reference: https://developers.cloudflare.com/durable-objects/examples/websocket-hibernation-server/
 
 Version 3.7.4 adds relay status acknowledgements and optional background-tab sharing. Clients display a short room fingerprint and counts of sent, received and accepted position messages. The worker must redeploy to provide acknowledgement status.
+
+Version 3.7.8 optionally relays the temporary unsigned 16-bit in-game player ID alongside coordinates to deduplicate local and relay arrows. It is not an account identifier or authenticated identity; older clients remain compatible.

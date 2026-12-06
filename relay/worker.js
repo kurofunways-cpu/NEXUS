@@ -34,7 +34,7 @@ export class Room extends DurableObject {
       state.ack=now;
     }
     ws.serializeAttachment(state);
-    this.broadcast(ws,{t:'position',id:state.id,x:m.x,y:m.y});
+    this.broadcast(ws,{t:'position',id:state.id,x:m.x,y:m.y,...(Number.isInteger(m.gameId)&&m.gameId>=0&&m.gameId<=65535?{gameId:m.gameId}:{})});
   }
   async webSocketClose(ws){const s=ws.deserializeAttachment();if(s)this.broadcast(ws,{t:'leave',id:s.id});}
   async webSocketError(ws){const s=ws.deserializeAttachment();if(s)this.broadcast(ws,{t:'leave',id:s.id});try{ws.close(1011,'Connection error');}catch{}}
