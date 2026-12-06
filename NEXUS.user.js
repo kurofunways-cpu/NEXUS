@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.5.0
+// @version      3.5.1
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -487,6 +487,230 @@
         serverListPanel.style.top=Math.max(10,Math.min(y,innerHeight-height-10))+'px';
     }
 
+
+    // Slate Canvas HUD. The game draws much of its HUD into game-canvas.
+    // Only restyle screen-aligned UI-sized panels and named UI assets.
+    // Never change draw coordinates, gameplay data, input, or world textures.
+    function hudZone(b,W,H){
+        if(!b||W<=0||H<=0)return null;
+        const {x,y,w,h}=b, right=x+w, bottom=y+h;
+        const nw=w/H, nh=h/H;
+        if(w<=0||h<=0||x<-.01*W||y<-.01*H||right>1.015*W||bottom>1.015*H)return null;
+        if(right>=W-.035*H&&y<=.16*H&&nw>=.15&&nw<=.42&&nh>=.15&&nh<=.48)return 'leaderboard';
+        if(right>=W-.25*H&&x>W-.43*H&&y<.075*H&&nw>=.025&&nw<=.09&&nh>=.025&&nh<=.09&&nw/nh>.65&&nw/nh<1.6)return 'toolbar';
+        if(x<=.04*H&&bottom>=H-.035*H&&nw>=.07&&nw<=.22&&nh>=.07&&nh<=.22&&nw/nh>.65&&nw/nh<1.6)return 'minimap';
+        if(right>=W-.035*H&&y>=.61*H&&nw>=.065&&nw<=.28&&nh>=.018&&nh<=.085&&nw/nh>=1.35)return 'resource';
+        if(y>=.70*H&&bottom<=1.015*H&&x>=W*.19&&right<=W*.81&&nw>=.028&&nw<=.15&&nh>=.028&&nh<=.15&&nw/nh>.72&&nw/nh<1.38)return 'slot';
+        if(y>=.68*H&&bottom<=H-.035*H&&nw>=.14&&nw<=.70&&nh>=.006&&nh<=.038&&Math.abs(x+w/2-W/2)<.06*W)return 'xp';
+        return null;
+    }
+    function hudBounds(matrix,x,y,w,h){
+        if(!matrix||Math.abs(matrix.b)>1e-5||Math.abs(matrix.c)>1e-5||matrix.a<=0||matrix.d<=0||![x,y,w,h].every(Number.isFinite))return null;
+        return {x:x*matrix.a+matrix.e,y:y*matrix.d+matrix.f,w:w*matrix.a,h:h*matrix.d};
+    }
+    function hudColor(value){
+        if(typeof value!=='string')return null;
+        if(/^#[\da-f]{6}(?:[\da-f]{2})?$/i.test(value)){
+            return [parseInt(value.slice(1,3),16),parseInt(value.slice(3,5),16),parseInt(value.slice(5,7),16),value.length===9?parseInt(value.slice(7,9),16)/255:1];
+        }
+        const m=value.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*(?:,\s*(\d*\.?\d+)\s*)?\)$/i);
+        return m?[+m[1],+m[2],+m[3],m[4]===undefined?1:+m[4]]:null;
+    }
+    function hudPaint(zone,style,stroke){
+        const c=hudColor(style);
+        if(!c||c[3]===0)return null;
+        const [r,g,b,a]=c, max=Math.max(r,g,b),min=Math.min(r,g,b);
+        const neutral=max-min<=34,olive=g>=r-12&&r>=b-8&&g-b<=80&&max<=160;
+        const translucent=a<.9;
+        if(zone==='xp'){
+            // Preserve the actual progress width and separate fill from its track.
+            if(r>g*1.12&&r>b*1.12&&max<170)return '#35424a';
+            if(r>=150&&g>=90&&b<r*.8)return '#e9a365';
+            if((neutral||olive)&&max<145)return stroke?'#4c5a62':'#35424a';
+            if(g>r*1.15&&g>b*1.15&&max>120)return '#92b5c7';
+            return null;
+        }
+        if(stroke&&((neutral||olive)&&max<=155))return '#4c5a62';
+        if(!stroke&&((neutral||olive)&&max<=160||translucent&&max<115)){
+            return zone==='slot'?'rgba(53,66,74,.86)':'rgba(34,44,51,.88)';
+        }
+        return null;
+    }
+    function setupCanvasTheme(){
+        const proto=window.CanvasRenderingContext2D?.prototype;
+        if(!proto||proto.__nxSlateInstalled)return;
+        Object.defineProperty(proto,'__nxSlateInstalled',{value:true});
+        const orig={};
+        for(const name of ['clearRect','beginPath','rect','roundRect','moveTo','lineTo','quadraticCurveTo','bezierCurveTo','arcTo','arc','ellipse','closePath','fill','stroke','fillRect','strokeRect','drawImage','fillText','strokeText'])if(typeof proto[name]==='function')orig[name]=proto[name];
+        const paths=new WeakMap(), frames=new WeakMap(), assets=new WeakMap();
+        const active=ctx=>cfg.gameTheme&&alive&&ctx.canvas?.id==='game-canvas';
+        const frame=ctx=>{
+            let value=frames.get(ctx);
+            if(!value){value={regions:[]};frames.set(ctx,value);}
+            return value;
+        };
+        const box=(ctx,x,y,w,h)=>hudBounds(ctx.getTransform(),x,y,w,h);
+        const zoneFor=(ctx,b)=>hudZone(b,ctx.canvas.width,ctx.canvas.height);
+        const remember=(ctx,z,b)=>{
+            if(z==='leaderboard'||z==='minimap'||z==='resource'||z==='toolbar'||z==='slot'){
+                const regions=frame(ctx).regions;
+                if(regions.length<64)regions.push({zone:z,...b});
+            }
+        };
+        const paint=(ctx,name,args,z,b)=>{
+            const key=name==='stroke'||name==='strokeRect'?'strokeStyle':'fillStyle';
+            const old=ctx[key], replacement=hudPaint(z,old,key==='strokeStyle');
+            if(!replacement)return orig[name].apply(ctx,args);
+            if(key==='fillStyle')remember(ctx,z,b);
+            const alpha=ctx.globalAlpha;
+            try{
+                ctx[key]=replacement;
+                // The native HUD is often drawn using a separate opacity value.
+                // Keep it readable while respecting fades.
+                if(alpha>=.2&&alpha<.7)ctx.globalAlpha=Math.min(1,alpha+.22);
+                return orig[name].apply(ctx,args);
+            }finally{ctx[key]=old;ctx.globalAlpha=alpha;}
+        };
+        if(orig.clearRect)proto.clearRect=function(...args){
+            if(active(this))frames.delete(this);
+            return orig.clearRect.apply(this,args);
+        };
+        if(orig.beginPath)proto.beginPath=function(...args){
+            if(active(this))paths.set(this,{points:[],lines:0,rect:null,invalid:false,moves:0});
+            else paths.delete(this);
+            return orig.beginPath.apply(this,args);
+        };
+        for(const name of ['rect','roundRect','moveTo','lineTo','quadraticCurveTo','bezierCurveTo','arcTo','arc','ellipse','closePath']){
+            if(!orig[name])continue;
+            proto[name]=function(...args){
+                const p=paths.get(this);
+                if(p&&!p.invalid){
+                    if(name==='rect'||name==='roundRect'){
+                        if(p.points.length||p.rect)p.invalid=true;
+                        else p.rect=args.slice(0,4);
+                    }else if(name==='arc'||name==='ellipse'){
+                        p.invalid=true;
+                    }else if(name!=='closePath'){
+                        if(p.rect||p.points.length>24)p.invalid=true;
+                        else{
+                            if(name==='moveTo'&&++p.moves>1)p.invalid=true;
+                            if(name==='lineTo')p.lines++;
+                            const n=name==='arcTo'?4:name==='bezierCurveTo'?6:name==='quadraticCurveTo'?4:2;
+                            for(let i=0;i<n;i+=2){
+                                if(!Number.isFinite(args[i])||!Number.isFinite(args[i+1])){p.invalid=true;break;}
+                                p.points.push([args[i],args[i+1]]);
+                            }
+                        }
+                    }
+                }
+                return orig[name].apply(this,args);
+            };
+        }
+        function pathBox(ctx){
+            const p=paths.get(ctx);
+            if(!p||p.invalid)return null;
+            if(p.rect)return box(ctx,...p.rect);
+            if(p.lines<3||p.points.length<4||p.points.length>28)return null;
+            let x=Infinity,y=Infinity,r=-Infinity,b=-Infinity;
+            for(const [px,py] of p.points){x=Math.min(x,px);y=Math.min(y,py);r=Math.max(r,px);b=Math.max(b,py);}
+            // Closed rounded rectangles have axis-aligned edges; other paths are left alone.
+            const edges=p.points.filter(([px,py])=>px===x||px===r||py===y||py===b);
+            if(edges.length<p.points.length*.8)return null;
+            return box(ctx,x,y,r-x,b-y);
+        }
+        for(const name of ['fill','stroke','fillRect','strokeRect']){
+            if(!orig[name])continue;
+            proto[name]=function(...args){
+                if(active(this)){
+                    const direct=name.endsWith('Rect');
+                    // Path2D objects cannot be safely inspected; leave them unchanged.
+                    if(direct||args.length===0||name==='fill'&&typeof args[0]==='string'){
+                        const b=direct?box(this,...args.slice(0,4)):pathBox(this);
+                        const z=zoneFor(this,b);
+                        if(z)return paint(this,name,args,z,b);
+                    }
+                }
+                return orig[name].apply(this,args);
+            };
+        }
+        // Only recolor muted olive pixels inside explicitly UI-named images.
+        // Preserve the original artwork, transparency, selection indicators and map terrain.
+        function slateAsset(img,zone){
+            const src=img?.currentSrc||img?.src;
+            if(typeof src!=='string')return null;
+            const name=src.split(/[?#]/)[0].split('/').pop().toLowerCase();
+            if(!/(?:^ui_|(?:^|_)button|(?:^|_)map(?:_|\.|$)|(?:^|_)resource|leaderboard|(?:^|_)slot|(?:^|_)xp_bar|(?:^|_)age_bar|inv_(?:background|bg|frame|slot|button))/.test(name))return null;
+            if(/^(?:inv_)(?!background|bg|frame|slot|button)/.test(name))return null;
+            const w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
+            if(!w||!h||w*h>1024*1024)return null;
+            let cache=assets.get(img);
+            if(!cache||cache.src!==src){cache={src,zones:new Map()};assets.set(img,cache);}
+            if(cache.zones.has(zone))return cache.zones.get(zone);
+            let result=null;
+            try{
+                const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+                const c=canvas.getContext('2d',{willReadFrequently:true});
+                orig.drawImage.call(c,img,0,0,w,h);
+                const image=c.getImageData(0,0,w,h),d=image.data;
+                let changed=0;
+                for(let i=0;i<d.length;i+=4){
+                    const r=d[i],g=d[i+1],b=d[i+2];
+                    if(d[i+3]===0||g<r-9||r<b-8||g-b<8||g-b>75||g>152||r<30||b<15||g-r>45)continue;
+                    const lum=(r+g+b)/3;
+                    d[i]=Math.round(lum*.65+13);d[i+1]=Math.round(lum*.72+17);d[i+2]=Math.round(lum*.78+22);changed++;
+                }
+                if(changed){c.putImageData(image,0,0);result=canvas;}
+            }catch{/* Cross-origin or unsupported images retain the native appearance. */}
+            cache.zones.set(zone,result);return result;
+        }
+        if(orig.drawImage)proto.drawImage=function(img,...args){
+            if(active(this)&&img&&(img.src||img.currentSrc)){
+                // Fast reject world assets before measuring transforms.
+                const source=img.currentSrc||img.src;
+                if(/(?:ui_|button|map|resource|leaderboard|slot|age_bar|xp_bar)/i.test(source)){
+                    const d=args.length===8?args.slice(4):args.length===4?args:args.length===2?[...args,img.naturalWidth||img.width,img.naturalHeight||img.height]:null;
+                    if(d){
+                        const b=box(this,...d),z=zoneFor(this,b);
+                        if(z){
+                            remember(this,z,b);
+                            const image=slateAsset(img,z);
+                            if(image)return orig.drawImage.call(this,image,...args);
+                        }
+                    }
+                }
+            }
+            return orig.drawImage.call(this,img,...args);
+        };
+        for(const name of ['fillText','strokeText']){
+            if(!orig[name])continue;
+            proto[name]=function(text,x,y,...rest){
+                if(active(this)&&typeof text==='string'&&text.length<=64){
+                    const b=box(this,x,y,0,0),W=this.canvas.width,H=this.canvas.height;
+                    if(b){
+                        const label=text.trim();
+                        const regions=frames.get(this)?.regions||[];
+                        const inHud=regions.some(r=>b.x>=r.x-2&&b.x<=r.x+r.w+2&&b.y>=r.y-2&&b.y<=r.y+r.h+3);
+                        const age=/^AGE\s+\d+$/i.test(label)&&b.y>.66*H&&b.y<.96*H&&Math.abs(b.x-W/2)<.14*W;
+                        const numeric=/^\d[\d,.]*(?:[kmb])?$/i.test(label)&&b.x>W-.16*H&&(b.y>.67*H||b.y<.45*H);
+                        if(inHud||age||numeric){
+                            const font=this.font,stroke=this.strokeStyle,width=this.lineWidth,fill=this.fillStyle;
+                            const size=font.match(/\d+(?:\.\d+)?px/);
+                            if(size){
+                                try{
+                                    this.font='650 '+size[0]+' system-ui, Arial, sans-serif';
+                                    if(name==='strokeText'){this.strokeStyle='#222c33';this.lineWidth=Math.min(width,2.5);}
+                                    else if(age)this.fillStyle='#e8eef0';
+                                    return orig[name].call(this,text,x,y,...rest);
+                                }finally{this.font=font;this.strokeStyle=stroke;this.lineWidth=width;this.fillStyle=fill;}
+                            }
+                        }
+                    }
+                }
+                return orig[name].call(this,text,x,y,...rest);
+            };
+        }
+    }
+
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
     function setupGameTheme() {
         if(!document.documentElement)return;
@@ -495,6 +719,11 @@
             style=document.createElement('style');style.id='aio-game-theme-style';
             style.textContent="\n/* NEXUS Slate — native HUD. CSS only; retain native layout, visibility and events. */\nhtml.aio-game-slate {\n    --nx-panel: #222c33;\n    --nx-field: #35424a;\n    --nx-line: #4c5a62;\n    --nx-fg: #e8eef0;\n    --nx-muted: #aab8bf;\n    --nx-accent: #92b5c7;\n    --nx-gold: #e9a365;\n    --nx-positive: #8db4a0;\n    --nx-danger: #d78c89;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-progress-loss,#pop-confirmation,#pop-death,#pop-disconnected,#pop-kick,#pop-error,#pop-pack-builder,#pop-ui > .pop:not(#pop-settings),#pop-ui > [id^=\"pop-\"]:not(#pop-settings)) {\n    background-color: var(--nx-panel)!important;\n    color: var(--nx-fg)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 12px!important;\n    box-shadow: 0 8px 26px rgba(0,0,0,.24)!important;\n    text-shadow: none!important;\n    font-family: system-ui,Arial,sans-serif!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(.pop-title,.menu-title,.hat-shop-title,.shop-title,.text-shadowed-4):not(#pop-settings *) {\n    font-family: system-ui,Arial,sans-serif!important;\n    color: var(--nx-fg)!important;\n    text-shadow: none!important;\n    -webkit-text-stroke: 0!important;\n    font-weight: 700!important;\n}\nhtml.aio-game-slate :is(#hat_menu_content,#clan_menu_content) {\n    background-color: transparent!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 8px!important;\n    box-shadow: none!important;\n    scrollbar-width: thin;\n    scrollbar-color: var(--nx-accent) var(--nx-panel);\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) :is(.menu-item,.subcontent-bg) {\n    background-color: var(--nx-field)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 7px!important;\n    box-shadow: none!important;\n    color: var(--nx-fg)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) .menu-item {\n    margin-bottom: 5px;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) :is(.header,.description,.column-flex-extra,.menu-pricing,.pricing,.hat_price_tag) {\n    font-family: system-ui,Arial,sans-serif!important;\n    text-shadow: none!important;\n    -webkit-text-stroke: 0!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) .header {\n    color: var(--nx-fg)!important;\n    font-weight: 650!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) .description {\n    color: var(--nx-muted)!important;\n}\nhtml.aio-game-slate #hat-menu :is(.pricing,.hat_price_tag) {\n    color: var(--nx-gold)!important;\n    font-variant-numeric: tabular-nums;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(button,.green-button,.red-button,.orange-button,.dark-blue-button,.dark-blue-button-3,.action,.hat_action_button):not(#pop-settings *) {\n    border-color: var(--nx-line)!important;\n    border-radius: 6px!important;\n    box-shadow: none!important;\n    font-family: system-ui,Arial,sans-serif!important;\n    text-shadow: none!important;\n    -webkit-text-stroke: 0!important;\n    font-weight: 650!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(button,.dark-blue-button,.dark-blue-button-3,.action):not(#pop-settings *) {\n    background-color: var(--nx-field)!important;\n    color: var(--nx-fg)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) .green-button:not(#pop-settings *) {\n    background-color: #3c5a51!important;\n    color: #e1f2e9!important;\n    border-color: #668d7d!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) .orange-button:not(#pop-settings *) {\n    background-color: var(--nx-gold)!important;\n    color: #242b2d!important;\n    border-color: var(--nx-gold)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) .red-button:not(#pop-settings *) {\n    background-color: #593e42!important;\n    color: #f3d9d8!important;\n    border-color: #9c6263!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(button,.action,.green-button,.red-button,.orange-button,.dark-blue-button):not(#pop-settings *):not(:disabled):hover {\n    border-color: var(--nx-accent)!important;\n    filter: brightness(1.09);\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(.active,.selected,.dark-blue-button-3-active,[aria-pressed=\"true\"],[aria-selected=\"true\"]):not(#pop-settings *) {\n    border-color: var(--nx-accent)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(button,.action,[role=\"button\"]):is(:disabled,[aria-disabled=\"true\"]):not(#pop-settings *) {\n    opacity: .65!important;\n    cursor: not-allowed!important;\n}\nhtml.aio-game-slate :is(#clan-menu,#chat-wrapper,#pop-ui) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=hidden]),textarea,select):not(#pop-settings *) {\n    background-color: var(--nx-field)!important;\n    color: var(--nx-fg)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 7px!important;\n    box-shadow: none!important;\n    font-family: system-ui,Arial,sans-serif!important;\n    text-shadow: none!important;\n    -webkit-text-stroke: 0!important;\n}\nhtml.aio-game-slate :is(#clan-menu,#chat-wrapper,#pop-ui) :is(input,textarea):not(#pop-settings *)::placeholder {\n    color: var(--nx-muted)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#chat-wrapper,#pop-ui) :is(input,textarea,button,select,[role=\"button\"]):not(#pop-settings *):focus-visible {\n    outline: 2px solid var(--nx-accent)!important;\n    outline-offset: 2px;\n}\nhtml.aio-game-slate #pop-progress-loss #change-server:not(:disabled):not([aria-disabled=\"true\"]) {\n    background-color: var(--nx-gold)!important;\n    color: #242b2d!important;\n    border-color: var(--nx-gold)!important;\n}\nhtml.aio-game-slate #pop-progress-loss :is(.description,.pop-description) {\n    color: var(--nx-muted)!important;\n    text-shadow: none!important;\n}\nhtml.aio-game-slate #aio-server-lock-hint {\n    background-color: var(--nx-field)!important;\n    border-color: var(--nx-line)!important;\n}\n/* Optional DOM-based HUD nodes. Unmatched selectors are inert.\n   Canvas-rendered UI, health, progress values and item artwork are not overridden. */\nhtml.aio-game-slate :is(#leaderboard,#ranking-rank-container,#item-info,#item-tooltip,#upgrade-tooltip,#resource-display,#resources-display,#minimap-wrapper) {\n    background-color: rgba(34,44,51,.88)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 9px!important;\n    box-shadow: none!important;\n    color: var(--nx-fg)!important;\n    font-family: system-ui,Arial,sans-serif!important;\n    text-shadow: none!important;\n}\nhtml.aio-game-slate :is(#inventory,#inventory-container,#action-bar,#item-bar,#upgrade-container,#upgrade-menu) :is(.item-slot,.inventory-item,.action-bar-item,.upgrade-item) {\n    background-color: rgba(53,66,74,.86)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 7px!important;\n    box-shadow: none!important;\n}\nhtml.aio-game-slate :is(#inventory,#inventory-container,#action-bar,#item-bar,#upgrade-container,#upgrade-menu) :is(.item-slot,.inventory-item,.action-bar-item,.upgrade-item):is(.active,.selected,[aria-selected=\"true\"]) {\n    border-color: var(--nx-accent)!important;\n}\nhtml.aio-game-slate :is(#top-wrap-left,#top-wrap-right):not(.aio-home-side) {\n    background-color: rgba(34,44,51,.88)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 8px!important;\n    box-shadow: none!important;\n}\n";
             (document.head||document.documentElement).append(style);
+        }
+        if(!get('aio-hud-polish-style')){
+            const polish=document.createElement('style');polish.id='aio-hud-polish-style';
+            polish.textContent='html.aio-game-slate :is(#leaderboard,#leaderboard-container,#leaderboard-wrapper,#leaderboard-list,#kill-counter,#kills-counter,#age-bar,#age-bar-container,#xp-bar,#resource-container,#resources-container,#inventory,#inventory-container,#hotbar,#hotbar-container,#minimap-wrapper){border-color:#4c5a62!important;border-radius:8px!important;box-shadow:none!important;font-family:system-ui,Arial,sans-serif!important;text-shadow:none!important}html.aio-game-slate :is(#leaderboard,#leaderboard-container,#leaderboard-wrapper,#resources-container,#resource-container,#hotbar-container,#minimap-wrapper){background-color:rgba(34,44,51,.88)!important}html.aio-game-slate :is(#age-bar,#xp-bar){background-color:#35424a!important}html.aio-game-slate :is(#age-bar-fill,#xp-bar-fill,#age-progress){background-color:#92b5c7!important}html.aio-game-slate :is(#top-wrap-right,#game-top-right,#game-buttons) :is(button,[role="button"],.game-button){background-color:#35424a!important;border-color:#4c5a62!important;border-radius:7px!important;box-shadow:none!important}';
+            (document.head||document.documentElement).append(polish);
         }
         document.documentElement.classList.toggle('aio-game-slate',!!cfg.gameTheme);
     }
@@ -517,6 +746,7 @@
             const style=document.createElement('style');style.id='aio-clean-menu-style';
             style.textContent=[
                 'html.aio-clean-menu #homepage :is(#cross-promo,#bottom-wrap,#game-left-content-main,#game-right-content-main,#game-bottom-content,#left-content,#right-content,#shop-io-games,#google_play){display:none!important}',
+                'html.aio-clean-menu #nav-game{display:none!important}',
                 'html.aio-clean-menu #homepage #game-content{justify-content:center!important}',
                 'html.aio-clean-menu #homepage #main-content{width:auto!important}',
                 'html.aio-clean-menu #homepage .background-img-play{display:none!important}',
@@ -1023,6 +1253,7 @@
             observer.observe(document.documentElement,{childList:true,subtree:true});
         }
     }
+    setupCanvasTheme();
     // Refresh only the visual overlay between packets; placement remains tick-driven.
     setInterval(()=>{renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
     setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();},500);
