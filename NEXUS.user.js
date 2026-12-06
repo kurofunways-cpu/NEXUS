@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.5.6
+// @version      3.5.7
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -38,7 +38,7 @@
     let playerArrows = new Map(), clearSince = null, hadPlayers = false;
     let heldItem = null, manualSelection = null, snapshot = 0, lastPlacedSnapshot = -1;
     let aim = null, serverAim = null, wood = null, stone = null, attacking = false, autoAttacking = false;
-    let millJob = null, retryAt = 0;
+    let millJob = null, inventory = [], restorePending = null;
     let opened = false, gearStyle = null, capture = null;
     const moveKeys = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
     const stop = () => { keys.clear(); movement = 0; };
@@ -51,7 +51,7 @@
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
         myId = null; nearby = null; lastPlayerTick = 0; alive = false; power = false;
         wood = stone = null; heldItem = null; manualSelection = null; snapshot = 0; lastPlacedSnapshot = -1;
-        aim = serverAim = null; millJob = null; retryAt = 0; attacking = autoAttacking = false; stop();
+        aim = serverAim = null; millJob = null; inventory = []; restorePending = null; attacking = autoAttacking = false; stop();
     }
     function bind(socket) {
         if (bound.has(socket)) return;
@@ -62,7 +62,7 @@
                 if (!Array.isArray(m)) return;
                 if (m[0] === 35 && Array.isArray(m[4])) {
                     ws = socket; resetLife(); alive = true; preferredDone=true; myId = Number(m[1]);
-                    power = m[4].includes(POWERMILL); opened = false; syncUI();
+                    inventory = m[4].slice(); power = inventory.includes(POWERMILL); opened = false; syncUI();
                 } else if (socket === ws && m[0] === 14) {
                     // Available upgrades are not a modal: do not pause movement or placement.
                 } else if (socket === ws && m[0] === 19) {
@@ -143,7 +143,11 @@
         return cfg.pauseForPlayers && (nearby === null || performance.now() - lastPlayerTick > 1000 || nearby > 0 || waitingAfterPlayers());
     }
     function handleBinary(p) {
-        if (p[0] === 8 && p.length >= 17) {
+        if (p[0] === 2 && p.length > 1) {
+            // Inventory update contains item IDs. Only a confirmed PowerMill is eligible.
+            if(p.length===inventory.length+1 && inventory.length>=3){inventory=Array.from(p.subarray(1));power=inventory.includes(POWERMILL);}
+            else if(p.subarray(1).includes(POWERMILL))power=true;
+        } else if (p[0] === 8 && p.length >= 17) {
             const v = new DataView(p.buffer,p.byteOffset,p.byteLength);
             wood = v.getUint32(9,true); stone = v.getUint32(13,true);
         } else if (p[0] === 20) { const scan = scanPlayers(p,myId), now=performance.now();
@@ -153,6 +157,7 @@
             lastPlayerTick=now; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
             // A manual selection is not overridden until a subsequent server snapshot.
             if (manualSelection && snapshot>manualSelection.snapshot) manualSelection=null;
+            if(restorePending && heldItem===restorePending.item)restorePending=null;
             renderPlayerArrow(); syncUI(); autoMill(); }
     }
     window.WebSocket = new Proxy(window.WebSocket, {
@@ -175,7 +180,7 @@
                 if (p[1] === 14) power = false;
                 syncUI(); if (power) queueMicrotask(autoMill);
             }
-            if ((p[0] === 0 || p[0] === 2) && p.length === 2) manualSelection = {snapshot};
+            if ((p[0] === 0 || p[0] === 2) && p.length === 2) {manualSelection = {snapshot};restorePending=null;}
             if (p[0] === 13 && p.length === 3) aim = [p[1],p[2]];
             if (p[0] === 19 || p[0] === 9) attacking = true;
             if (p[0] === 18 || p[0] === 8) attacking = false;
@@ -189,69 +194,50 @@
         return document.hidden || editing() || opened ||
             ['homepage','pop-ui','hat-menu','clan-menu','chat-wrapper'].some(id => visible(get(id)));
     }
-    // Angle-based placement, with server-confirmed selection before each action.
-    // References: Sploop.io Socket API (Murka007) and Dsync / singlePlace.
+    // Synchronous placement and immediate restoration, based on the public
+    // Dsync / Advanced Sploop placement routines and Socket API packet definitions.
+    // The server still processes the selection and validates each placement.
     function cancelMill(restore=true) {
         const job=millJob;
         millJob=null;
-        if (!job || !alive || ws?.readyState!==1) return;
+        if(!job||!alive||ws?.readyState!==1)return;
         send(18);
-        if (restore && job.restore!==POWERMILL) send(2,job.restore);
-        const originalAim=aim||job.aim;
-        if (originalAim) send(13,...originalAim);
+        if(restore)send(2,job.restore);
+        if(aim||job.aim)send(13,...(aim||job.aim));
     }
     function canMill() {
         return cfg.autoPowerMill && alive && power && !blocked() && !playersBlocked() &&
             !attacking && !autoAttacking && !manualSelection && heldItem!==null &&
+            heldItem!==POWERMILL && !restorePending &&
             performance.now()-lastPlayerTick<=1000 && ws?.readyState===1 && !!movement;
     }
     function autoMill() {
-        if (!canMill()) { if (millJob) cancelMill(!manualSelection); return; }
+        if(!canMill()||millJob||lastPlacedSnapshot===snapshot)return;
         const x=Number(!!(movement&8))-Number(!!(movement&4));
         const y=Number(!!(movement&2))-Number(!!(movement&1));
-        if (!x&&!y) { cancelMill(); return; }
-        if (lastPlacedSnapshot===snapshot) return;
-        const now=performance.now();
-        const available=wood===null||stone===null ? 0 : Math.min(3,Math.floor(wood/100),Math.floor(stone/50));
-        if (available<1) { cancelMill(); return; }
-        if (!millJob) {
-            if (now<retryAt || !(aim||serverAim)) return;
-            millJob={restore:heldItem,aim:(aim||serverAim).slice(),index:0,total:available,requested:snapshot,at:now};
-            send(18);
-            if (heldItem!==POWERMILL) {
-                send(2,POWERMILL);
-                lastPlacedSnapshot=snapshot;
-                return;
-            }
-        }
-        const job=millJob;
-        if (heldItem!==POWERMILL) {
-            // If selection fails, never send a hit to the equipped weapon.
-            if (now-job.at>500) { cancelMill(); retryAt=now+500; return; }
-            if (job.requested!==snapshot) {
-                job.requested=snapshot;
-                send(18); send(2,POWERMILL);
-            }
-            lastPlacedSnapshot=snapshot;
-            return;
-        }
-        if (job.index>=job.total) { cancelMill(); return; }
+        if(!x&&!y)return;
+        const available=wood===null||stone===null?0:Math.min(3,Math.floor(wood/100),Math.floor(stone/50));
+        if(available<1||!(aim||serverAim))return;
+        const restore=heldItem, originalAim=(aim||serverAim).slice();
+        if(!Number.isInteger(restore)||restore<0||restore>254)return;
         lastPlacedSnapshot=snapshot;
         const back=Math.atan2(-y,-x);
-        const target=back+[0,-SPREAD,SPREAD][job.index];
-        const angle=Math.atan2(Math.sin(target),Math.cos(target));
-        const a=Math.round(65535*(angle+Math.PI)/(2*Math.PI));
-        // No cursor movement or aim-to-target packet is sent.
-        try {
+        millJob={restore,aim:originalAim};
+        try{
             send(18);
-            send(19,a&255,(a>>8)&255);
-        } finally {
-            send(18);
-            send(13,...(aim||job.aim));
+            for(const offset of [0,-SPREAD,SPREAD].slice(0,available)){
+                const target=back+offset,angle=Math.atan2(Math.sin(target),Math.cos(target));
+                const a=Math.round(65535*(angle+Math.PI)/(2*Math.PI));
+                // No timer or snapshot wait with the construction selected.
+                send(2,POWERMILL);
+                try{send(19,a&255,(a>>8)&255);}
+                finally{send(18);send(2,restore);send(13,...(aim||originalAim));}
+            }
+        }finally{
+            millJob=null;
+            // Do not mistake an intermediate server snapshot for the original item.
+            restorePending={item:restore};
         }
-        job.index++;
-        job.at=now; job.requested=snapshot;
-        if (job.index>=job.total) cancelMill();
     }
     function pause() { stop(); cancelMill(); window.dispatchEvent(new Event('blur')); }
     function toggleSettings() {
@@ -1115,7 +1101,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.5.6',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,tooltipOverlays:hudStats.tooltipOverlays||0,tooltipReadFailures,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.5.7',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,tooltipOverlays:hudStats.tooltipOverlays||0,tooltipReadFailures,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
