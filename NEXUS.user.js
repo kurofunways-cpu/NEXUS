@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.8
+// @version      3.9.9
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -490,6 +490,8 @@
             if ((p[0]===0 || p[0]===2) && p.length===2) cancelMill(false);
             else if (p[0]===19 || p[0]===9 || p[0]===23 || p[0]===15 || (p[0]===6 && p[1]===0)) cancelMill(true);
         }
+        // While spinning, native mouse updates must not overwrite the synchronized direction.
+        if(p&&this===ws&&p[0]===13&&p.length===3&&holdSpinActive)return;
         const result = originalSend.call(this,data);
         if (p && this === ws) {
             if(p[0]===5&&p.length===2){const session=hatSessions.get(this);if(session)session.manualUntil=performance.now()+500;}
@@ -1651,7 +1653,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.8',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.9',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2370,18 +2372,69 @@
         window.addEventListener(type,guardServer,{capture:true,passive:false});
     }
 
-    // Hold physical 1: a short tap selects primary, a deliberate hold
-    // alternates slots only after a new server snapshot confirms each change.
+    // Physical 1: weapon swap. Physical 2: weapon swap plus synchronized spin.
+    // Short taps retain the normal primary/secondary selection.
     const HOLD_ONE_THRESHOLD=180,HOLD_ONE_INTERVAL=50,HOLD_ONE_ACK_TIMEOUT=700;
     let holdOneDown=false,holdOneTimer=null,holdOneSocket=null,holdOneStarted=0;
-    let holdOnePending=null,holdOneSlot=0,holdOneLastSent=0;
+    let holdOnePending=null,holdOneSlot=0,holdOneLastSent=0,holdOneCode=null;
+    const HOLD_SPIN_PERIOD=600,HOLD_SPIN_SEND_INTERVAL=50;
+    let holdSpinActive=false,holdSpinFrame=null,holdSpinStarted=0,holdSpinBase=0,holdSpinLastSent=-Infinity;
+    let holdSpinRestore=null,holdSpinMouse=null;
+    const spinTau=2*Math.PI;
+    function spinAngleBytes(angle){
+        const normalized=((angle+Math.PI)%spinTau+spinTau)%spinTau;
+        const value=Math.floor(normalized*65535/spinTau);
+        return [value&255,(value>>8)&255];
+    }
+    function spinMouseAngle(point){
+        return Math.atan2(point.y-innerHeight/2,point.x-innerWidth/2);
+    }
+    window.addEventListener('mousemove',e=>{
+        if(e.isTrusted)holdSpinMouse={x:e.clientX,y:e.clientY};
+    },true);
+    function spinVisual(point){
+        const canvas=get('game-canvas');if(!canvas)return;
+        canvas.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,clientX:point.x,clientY:point.y,view:window}));
+    }
+    function stopHoldSpin(){
+        const active=holdSpinActive;holdSpinActive=false;
+        if(holdSpinFrame!==null){cancelAnimationFrame(holdSpinFrame);holdSpinFrame=null;}
+        const restore=holdSpinRestore;holdSpinRestore=null;
+        if(!active||!alive||ws!==holdOneSocket||ws?.readyState!==1||ws.bufferedAmount>=2048)return;
+        const point=holdSpinMouse;
+        const direction=point?spinAngleBytes(spinMouseAngle(point)):restore;
+        if(point&&!blocked())spinVisual(point);
+        if(direction){aim=direction;try{send(13,...direction);}catch{}}
+    }
+    function holdSpinTick(now){
+        holdSpinFrame=null;
+        if(!holdSpinActive)return;
+        if(!holdOneDown||holdOneCode!=='Digit2'||!holdOneAllowed()||ws!==holdOneSocket){stopHoldOne();return;}
+        const angle=holdSpinBase+(now-holdSpinStarted)*spinTau/HOLD_SPIN_PERIOD;
+        if(now-holdSpinLastSent>=HOLD_SPIN_SEND_INTERVAL){
+            try{send(13,...spinAngleBytes(angle));}catch{stopHoldOne();return;}
+            holdSpinLastSent=now;
+        }
+        const radius=Math.max(1,Math.min(innerWidth,innerHeight)*0.35);
+        spinVisual({x:innerWidth/2+Math.cos(angle)*radius,y:innerHeight/2+Math.sin(angle)*radius});
+        if(holdSpinActive)holdSpinFrame=requestAnimationFrame(holdSpinTick);
+    }
+    function startHoldSpin(now){
+        if(holdSpinActive)return;
+        holdSpinRestore=(aim||serverAim)?.slice()||null;
+        holdSpinBase=holdSpinMouse?spinMouseAngle(holdSpinMouse):
+            holdSpinRestore?((holdSpinRestore[0]|(holdSpinRestore[1]<<8))/65535*spinTau-Math.PI):0;
+        holdSpinStarted=now;holdSpinLastSent=-Infinity;holdSpinActive=true;
+        holdSpinTick(now);
+    }
     function stopHoldOne(){
-        holdOneDown=false;holdOneSocket=null;holdOnePending=null;holdOneSlot=0;
+        stopHoldSpin();
+        holdOneDown=false;holdOneCode=null;holdOneSocket=null;holdOnePending=null;holdOneSlot=0;
         if(holdOneTimer!==null){clearTimeout(holdOneTimer);holdOneTimer=null;}
     }
     function holdOneAllowed(){
         return alive&&!blocked()&&!capture&&ws?.readyState===1&&ws.bufferedAmount<2048&&
-            !Object.keys(bindings).some(k=>cfg[k]==='Digit1');
+            !Object.keys(bindings).some(k=>cfg[k]===(holdOneCode||'Digit1'));
     }
     function holdOneSelect(slot,now){
         noteSelection(0,slot,now);
@@ -2392,6 +2445,8 @@
     function holdOneAdvance(now=performance.now()){
         if(!holdOneDown)return;
         if(!holdOneAllowed()||ws!==holdOneSocket){stopHoldOne();return;}
+        if(holdOneCode==='Digit2'&&now-holdOneStarted>=HOLD_ONE_THRESHOLD)startHoldSpin(now);
+        if(!holdOneDown)return;
         const p=holdOnePending;
         if(p){
             // The first selection can legitimately be a no-op (primary
@@ -2411,11 +2466,12 @@
     }
     function holdOneKeyDown(e){
         if(!e.isTrusted)return false;
-        if(e.code!=='Digit1'){
+        if(e.code!=='Digit1'&&e.code!=='Digit2'){
             if(/^Digit[0-9]$|^Numpad[0-9]$/.test(e.code))stopHoldOne();
             return false;
         }
-        if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!holdOneAllowed()){
+        if(holdOneCode&&holdOneCode!==e.code){if(e.repeat)return false;stopHoldOne();}
+        if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!holdOneAllowed()||Object.keys(bindings).some(k=>cfg[k]===e.code)){
             stopHoldOne();return false;
         }
         if(e.repeat){
@@ -2423,8 +2479,8 @@
             return false;
         }
         if(!holdOneDown){
-            holdOneDown=true;holdOneSocket=ws;holdOneStarted=performance.now();
-            holdOneSelect(0,holdOneStarted);
+            holdOneDown=true;holdOneCode=e.code;holdOneSocket=ws;holdOneStarted=performance.now();
+            holdOneSelect(e.code==='Digit2'?1:0,holdOneStarted);
             if(holdOnePending)holdOnePending.initial=true;
             if(holdOneDown)holdOneTimer=setTimeout(holdOneTick,HOLD_ONE_THRESHOLD);
         }
@@ -2454,7 +2510,7 @@
             if (first) queueMicrotask(autoMill);
         }
     },true);
-    window.addEventListener('keyup', e => {if(e.isTrusted&&e.code==='Digit1')stopHoldOne();keys.delete(e.code);},true);
+    window.addEventListener('keyup', e => {if(e.isTrusted&&e.code===holdOneCode)stopHoldOne();keys.delete(e.code);},true);
     window.addEventListener('blur',stop);
     document.addEventListener('visibilitychange',stop);
     document.addEventListener('focusin',()=>{ if (editing()) stop(); });
