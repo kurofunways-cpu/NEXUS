@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.5.2
+// @version      3.5.3
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -492,7 +492,7 @@
     // Only restyle screen-aligned UI-sized panels and named UI assets.
     // Never change draw coordinates, gameplay data, input, or world textures.
     let hudPlaying=false;
-    const hudStats={calls:0,rectangles:0,images:0,text:0,zones:{},assets:new Set(),canvases:new Set(),styles:new Set()};
+    const hudStats={calls:0,rectangles:0,images:0,text:0,zones:{},assets:new Set(),canvases:new Set(),styles:new Set(),contexts:new Set(),spritePanels:0,path2D:0};
     function updateHudVisibility(){
         const home=get('homepage');
         hudPlaying=!!home&&(home.style.display==='none'||getComputedStyle(home).display==='none');
@@ -506,8 +506,10 @@
         if(right>=W-.30*H&&x>W-.48*H&&y<.09*H&&nw>=.025&&nw<=.09&&nh>=.025&&nh<=.09&&nw/nh>.65&&nw/nh<1.6)return 'toolbar';
         if(x<=.055*H&&bottom>=H-.055*H&&nw>=.07&&nw<=.24&&nh>=.07&&nh<=.24&&nw/nh>.65&&nw/nh<1.6)return 'minimap';
         if(right>=W-.06*H&&y>=.61*H&&nw>=.05&&nw<=.30&&nh>=.014&&nh<=.09&&nw/nh>=1.35)return 'resource';
-        if(y>=.70*H&&bottom<=1.015*H&&x>=W*.19&&right<=W*.81&&nw>=.028&&nw<=.15&&nh>=.028&&nh<=.15&&nw/nh>.72&&nw/nh<1.38)return 'slot';
+        if((y>=.70*H||y<=.12*H)&&x>=W*.08&&right<=W*.92&&nw>=.028&&nw<=.16&&nh>=.028&&nh<=.16&&nw/nh>.72&&nw/nh<1.38)return y<=.12*H?'upgrade':'slot';
         if(y>=.68*H&&bottom<=H-.035*H&&nw>=.12&&nw<=.70&&nh>=.004&&nh<=.042&&Math.abs(x+w/2-W/2)<.06*W)return 'xp';
+        // Hover cards are rectangular, not square, and sit next to the item rows.
+        if((y<=.25*H||y>=.53*H)&&x>=W*.02&&right<=W*.98&&nw>=.12&&nw<=.52&&nh>=.065&&nh<=.25&&nw/nh>=1.05&&nw/nh<=4.2)return 'tooltip';
         return null;
     }
     function hudBounds(matrix,x,y,w,h){
@@ -529,6 +531,11 @@
         const [r,g,b,a]=c, max=Math.max(r,g,b),min=Math.min(r,g,b);
         const neutral=max-min<=34,olive=g>=r-12&&r>=b-8&&g-b<=80&&max<=160;
         const translucent=a<.9;
+        if(zone==='tooltip'){
+            // Only the native brown hover-card palette; don't recolor arbitrary world shapes.
+            if(r>g+5&&g>=b-3&&r-b>=9&&r-b<=80&&max>=45&&max<=145)return stroke?'#4c5a62':'#29333b';
+            return null;
+        }
         if(zone==='xp'){
             // Preserve the actual progress width and separate fill from its track.
             if(r>g*1.12&&r>b*1.12&&max<170)return '#35424a';
@@ -539,7 +546,7 @@
         }
         if(stroke&&((neutral||olive)&&max<=155))return '#4c5a62';
         if(!stroke&&((neutral||olive)&&max<=160||translucent&&max<115)){
-            return zone==='slot'?'rgba(53,66,74,.86)':'rgba(34,44,51,.88)';
+            return zone==='slot'||zone==='upgrade'?'rgba(53,66,74,.92)':'rgba(34,44,51,.91)';
         }
         return null;
     }
@@ -549,7 +556,7 @@
         Object.defineProperty(proto,'__nxSlateInstalled',{value:true});
         const orig={};
         for(const name of ['clearRect','beginPath','rect','roundRect','moveTo','lineTo','quadraticCurveTo','bezierCurveTo','arcTo','arc','ellipse','closePath','fill','stroke','fillRect','strokeRect','drawImage','fillText','strokeText'])if(typeof proto[name]==='function')orig[name]=proto[name];
-        const paths=new WeakMap(), frames=new WeakMap(), assets=new WeakMap();
+        const paths=new WeakMap(), frames=new WeakMap(), assets=new WeakMap(), pathObjects=new WeakMap();
         const active=ctx=>{
             if(!cfg.gameTheme||!hudPlaying||ctx.canvas?.id!=='game-canvas')return false;
             hudStats.calls++;
@@ -564,7 +571,7 @@
         const box=(ctx,x,y,w,h)=>hudBounds(ctx.getTransform(),x,y,w,h);
         const zoneFor=(ctx,b)=>hudZone(b,ctx.canvas.width,ctx.canvas.height);
         const remember=(ctx,z,b)=>{
-            if(z==='leaderboard'||z==='minimap'||z==='resource'||z==='toolbar'||z==='slot'||z==='xp'){
+            if(z==='leaderboard'||z==='minimap'||z==='resource'||z==='toolbar'||z==='slot'||z==='xp'||z==='upgrade'||z==='tooltip'){
                 const regions=frame(ctx).regions;
                 if(regions.length<64)regions.push({zone:z,...b});
             }
@@ -586,54 +593,90 @@
                 return orig[name].apply(ctx,args);
             }finally{ctx[key]=old;ctx.globalAlpha=alpha;}
         };
+        const nativeGetContext=window.HTMLCanvasElement?.prototype?.getContext;
+        if(nativeGetContext)window.HTMLCanvasElement.prototype.getContext=function(type,...args){
+            const result=nativeGetContext.call(this,type,...args);
+            if(this.id==='game-canvas'&&result)hudStats.contexts.add(String(type));
+            return result;
+        };
         if(orig.clearRect)proto.clearRect=function(...args){
             if(active(this))frames.delete(this);
             return orig.clearRect.apply(this,args);
         };
         if(orig.beginPath)proto.beginPath=function(...args){
-            if(active(this))paths.set(this,{points:[],lines:0,rect:null,invalid:false,moves:0});
+            if(active(this))paths.set(this,newPath());
             else paths.delete(this);
             return orig.beginPath.apply(this,args);
         };
+        // Record geometry of native Path2D shapes as well as direct canvas paths.
+        // Never substitute Path2D objects or change the native path itself.
+        const newPath=()=>({points:[],lines:0,rect:null,invalid:false,moves:0,arcs:0});
+        function recordPath(p,name,args){
+            if(!p||p.invalid)return;
+            if(name==='rect'||name==='roundRect'){
+                if(p.points.length||p.rect||!args.slice(0,4).every(Number.isFinite))p.invalid=true;
+                else p.rect=args.slice(0,4);
+                return;
+            }
+            if(name==='closePath')return;
+            if(p.rect||p.points.length>40){p.invalid=true;return;}
+            if(name==='ellipse'||name==='addPath'){p.invalid=true;return;}
+            if(name==='arc'){
+                const [x,y,r,start,end,ccw]=args;
+                if(![x,y,r,start,end].every(Number.isFinite)||r<0){p.invalid=true;return;}
+                let span=ccw?start-end:end-start;
+                if(Math.abs(end-start)>=Math.PI*2-1e-5){p.invalid=true;return;}
+                span=(span%(Math.PI*2)+Math.PI*2)%(Math.PI*2);
+                // Only short arcs used for rounded corners, not entities or circles.
+                if(span>Math.PI*.55+1e-4||++p.arcs>4){p.invalid=true;return;}
+                const at=t=>p.points.push([x+r*Math.cos(t),y+r*Math.sin(t)]);
+                at(start);at(end);
+                for(let k=0;k<4;k++){
+                    const angle=k*Math.PI/2,d=ccw?start-angle:angle-start;
+                    if((d%(Math.PI*2)+Math.PI*2)%(Math.PI*2)<=span+1e-6)at(angle);
+                }
+                return;
+            }
+            if(name==='moveTo'&&++p.moves>1){p.invalid=true;return;}
+            if(name==='lineTo')p.lines++;
+            const n=name==='arcTo'?4:name==='bezierCurveTo'?6:name==='quadraticCurveTo'?4:2;
+            for(let i=0;i<n;i+=2){
+                if(!Number.isFinite(args[i])||!Number.isFinite(args[i+1])){p.invalid=true;break;}
+                p.points.push([args[i],args[i+1]]);
+            }
+        }
+        const pathProto=window.Path2D?.prototype;
+        if(pathProto){
+            for(const name of ['rect','roundRect','moveTo','lineTo','quadraticCurveTo','bezierCurveTo','arcTo','arc','ellipse','closePath','addPath']){
+                const original=pathProto[name];if(typeof original!=='function')continue;
+                pathProto[name]=function(...args){
+                    let p=pathObjects.get(this);
+                    if(!p){p=newPath();pathObjects.set(this,p);}
+                    recordPath(p,name,args);
+                    return original.apply(this,args);
+                };
+            }
+        }
         for(const name of ['rect','roundRect','moveTo','lineTo','quadraticCurveTo','bezierCurveTo','arcTo','arc','ellipse','closePath']){
             if(!orig[name])continue;
             proto[name]=function(...args){
-                const p=paths.get(this);
-                if(p&&!p.invalid){
-                    if(name==='rect'||name==='roundRect'){
-                        if(p.points.length||p.rect)p.invalid=true;
-                        else p.rect=args.slice(0,4);
-                    }else if(name==='arc'||name==='ellipse'){
-                        p.invalid=true;
-                    }else if(name!=='closePath'){
-                        if(p.rect||p.points.length>24)p.invalid=true;
-                        else{
-                            if(name==='moveTo'&&++p.moves>1)p.invalid=true;
-                            if(name==='lineTo')p.lines++;
-                            const n=name==='arcTo'?4:name==='bezierCurveTo'?6:name==='quadraticCurveTo'?4:2;
-                            for(let i=0;i<n;i+=2){
-                                if(!Number.isFinite(args[i])||!Number.isFinite(args[i+1])){p.invalid=true;break;}
-                                p.points.push([args[i],args[i+1]]);
-                            }
-                        }
-                    }
-                }
+                recordPath(paths.get(this),name,args);
                 return orig[name].apply(this,args);
             };
         }
-        function pathBox(ctx,stroke=false){
-            const p=paths.get(ctx);
+        function pathBox(ctx,stroke=false,object=null){
+            const p=object?pathObjects.get(object):paths.get(ctx);
             if(!p||p.invalid)return null;
             if(p.rect)return box(ctx,...p.rect);
             if(stroke&&p.lines===1&&p.points.length===2&&Math.abs(p.points[0][1]-p.points[1][1])<.01&&ctx.lineWidth>=2){
                 const a=p.points[0],b=p.points[1];
                 return box(ctx,Math.min(a[0],b[0]),a[1]-ctx.lineWidth/2,Math.abs(a[0]-b[0]),ctx.lineWidth);
             }
-            if(p.lines<2||p.points.length<4||p.points.length>28)return null;
+            if((p.lines<2&&p.arcs!==4)||p.points.length<4||p.points.length>48)return null;
             let x=Infinity,y=Infinity,r=-Infinity,b=-Infinity;
             for(const [px,py] of p.points){x=Math.min(x,px);y=Math.min(y,py);r=Math.max(r,px);b=Math.max(b,py);}
             // Closed rounded rectangles have axis-aligned edges; other paths are left alone.
-            const edges=p.points.filter(([px,py])=>px===x||px===r||py===y||py===b);
+            const edges=p.points.filter(([px,py])=>Math.abs(px-x)<.01||Math.abs(px-r)<.01||Math.abs(py-y)<.01||Math.abs(py-b)<.01);
             if(edges.length<p.points.length*.6)return null;
             return box(ctx,x,y,r-x,b-y);
         }
@@ -642,9 +685,10 @@
             proto[name]=function(...args){
                 if(active(this)){
                     const direct=name.endsWith('Rect');
-                    // Path2D objects cannot be safely inspected; leave them unchanged.
-                    if(direct||args.length===0||name==='fill'&&typeof args[0]==='string'){
-                        const b=direct?box(this,...args.slice(0,4)):pathBox(this,name==='stroke');
+                    const object=!direct&&args[0]&&typeof args[0]==='object'?args[0]:null;
+                    if(direct||args.length===0||name==='fill'&&typeof args[0]==='string'||object&&pathObjects.has(object)){
+                        if(object)hudStats.path2D++;
+                        const b=direct?box(this,...args.slice(0,4)):pathBox(this,name==='stroke',object);
                         let z=zoneFor(this,b);
                         if(!z&&b){
                             const track=frames.get(this)?.regions.find(r=>r.zone==='xp'&&b.x>=r.x-2&&b.x+b.w<=r.x+r.w+2&&Math.abs(b.y-r.y)<4&&Math.abs(b.h-r.h)<5);
@@ -690,6 +734,29 @@
             }catch{/* Cross-origin or unsupported images retain the native appearance. */}
             cache.zones.set(zone,result);return result;
         }
+        // Draw a Slate backing behind identified inventory artwork, independent of
+        // the game's choice of cached paths or background textures.
+        function isItemAsset(source){
+            const name=String(source).split(/[?#]/)[0].split('/').pop().toLowerCase();
+            return /^inv_/.test(name)&&!/^inv_(?:background|bg|frame|slot|button)/.test(name);
+        }
+        function paintItemBacking(ctx,b,zone){
+            if(!b||!['slot','upgrade'].includes(zone)||b.w/b.h<.7||b.w/b.h>1.4||!orig.roundRect||!orig.beginPath||!orig.fill||!orig.stroke)return;
+            // Keep the native artwork, interaction geometry, and current path intact.
+            const Path=window.Path2D;
+            if(!Path||typeof ctx.save!=='function'||typeof ctx.setTransform!=='function')return;
+            const size=Math.min(b.w,b.h),pad=size*.035;
+            const p=new Path();p.roundRect(b.x+pad,b.y+pad,b.w-2*pad,b.h-2*pad,Math.max(3,size*.085));
+            ctx.save();
+            try{
+                ctx.setTransform(1,0,0,1,0,0);
+                ctx.globalAlpha=1;
+                ctx.fillStyle='rgba(53,66,74,.94)';
+                ctx.strokeStyle='#596a73';ctx.lineWidth=Math.max(1,size*.018);
+                orig.fill.call(ctx,p);orig.stroke.call(ctx,p);
+                remember(ctx,zone,b);hudStats.spritePanels++;
+            }finally{ctx.restore();}
+        }
         if(orig.drawImage)proto.drawImage=function(img,...args){
             if(active(this)&&img&&(img.src||img.currentSrc)){
                 // Fast reject world assets before measuring transforms.
@@ -700,6 +767,7 @@
                     if(d){
                         const b=box(this,...d),z=zoneFor(this,b);
                         if(z){
+                            if(isItemAsset(source)&&['slot','upgrade'].includes(z))paintItemBacking(this,b,z);
                             remember(this,z,b);
                             const image=slateAsset(img,z);
                             if(image){hudStats.images++;return orig.drawImage.call(this,image,...args);}
@@ -720,7 +788,10 @@
                         const inHud=regions.some(r=>b.x>=r.x-2&&b.x<=r.x+r.w+2&&b.y>=r.y-2&&b.y<=r.y+r.h+3);
                         const age=/^AGE\s+\d+$/i.test(label)&&b.y>.66*H&&b.y<.96*H&&Math.abs(b.x-W/2)<.14*W;
                         const numeric=/^\d[\d,.]*(?:[kmb])?$/i.test(label)&&b.x>W-.16*H&&(b.y>.67*H||b.y<.45*H);
-                        if(inHud||age||numeric){
+                        const choose=/^CHOOSE ITEM$/i.test(label)&&b.y<.34*H&&Math.abs(b.x-W/2)<.18*W;
+                        const ping=/^\d+\s*ms$/i.test(label)&&b.x<.15*W&&b.y<.12*H;
+                        const grid=/^[A-D][1-4]$/.test(label)&&b.x<.18*H&&b.y>.78*H;
+                        if(inHud||age||numeric||choose||ping||grid){
                             const font=this.font,stroke=this.strokeStyle,width=this.lineWidth,fill=this.fillStyle;
                             const size=font.match(/\d+(?:\.\d+)?px/);
                             if(size){
@@ -728,7 +799,7 @@
                                 try{
                                     this.font='650 '+size[0]+' system-ui, Arial, sans-serif';
                                     if(name==='strokeText'){this.strokeStyle='#222c33';this.lineWidth=Math.min(width,2.5);}
-                                    else if(age)this.fillStyle='#e8eef0';
+                                    else if(age||choose||ping)this.fillStyle='#e8eef0';
                                     return orig[name].call(this,text,x,y,...rest);
                                 }finally{this.font=font;this.strokeStyle=stroke;this.lineWidth=width;this.fillStyle=fill;}
                             }
@@ -745,7 +816,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.5.2',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.5.3',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
@@ -754,7 +825,7 @@
         let style=get('aio-game-theme-style');
         if(!style){
             style=document.createElement('style');style.id='aio-game-theme-style';
-            style.textContent="\n/* NEXUS Slate — native HUD. CSS only; retain native layout, visibility and events. */\nhtml.aio-game-slate {\n    --nx-panel: #222c33;\n    --nx-field: #35424a;\n    --nx-line: #4c5a62;\n    --nx-fg: #e8eef0;\n    --nx-muted: #aab8bf;\n    --nx-accent: #92b5c7;\n    --nx-gold: #e9a365;\n    --nx-positive: #8db4a0;\n    --nx-danger: #d78c89;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-progress-loss,#pop-confirmation,#pop-death,#pop-disconnected,#pop-kick,#pop-error,#pop-pack-builder,#pop-ui > .pop:not(#pop-settings),#pop-ui > [id^=\"pop-\"]:not(#pop-settings)) {\n    background-color: var(--nx-panel)!important;\n    color: var(--nx-fg)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 12px!important;\n    box-shadow: 0 8px 26px rgba(0,0,0,.24)!important;\n    text-shadow: none!important;\n    font-family: system-ui,Arial,sans-serif!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(.pop-title,.menu-title,.hat-shop-title,.shop-title,.text-shadowed-4):not(#pop-settings *) {\n    font-family: system-ui,Arial,sans-serif!important;\n    color: var(--nx-fg)!important;\n    text-shadow: none!important;\n    -webkit-text-stroke: 0!important;\n    font-weight: 700!important;\n}\nhtml.aio-game-slate :is(#hat_menu_content,#clan_menu_content) {\n    background-color: transparent!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 8px!important;\n    box-shadow: none!important;\n    scrollbar-width: thin;\n    scrollbar-color: var(--nx-accent) var(--nx-panel);\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) :is(.menu-item,.subcontent-bg) {\n    background-color: var(--nx-field)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 7px!important;\n    box-shadow: none!important;\n    color: var(--nx-fg)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) .menu-item {\n    margin-bottom: 5px;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) :is(.header,.description,.column-flex-extra,.menu-pricing,.pricing,.hat_price_tag) {\n    font-family: system-ui,Arial,sans-serif!important;\n    text-shadow: none!important;\n    -webkit-text-stroke: 0!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) .header {\n    color: var(--nx-fg)!important;\n    font-weight: 650!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) .description {\n    color: var(--nx-muted)!important;\n}\nhtml.aio-game-slate #hat-menu :is(.pricing,.hat_price_tag) {\n    color: var(--nx-gold)!important;\n    font-variant-numeric: tabular-nums;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(button,.green-button,.red-button,.orange-button,.dark-blue-button,.dark-blue-button-3,.action,.hat_action_button):not(#pop-settings *) {\n    border-color: var(--nx-line)!important;\n    border-radius: 6px!important;\n    box-shadow: none!important;\n    font-family: system-ui,Arial,sans-serif!important;\n    text-shadow: none!important;\n    -webkit-text-stroke: 0!important;\n    font-weight: 650!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(button,.dark-blue-button,.dark-blue-button-3,.action):not(#pop-settings *) {\n    background-color: var(--nx-field)!important;\n    color: var(--nx-fg)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) .green-button:not(#pop-settings *) {\n    background-color: #3c5a51!important;\n    color: #e1f2e9!important;\n    border-color: #668d7d!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) .orange-button:not(#pop-settings *) {\n    background-color: var(--nx-gold)!important;\n    color: #242b2d!important;\n    border-color: var(--nx-gold)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) .red-button:not(#pop-settings *) {\n    background-color: #593e42!important;\n    color: #f3d9d8!important;\n    border-color: #9c6263!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(button,.action,.green-button,.red-button,.orange-button,.dark-blue-button):not(#pop-settings *):not(:disabled):hover {\n    border-color: var(--nx-accent)!important;\n    filter: brightness(1.09);\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(.active,.selected,.dark-blue-button-3-active,[aria-pressed=\"true\"],[aria-selected=\"true\"]):not(#pop-settings *) {\n    border-color: var(--nx-accent)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(button,.action,[role=\"button\"]):is(:disabled,[aria-disabled=\"true\"]):not(#pop-settings *) {\n    opacity: .65!important;\n    cursor: not-allowed!important;\n}\nhtml.aio-game-slate :is(#clan-menu,#chat-wrapper,#pop-ui) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=hidden]),textarea,select):not(#pop-settings *) {\n    background-color: var(--nx-field)!important;\n    color: var(--nx-fg)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 7px!important;\n    box-shadow: none!important;\n    font-family: system-ui,Arial,sans-serif!important;\n    text-shadow: none!important;\n    -webkit-text-stroke: 0!important;\n}\nhtml.aio-game-slate :is(#clan-menu,#chat-wrapper,#pop-ui) :is(input,textarea):not(#pop-settings *)::placeholder {\n    color: var(--nx-muted)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#chat-wrapper,#pop-ui) :is(input,textarea,button,select,[role=\"button\"]):not(#pop-settings *):focus-visible {\n    outline: 2px solid var(--nx-accent)!important;\n    outline-offset: 2px;\n}\nhtml.aio-game-slate #pop-progress-loss #change-server:not(:disabled):not([aria-disabled=\"true\"]) {\n    background-color: var(--nx-gold)!important;\n    color: #242b2d!important;\n    border-color: var(--nx-gold)!important;\n}\nhtml.aio-game-slate #pop-progress-loss :is(.description,.pop-description) {\n    color: var(--nx-muted)!important;\n    text-shadow: none!important;\n}\nhtml.aio-game-slate #aio-server-lock-hint {\n    background-color: var(--nx-field)!important;\n    border-color: var(--nx-line)!important;\n}\n/* Optional DOM-based HUD nodes. Unmatched selectors are inert.\n   Canvas-rendered UI, health, progress values and item artwork are not overridden. */\nhtml.aio-game-slate :is(#leaderboard,#ranking-rank-container,#item-info,#item-tooltip,#upgrade-tooltip,#resource-display,#resources-display,#minimap-wrapper) {\n    background-color: rgba(34,44,51,.88)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 9px!important;\n    box-shadow: none!important;\n    color: var(--nx-fg)!important;\n    font-family: system-ui,Arial,sans-serif!important;\n    text-shadow: none!important;\n}\nhtml.aio-game-slate :is(#inventory,#inventory-container,#action-bar,#item-bar,#upgrade-container,#upgrade-menu) :is(.item-slot,.inventory-item,.action-bar-item,.upgrade-item) {\n    background-color: rgba(53,66,74,.86)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 7px!important;\n    box-shadow: none!important;\n}\nhtml.aio-game-slate :is(#inventory,#inventory-container,#action-bar,#item-bar,#upgrade-container,#upgrade-menu) :is(.item-slot,.inventory-item,.action-bar-item,.upgrade-item):is(.active,.selected,[aria-selected=\"true\"]) {\n    border-color: var(--nx-accent)!important;\n}\nhtml.aio-game-slate :is(#top-wrap-left,#top-wrap-right):not(.aio-home-side) {\n    background-color: rgba(34,44,51,.88)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 8px!important;\n    box-shadow: none!important;\n}\n";
+            style.textContent="\n/* NEXUS Slate — native HUD. CSS only; retain native layout, visibility and events. */\nhtml.aio-game-slate {\n    --nx-panel: #222c33;\n    --nx-field: #35424a;\n    --nx-line: #4c5a62;\n    --nx-fg: #e8eef0;\n    --nx-muted: #aab8bf;\n    --nx-accent: #92b5c7;\n    --nx-gold: #e9a365;\n    --nx-positive: #8db4a0;\n    --nx-danger: #d78c89;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-progress-loss,#pop-confirmation,#pop-death,#pop-disconnected,#pop-kick,#pop-error,#pop-pack-builder,#pop-ui > .pop:not(#pop-settings),#pop-ui > [id^=\"pop-\"]:not(#pop-settings)) {\n    background-color: var(--nx-panel)!important;\n    color: var(--nx-fg)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 12px!important;\n    box-shadow: 0 8px 26px rgba(0,0,0,.24)!important;\n    text-shadow: none!important;\n    font-family: system-ui,Arial,sans-serif!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(.pop-title,.menu-title,.hat-shop-title,.shop-title,.text-shadowed-4):not(#pop-settings *) {\n    font-family: system-ui,Arial,sans-serif!important;\n    color: var(--nx-fg)!important;\n    text-shadow: none!important;\n    -webkit-text-stroke: 0!important;\n    font-weight: 700!important;\n}\nhtml.aio-game-slate :is(#hat_menu_content,#clan_menu_content) {\n    background-color: transparent!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 8px!important;\n    box-shadow: none!important;\n    scrollbar-width: thin;\n    scrollbar-color: var(--nx-accent) var(--nx-panel);\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) :is(.menu-item,.subcontent-bg) {\n    background-color: var(--nx-field)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 7px!important;\n    box-shadow: none!important;\n    color: var(--nx-fg)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) .menu-item {\n    margin-bottom: 5px;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) :is(.header,.description,.column-flex-extra,.menu-pricing,.pricing,.hat_price_tag) {\n    font-family: system-ui,Arial,sans-serif!important;\n    text-shadow: none!important;\n    -webkit-text-stroke: 0!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) .header {\n    color: var(--nx-fg)!important;\n    font-weight: 650!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu) .description {\n    color: var(--nx-muted)!important;\n}\nhtml.aio-game-slate #hat-menu :is(.pricing,.hat_price_tag) {\n    color: var(--nx-gold)!important;\n    font-variant-numeric: tabular-nums;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(button,.green-button,.red-button,.orange-button,.dark-blue-button,.dark-blue-button-3,.action,.hat_action_button):not(#pop-settings *) {\n    border-color: var(--nx-line)!important;\n    border-radius: 6px!important;\n    box-shadow: none!important;\n    font-family: system-ui,Arial,sans-serif!important;\n    text-shadow: none!important;\n    -webkit-text-stroke: 0!important;\n    font-weight: 650!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(button,.dark-blue-button,.dark-blue-button-3,.action):not(#pop-settings *) {\n    background-color: var(--nx-field)!important;\n    color: var(--nx-fg)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) .green-button:not(#pop-settings *) {\n    background-color: #3c5a51!important;\n    color: #e1f2e9!important;\n    border-color: #668d7d!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) .orange-button:not(#pop-settings *) {\n    background-color: var(--nx-gold)!important;\n    color: #242b2d!important;\n    border-color: var(--nx-gold)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) .red-button:not(#pop-settings *) {\n    background-color: #593e42!important;\n    color: #f3d9d8!important;\n    border-color: #9c6263!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(button,.action,.green-button,.red-button,.orange-button,.dark-blue-button):not(#pop-settings *):not(:disabled):hover {\n    border-color: var(--nx-accent)!important;\n    filter: brightness(1.09);\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(.active,.selected,.dark-blue-button-3-active,[aria-pressed=\"true\"],[aria-selected=\"true\"]):not(#pop-settings *) {\n    border-color: var(--nx-accent)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#pop-ui) :is(button,.action,[role=\"button\"]):is(:disabled,[aria-disabled=\"true\"]):not(#pop-settings *) {\n    opacity: .65!important;\n    cursor: not-allowed!important;\n}\nhtml.aio-game-slate :is(#clan-menu,#chat-wrapper,#pop-ui) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=hidden]),textarea,select):not(#pop-settings *) {\n    background-color: var(--nx-field)!important;\n    color: var(--nx-fg)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 7px!important;\n    box-shadow: none!important;\n    font-family: system-ui,Arial,sans-serif!important;\n    text-shadow: none!important;\n    -webkit-text-stroke: 0!important;\n}\nhtml.aio-game-slate :is(#clan-menu,#chat-wrapper,#pop-ui) :is(input,textarea):not(#pop-settings *)::placeholder {\n    color: var(--nx-muted)!important;\n}\nhtml.aio-game-slate :is(#hat-menu,#clan-menu,#chat-wrapper,#pop-ui) :is(input,textarea,button,select,[role=\"button\"]):not(#pop-settings *):focus-visible {\n    outline: 2px solid var(--nx-accent)!important;\n    outline-offset: 2px;\n}\nhtml.aio-game-slate #pop-progress-loss #change-server:not(:disabled):not([aria-disabled=\"true\"]) {\n    background-color: var(--nx-gold)!important;\n    color: #242b2d!important;\n    border-color: var(--nx-gold)!important;\n}\nhtml.aio-game-slate #pop-progress-loss :is(.description,.pop-description) {\n    color: var(--nx-muted)!important;\n    text-shadow: none!important;\n}\nhtml.aio-game-slate #aio-server-lock-hint {\n    background-color: var(--nx-field)!important;\n    border-color: var(--nx-line)!important;\n}\n/* Optional DOM-based HUD nodes. Unmatched selectors are inert.\n   Canvas-rendered UI, health, progress values and item artwork are not overridden. */\nhtml.aio-game-slate :is(#leaderboard,#ranking-rank-container,#tooltip,#item-info,#item-tooltip,#upgrade-tooltip,#resource-display,#resources-display,#minimap-wrapper) {\n    background-color: rgba(34,44,51,.88)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 9px!important;\n    box-shadow: none!important;\n    color: var(--nx-fg)!important;\n    font-family: system-ui,Arial,sans-serif!important;\n    text-shadow: none!important;\n}\nhtml.aio-game-slate :is(#inventory,#inventory-container,#action-bar,#item-bar,#upgrade-container,#upgrade-menu) :is(.item-slot,.inventory-item,.action-bar-item,.upgrade-item) {\n    background-color: rgba(53,66,74,.86)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 7px!important;\n    box-shadow: none!important;\n}\nhtml.aio-game-slate :is(#inventory,#inventory-container,#action-bar,#item-bar,#upgrade-container,#upgrade-menu) :is(.item-slot,.inventory-item,.action-bar-item,.upgrade-item):is(.active,.selected,[aria-selected=\"true\"]) {\n    border-color: var(--nx-accent)!important;\n}\nhtml.aio-game-slate :is(#top-wrap-left,#top-wrap-right):not(.aio-home-side) {\n    background-color: rgba(34,44,51,.88)!important;\n    border-color: var(--nx-line)!important;\n    border-radius: 8px!important;\n    box-shadow: none!important;\n}\n";
             (document.head||document.documentElement).append(style);
         }
         if(!get('aio-hud-polish-style')){
