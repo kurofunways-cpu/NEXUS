@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.3.1
+// @version      3.3.2
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -18,7 +18,7 @@
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, liveServers: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...stored, collapsed: stored.collapsed || {},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -54,7 +54,7 @@
                 let m; try { m = JSON.parse(e.data); } catch { return; }
                 if (!Array.isArray(m)) return;
                 if (m[0] === 35 && Array.isArray(m[4])) {
-                    ws = socket; resetLife(); alive = true; myId = Number(m[1]);
+                    ws = socket; resetLife(); alive = true; preferredDone=true; myId = Number(m[1]);
                     power = m[4].includes(POWERMILL); opened = false; syncUI();
                 } else if (socket === ws && m[0] === 14) {
                     // Available upgrades are not a modal: do not pause movement or placement.
@@ -337,12 +337,79 @@
         const matched=candidates.filter(k=>counts.has(k));
         return matched.length===1?counts.get(matched[0]):null;
     }
+    // Preferred starting server. Run once per page, never during a life or
+    // after PLAY, and never override a subsequent manual choice.
+    let preferredDone=false, preferredManual=false, preferredModeAt=0, preferredGesture=null;
+    let preferredStarted=0;
+    function preferredSafe(){
+        const select=get('server-select');
+        return cfg.preferFrankfurt&&!preferredDone&&!preferredManual&&!alive&&!opened&&!document.hidden&&
+            visible(get('homepage'))&&visible(select)&&!visible(get('pop-ui'))&&
+            !!select?.selectedOptions?.[0]?.textContent?.trim();
+    }
+    function chooseFrankfurt(options,counts,current,useInitial=false){
+        const eligible=options.filter(o=>!o.disabled&&o.value&&/^EU#\d+\b/i.test(optionInfo(o).name)&&/\bFrankfurt\b/i.test(optionInfo(o).name));
+        const rows=eligible.map(o=>({option:o,count:useInitial?optionInfo(o).initial:populationFor(o,'sandbox',counts)}));
+        // Require comparable counts for all Frankfurt options; no guessing.
+        if(!rows.length||rows.some(r=>r.count===null))return null;
+        rows.sort((a,b)=>b.count-a.count||Number(b.option.value===current)-Number(a.option.value===current)||regionId(a.option).localeCompare(regionId(b.option)));
+        return rows[0].option;
+    }
+    function applyPreferredServer(){
+        if(!preferredSafe())return;
+        const now=Date.now(), select=get('server-select');
+        if(!preferredStarted)preferredStarted=now;
+        if(currentMode(select)!=='sandbox'){
+            const mode=get('sandbox-mode');
+            if(!mode||!visible(mode)||mode.disabled)return;
+            if(preferredModeAt)return;
+            preferredModeAt=now;
+            preferredGesture=mode;
+            try{mode.click();}finally{preferredGesture=null;}
+            return;
+        }
+        // Allow the native mode change to finish repopulating its options.
+        if(preferredModeAt&&now-preferredModeAt<600)return;
+        const options=[...select.options];
+        const fresh=liveUpdated>0&&!liveFailure&&now-liveUpdated<15000;
+        let target=fresh?chooseFrankfurt(options,liveCounts,select.value):null;
+        if(!target&&now-preferredStarted>=12000)target=chooseFrankfurt(options,liveCounts,select.value,true);
+        if(!target)return;
+        // Don't interfere with native disabled state during loading.
+        if(select.disabled&&(!lockOwned.has(select)||lockOwned.get(select)))return;
+        preferredDone=true;
+        if(target.value!==select.value){
+            const wasDisabled=select.disabled;
+            preferredGesture=select;
+            try{
+                if(wasDisabled)select.disabled=false;
+                select.value=target.value;
+                if(cfg.serverLock){lockedSelect=select;lockedSelection=target.value;}
+                select.dispatchEvent(new Event('change',{bubbles:true}));
+            }finally{
+                preferredGesture=null;
+                if(wasDisabled&&cfg.serverLock)select.disabled=true;
+            }
+        }
+        syncServerLock();renderServerList();
+    }
+    // A real user gesture has priority, including PLAY before the initial poll completes.
+    window.addEventListener('pointerdown',e=>{
+        if(!e.isTrusted||!(e.target instanceof Element))return;
+        if(e.target.closest('#play,#server-select,#ffa-mode,#sandbox-mode,#battleroyale-mode,#event-mode,#aio-live-servers,#aio-server-lock-home'))preferredManual=true;
+    },true);
+    window.addEventListener('keydown',e=>{
+        if(e.isTrusted&&e.target instanceof Element&&e.target.closest('#play,#server-select,#ffa-mode,#sandbox-mode,#battleroyale-mode,#event-mode,#aio-live-servers,#aio-server-lock-home')&&['Enter',' ','ArrowUp','ArrowDown'].includes(e.key))preferredManual=true;
+    },true);
+    window.addEventListener('click',e=>{
+        if(e.target instanceof Element&&e.target.closest('#play'))preferredManual=true;
+    },true);
     function serverListVisible(){
         const select=get('server-select');
         return cfg.liveServers&&visible(get('homepage'))&&visible(select)&&!visible(get('pop-ui'))&&!!select?.selectedOptions?.[0]?.textContent?.trim();
     }
     async function refreshServerDirectory(){
-        if(liveBusy||document.hidden||!serverListVisible()||Date.now()<liveNext)return;
+        if(liveBusy||document.hidden||(!serverListVisible()&&!preferredSafe())||Date.now()<liveNext)return;
         liveBusy=true;liveNext=Date.now()+SERVER_REFRESH;
         const controller=new AbortController();
         const timer=setTimeout(()=>controller.abort(),8000);
@@ -355,7 +422,7 @@
             liveFailure=true;liveFailures++;
             liveNext=Date.now()+Math.min(60000,SERVER_REFRESH*2**Math.min(liveFailures,4));
         }finally{
-            clearTimeout(timer);liveBusy=false;renderServerList();
+            clearTimeout(timer);liveBusy=false;applyPreferredServer();renderServerList();
         }
     }
     function renderServerList(){
@@ -666,6 +733,8 @@
         if(!cfg.serverLock)return;
         const target=e.target instanceof Element?e.target.closest(serverControls):null;
         if(!target)return;
+        // Permit only our one startup selection event, never a confirmation click.
+        if(!e.isTrusted&&!alive&&!opened&&target===preferredGesture&&(target.id==='sandbox-mode'||target.id==='server-select'))return;
         if(e.type==='change'||e.type==='input'){
             if(target.id!=='server-select')return;
             // Do not block the site's initial server-list population.
@@ -766,6 +835,7 @@
         const lockCheck=root.querySelector('#aio-server-lock'); if (lockCheck) lockCheck.checked=cfg.serverLock;
         const themeCheck=root.querySelector('#aio-home-theme-toggle'); if(themeCheck)themeCheck.checked=cfg.homeTheme;
         const liveCheck=root.querySelector('#aio-live-servers-toggle'); if(liveCheck)liveCheck.checked=cfg.liveServers;
+        const preferCheck=root.querySelector('#aio-prefer-frankfurt'); if(preferCheck)preferCheck.checked=cfg.preferFrankfurt;
         const state=!cfg.autoPowerMill?'Desativado':!alive?'Aguardando partida':!power?'Aguardando upgrade PowerMill':cfg.pauseForPlayers && nearby>0?'Pausado · '+nearby+' jogador(es) próximo(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Pausado · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Aguardando detecção de jogadores':(attacking||autoAttacking)?'Pausado · ataque em curso':'Pronto para colocar';
         setText(root.querySelector('#aio-status'),state);
         root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Pressione uma tecla':keyLabel(cfg[b.dataset.aioBind])));
@@ -846,10 +916,11 @@
         if (!get('aio-options')) {
             const root=document.createElement('div'); root.id='aio-options';
             const automation=document.createElement('section');
-            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pausar perto de jogadores <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Seta de jogadores <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Trava de troca de servidor <input id="aio-server-lock" type="checkbox"></label><div style="font:11px system-ui;color:#92b5c7;padding:2px 3px 8px">Abra o cadeado no seletor para trocar de servidor.</div><label class="aio-row">Visual NEXUS do menu <input id="aio-home-theme-toggle" type="checkbox"></label><label class="aio-row">Lista de servidores ao vivo <input id="aio-live-servers-toggle" type="checkbox"></label>';
+            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pausar perto de jogadores <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Seta de jogadores <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Trava de troca de servidor <input id="aio-server-lock" type="checkbox"></label><div style="font:11px system-ui;color:#92b5c7;padding:2px 3px 8px">Abra o cadeado no seletor para trocar de servidor.</div><label class="aio-row">Visual NEXUS do menu <input id="aio-home-theme-toggle" type="checkbox"></label><label class="aio-row">Lista de servidores ao vivo <input id="aio-live-servers-toggle" type="checkbox"></label><label class="aio-row">Sandbox · Frankfurt mais cheio ao iniciar <input id="aio-prefer-frankfurt" type="checkbox"></label>';
             root.append(automation); collapseGroup(automation,'Automação');
             automation.querySelector('#aio-pause-players').addEventListener('change',e=>{cfg.pauseForPlayers=e.target.checked;save();syncUI();});
             automation.querySelector('#aio-player-arrow-toggle').addEventListener('change',e=>{cfg.showPlayerArrow=e.target.checked;save();renderPlayerArrow();syncUI();});
+            automation.querySelector('#aio-prefer-frankfurt').addEventListener('change',e=>{cfg.preferFrankfurt=e.target.checked;save();syncUI();});
             automation.querySelector('#aio-live-servers-toggle').addEventListener('change',e=>{cfg.liveServers=e.target.checked;save();renderServerList();refreshServerDirectory();syncUI();});
             automation.querySelector('#aio-home-theme-toggle').addEventListener('change',e=>{cfg.homeTheme=e.target.checked;save();setupHomeTheme();syncServerLock();syncUI();});
             automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
@@ -875,6 +946,6 @@
     }
     // Refresh only the visual overlay between packets; placement remains tick-driven.
     setInterval(()=>{renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
-    setInterval(()=>{renderServerList();refreshServerDirectory();},500);
+    setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();},500);
     if(document.readyState==='complete') initialize(); else window.addEventListener('load',initialize,{once:true});
 })();
