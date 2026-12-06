@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.5.8
+// @version      3.5.9
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -39,6 +39,8 @@
     let heldItem = null, manualSelection = null, snapshot = 0, lastPlacedSnapshot = -1;
     let aim = null, serverAim = null, wood = null, stone = null, attacking = false, autoAttacking = false;
     let millJob = null, inventory = [], restorePending = null;
+    let manualUntil=0, batchPending=null, millFailures=0, retryAt=0, millCount=null, counterSignature=null, lastAttemptMove=0, restoreFault=false;
+    const MILL_LIMIT=8, MANUAL_QUIET=300;
     let opened = false, gearStyle = null, capture = null;
     const moveKeys = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
     const stop = () => { keys.clear(); movement = 0; };
@@ -51,7 +53,8 @@
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
         myId = null; nearby = null; lastPlayerTick = 0; alive = false; power = false;
         wood = stone = null; heldItem = null; manualSelection = null; snapshot = 0; lastPlacedSnapshot = -1;
-        aim = serverAim = null; millJob = null; inventory = []; restorePending = null; attacking = autoAttacking = false; stop();
+        aim = serverAim = null; millJob = null; inventory = []; restorePending = null; attacking = autoAttacking = false;
+        manualUntil=0;batchPending=null;millFailures=0;retryAt=0;millCount=null;counterSignature=null;lastAttemptMove=0;restoreFault=false;stop();
     }
     function bind(socket) {
         if (bound.has(socket)) return;
@@ -142,22 +145,88 @@
     function playersBlocked() {
         return cfg.pauseForPlayers && (nearby === null || performance.now() - lastPlayerTick > 1000 || nearby > 0 || waitingAfterPlayers());
     }
+    // Manual input always wins. The quiet window applies to automation only.
+    function manualPriority(now=performance.now()){
+        manualUntil=Math.max(manualUntil,now+MANUAL_QUIET);
+        restorePending=null;restoreFault=false;
+    }
+    function noteSelection(op,id,now=performance.now()){
+        manualPriority(now);
+        // Only a SELECT_BY_ID packet establishes an exact expected item ID.
+        manualSelection={snapshot,expected:op===2?id:null,at:now,observed:null,stable:0};
+    }
+    function observeManual(now){
+        if(!manualSelection||snapshot<=manualSelection.snapshot||heldItem===null)return;
+        const m=manualSelection;
+        if(m.observed===heldItem)m.stable++;else{m.observed=heldItem;m.stable=1;}
+        if(now>=manualUntil&&((m.expected!==null&&heldItem===m.expected)||(m.expected===null&&m.stable>=2)))manualSelection=null;
+        // Never restore a guessed old item if a manual selection is rejected.
+        // Leave automation paused until a new explicit selection.
+    }
+    function decodeMillCount(p){
+        // Public sources identify counter 36 and the eleven construction groups.
+        // Accept only a complete, range-checked vector; ignore other layouts.
+        const maxima=[0,0,0,100,30,8,2,12,32,1,2];
+        if(p[0]!==36||p.length!==12)return null;
+        for(let i=0;i<maxima.length;i++)if(!Number.isInteger(p[i+1])||p[i+1]<0||p[i+1]>maxima[i])return null;
+        return p[6];
+    }
+    function observeCounter(p){
+        if(!alive||p.length<2)return;
+        const n=decodeMillCount(p);
+        if(n===null)return; // No assumptions about undocumented packet layouts.
+        const sig=Array.from(p).join(',');
+        if(sig===counterSignature)return;
+        counterSignature=sig;
+        const old=millCount;millCount=n;
+        if(batchPending&&old!==null&&n>old){batchPending=null;millFailures=0;retryAt=0;}
+        if(old!==null&&n<old){millFailures=0;retryAt=0;}
+    }
+    function observeMillResources(now){
+        const job=batchPending;if(!job)return;
+        if(job.wood-wood>=100&&job.stone-stone>=50){
+            batchPending=null;millFailures=0;retryAt=0;
+        }
+    }
+    function settleMill(now){
+        if(batchPending&&now-batchPending.at>=700){
+            batchPending=null;millFailures=Math.min(3,millFailures+1);
+            // No progress: back off, then stop entirely after repeated refusals.
+            retryAt=now+Math.min(2000,350*2**millFailures);
+        }
+        if(restorePending&&heldItem!==null){
+            const pending=restorePending;
+            if(heldItem===pending.item){restorePending=null;}
+            else if(now-pending.at>=350&&heldItem===POWERMILL&&!pending.retried&&!manualSelection&&now>=manualUntil&&alive&&!blocked()&&!attacking&&!autoAttacking){
+                pending.retried=true;send(18);send(2,pending.item);
+            }else if(now-pending.at>=1000){restorePending=null;restoreFault=true;}
+        }
+    }
+    window.addEventListener('keydown',e=>{
+        if(e.isTrusted&&alive&&!editing()&&/^(?:Digit[0-9]|Numpad[0-9])$/.test(e.code))manualPriority();
+    },true);
+    function millAvailable(wood,stone,count){
+        if(wood===null||stone===null)return 0;
+        return Math.max(0,Math.min(3,Math.floor(wood/100),Math.floor(stone/50),count===null?3:MILL_LIMIT-count));
+    }
     function handleBinary(p) {
+        if(p[0]===36){observeCounter(p);return;}
         if (p[0] === 2 && p.length > 1) {
-            // Inventory update contains item IDs. Only a confirmed PowerMill is eligible.
-            if(p.length===inventory.length+1 && inventory.length>=3){inventory=Array.from(p.subarray(1));power=inventory.includes(POWERMILL);}
-            else if(p.subarray(1).includes(POWERMILL))power=true;
+            // Inventory packets can grow as new slots are unlocked. Do not
+            // mistake a partial or expanded list for a removal of PowerMill.
+            const ids=Array.from(p.subarray(1));
+            if(ids.includes(POWERMILL))power=true;
+            if(ids.length>=inventory.length&&ids.length<=20)inventory=ids;
+            manualUntil=Math.max(manualUntil,performance.now()+MANUAL_QUIET);
         } else if (p[0] === 8 && p.length >= 17) {
             const v = new DataView(p.buffer,p.byteOffset,p.byteLength);
-            wood = v.getUint32(9,true); stone = v.getUint32(13,true);
+            wood = v.getUint32(9,true); stone = v.getUint32(13,true);observeMillResources(performance.now());
         } else if (p[0] === 20) { const scan = scanPlayers(p,myId), now=performance.now();
             if (now-lastPlayerTick>1000) clearSince=null;
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
             lastPlayerTick=now; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
-            // A manual selection is not overridden until a subsequent server snapshot.
-            if (manualSelection && snapshot>manualSelection.snapshot) manualSelection=null;
-            if(restorePending && heldItem===restorePending.item)restorePending=null;
+            observeManual(now);settleMill(now);
             renderPlayerArrow(); syncUI(); autoMill(); }
     }
     window.WebSocket = new Proxy(window.WebSocket, {
@@ -178,15 +247,21 @@
             if (p[0] === 14 && p.length === 2) {
                 if (p[1] === POWERMILL) power = true;
                 if (p[1] === 14) power = false;
-                syncUI(); if (power) queueMicrotask(autoMill);
+                // An upgrade can replace the selected weapon ID. Wait for fresh state.
+                manualPriority();manualSelection={snapshot,expected:null,at:performance.now(),observed:null,stable:0};
+                syncUI();
             }
-            if ((p[0] === 0 || p[0] === 2) && p.length === 2) {manualSelection = {snapshot};restorePending=null;}
+            if ((p[0] === 0 || p[0] === 2) && p.length === 2) noteSelection(p[0],p[1]);
             if (p[0] === 13 && p.length === 3) aim = [p[1],p[2]];
             if (p[0] === 19 || p[0] === 9) attacking = true;
             if (p[0] === 18 || p[0] === 8) attacking = false;
             if (p[0] === 23) autoAttacking = p.length>1 ? !!p[1] : !autoAttacking;
-            if (p[0] === 6 && p.length === 2) { movement = p[1] & 15; if (movement) queueMicrotask(autoMill); }
-            if (p[0] === 15) stop();
+            if (p[0] === 6 && p.length === 2) {
+                const next=p[1]&15;
+                if(next&&next!==movement&&next!==lastAttemptMove){millFailures=0;retryAt=0;}
+                movement=next;if(movement)queueMicrotask(autoMill);
+            }
+            if (p[0] === 15) {stop();lastAttemptMove=0;}
         }
         return result;
     };
@@ -208,7 +283,8 @@
     function canMill() {
         return cfg.autoPowerMill && alive && power && !blocked() && !playersBlocked() &&
             !attacking && !autoAttacking && !manualSelection && heldItem!==null &&
-            heldItem!==POWERMILL && !restorePending &&
+            heldItem!==POWERMILL && !restorePending && !restoreFault && !batchPending &&
+            performance.now()>=manualUntil && performance.now()>=retryAt && millFailures<3 && millCount!==MILL_LIMIT &&
             performance.now()-lastPlayerTick<=1000 && ws?.readyState===1 && !!movement;
     }
     function autoMill() {
@@ -216,11 +292,13 @@
         const x=Number(!!(movement&8))-Number(!!(movement&4));
         const y=Number(!!(movement&2))-Number(!!(movement&1));
         if(!x&&!y)return;
-        const available=wood===null||stone===null?0:Math.min(3,Math.floor(wood/100),Math.floor(stone/50));
+        const available=millAvailable(wood,stone,millCount);
         if(available<1||!(aim||serverAim))return;
         const restore=heldItem, originalAim=(aim||serverAim).slice();
         if(!Number.isInteger(restore)||restore<0||restore>254)return;
-        lastPlacedSnapshot=snapshot;
+        lastPlacedSnapshot=snapshot;lastAttemptMove=movement;
+        const startedAt=performance.now();
+        batchPending={at:startedAt,wood,stone};
         const back=Math.atan2(-y,-x);
         millJob={restore,aim:originalAim};
         try{
@@ -236,7 +314,7 @@
         }finally{
             millJob=null;
             // Do not mistake an intermediate server snapshot for the original item.
-            restorePending={item:restore};
+            restorePending={item:restore,at:startedAt,retried:false};
         }
     }
     function pause() { stop(); cancelMill(); window.dispatchEvent(new Event('blur')); }
@@ -265,7 +343,7 @@
             if (gear && gearStyle) [gear.style.display,gear.style.pointerEvents] = gearStyle;
         }
     }
-    function toggleMill() { cfg.autoPowerMill = !cfg.autoPowerMill; save(); if (!cfg.autoPowerMill) cancelMill(); syncUI(); if (cfg.autoPowerMill) autoMill(); }
+    function toggleMill() { cfg.autoPowerMill = !cfg.autoPowerMill; save(); if (!cfg.autoPowerMill) cancelMill(); else {millFailures=0;retryAt=0;} syncUI(); if (cfg.autoPowerMill) autoMill(); }
     const bindings = { menuKey:'Main menu', settingsKey:'Settings', millKey:'Auto PowerMill' };
     const actions = { menuKey:toggleMenu, settingsKey:toggleSettings, millKey:toggleMill };
     function keyLabel(code) { return code.replace(/^Key/,'').replace(/^Digit/,''); }
@@ -1023,7 +1101,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.5.8',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.5.9',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
@@ -1464,7 +1542,7 @@
         for(const [id,field] of [["aio-clean-menu","cleanMenu"],["aio-show-profile","showProfile"],["aio-show-shop","showShop"],["aio-show-skins","showSkins"],["aio-show-ranking","showRanking"],["aio-show-quests","showQuests"],["aio-show-logo","showLogo"],["aio-show-extras","showExtras"]]){const input=root.querySelector('#'+id);if(input)input.checked=!!cfg[field];}
         const liveCheck=root.querySelector('#aio-live-servers-toggle'); if(liveCheck)liveCheck.checked=cfg.liveServers;
         const preferCheck=root.querySelector('#aio-prefer-frankfurt'); if(preferCheck)preferCheck.checked=cfg.preferFrankfurt;
-        const state=!cfg.autoPowerMill?'Disabled':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':'Ready to place';
+        const state=!cfg.autoPowerMill?'Disabled':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':millCount===MILL_LIMIT?'PowerMill limit reached (8/8)':restoreFault?'Paused · select a weapon manually':manualSelection||performance.now()<manualUntil?'Paused · manual selection':millFailures>=3?'Paused · no placement confirmation':batchPending?'Waiting for placement confirmation':performance.now()<retryAt?'Paused · placement retry':'Ready to place';
         setText(root.querySelector('#aio-status'),state);
         root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Press a key':keyLabel(cfg[b.dataset.aioBind])));
     }
