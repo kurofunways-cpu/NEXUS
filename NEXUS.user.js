@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.18
+// @version      3.9.19
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1654,7 +1654,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.18',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.19',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2608,6 +2608,12 @@
     function holdOneManualSelection(op,id,now=performance.now()){
         if(!holdOneDown)return;
         const weaponSlot=op===0?(id<2?id:-1):holdOneWeaponSlot(id);
+        // Keep the first native weapon selection as the initial ACK target.
+        // The game must process the real keydown to remember its last weapon.
+        if(weaponSlot>=0&&holdOnePending?.nativeInitial&&weaponSlot===holdOnePending.slot){
+            holdOnePending.snapshot=snapshot;holdOnePending.at=now;
+            holdOneLastSent=now;return;
+        }
         holdOnePending=null;
         if(weaponSlot>=0){holdOneResume(now,weaponSlot);return;}
         // Preserve the physical hold while a native construction is selected.
@@ -2696,10 +2702,13 @@
             holdOneDown=true;holdOneCode=e.code;holdOneSocket=ws;holdOneStarted=performance.now();
             holdOneSlot=e.code==='Digit2'?1:0;
             if(!foodKeyDown){
-                holdOneSelect(holdOneSlot,holdOneStarted);
-                if(holdOnePending)holdOnePending.initial=true;
+                holdOnePending={slot:holdOneSlot,before:heldItem,snapshot,at:holdOneStarted,initial:true,nativeInitial:true};
+                holdOneLastSent=holdOneStarted;
             }
             if(holdOneDown)holdOneTimer=setTimeout(holdOneTick,HOLD_ONE_THRESHOLD);
+            // Do not swallow the actual key: native healing restores the
+            // weapon remembered by the game, not a packet-only selection.
+            return false;
         }
         consume(e);return true;
     }
