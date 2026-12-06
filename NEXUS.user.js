@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.8.9
+// @version      3.9.0
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -47,7 +47,7 @@
     let aim = null, serverAim = null, wood = null, stone = null, attacking = false, autoAttacking = false;
     let millJob = null, inventory = [], restorePending = null;
     let manualUntil=0, batchPending=null, millFailures=0, retryAt=0, millCount=null, counterSignature=null, lastAttemptMove=0, restoreFault=false;
-    const MILL_LIMIT=8, MANUAL_QUIET=300, MILL_STEP=28, MILL_ACK_QUIET=90, MILL_ACK_TIMEOUT=400;
+    const MILL_LIMIT=8, MANUAL_QUIET=300, MILL_ACK_QUIET=30, MILL_ACK_TIMEOUT=150;
     let millLastPosition=null,millLastTry=null,millTravel=null,millEstimate=0,millResourceAt=0;
     const effectiveMillCount=()=>millCount===null?millEstimate:Math.max(millCount,millEstimate);
     let opened = false, gearStyle = null, capture = null;
@@ -364,8 +364,8 @@
     }
     function finishMillBatch(success,now){
         batchPending=null;
-        if(success){millFailures=0;retryAt=now;}
-        else{millFailures=Math.min(5,millFailures+1);retryAt=now+Math.min(500,80*2**millFailures);}
+        // Retry on the next distinct movement snapshot, not a time backoff.
+        millFailures=success?0:Math.min(5,millFailures+1);retryAt=now;
     }
     function noteMillAck(job,n,now,field){
         if(n<=job[field])return;
@@ -417,7 +417,7 @@
         if(!previous||now-previous.at>1000){millTravel=null;return;}
         const dx=current.x-previous.x,dy=current.y-previous.y,d=Math.hypot(dx,dy);
         if(d>600){millTravel=null;millLastTry=null;return;}
-        if(d>=3)millTravel={dx,dy,at:now};
+        if(d>0)millTravel={dx,dy,at:now};
         else if(millTravel&&now-millTravel.at>250)millTravel=null;
     }
     function settleMill(now){
@@ -427,7 +427,8 @@
             if(snapshot<=pending.snapshot)return;
             if(heldItem===pending.item){
                 pending.stable++;
-                if(pending.stable>=2||now-pending.at>=90)restorePending=null;
+                // A fresh snapshot confirms the restored item. No extra delay.
+                restorePending=null;
                 return;
             }
             pending.stable=0;
@@ -532,7 +533,7 @@
             !attacking && !autoAttacking && !manualSelection && heldItem!==null &&
             heldItem!==POWERMILL && !restorePending && !restoreFault && !batchPending &&
             performance.now()>=manualUntil && performance.now()>=retryAt && effectiveMillCount()<MILL_LIMIT &&
-            performance.now()-lastPlayerTick<=1000 && ws?.readyState===1 && !!movement;
+            performance.now()-lastPlayerTick<=1000 && ws?.readyState===1 && ws.bufferedAmount<2048 && !!movement;
     }
     function autoMill() {
         if(!canMill()||millJob||lastPlacedSnapshot===snapshot)return;
@@ -541,9 +542,9 @@
         if(!x&&!y)return;
         const now=performance.now();
         if(!ownPosition||!millTravel||now-millTravel.at>250||now-millResourceAt>10000)return;
-        // Require actual movement and spacing between batches; avoid hammering
-        // the same obstructed spot, even after an unsuccessful placement.
-        if(millLastTry&&Math.hypot(ownPosition.x-millLastTry.x,ownPosition.y-millLastTry.y)<MILL_STEP)return;
+        // No minimum distance: try again on the next distinct position.
+        // Identical coordinates and duplicate snapshots cannot trigger a batch.
+        if(millLastTry&&ownPosition.x===millLastTry.x&&ownPosition.y===millLastTry.y)return;
         const available=millAvailable(wood,stone,effectiveMillCount());
         if(available<1||!(aim||serverAim))return;
         const restore=heldItem, originalAim=(aim||serverAim).slice();
@@ -1551,7 +1552,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.8.9',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.0',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2367,7 +2368,7 @@
         const preferCheck=root.querySelector('#aio-prefer-frankfurt'); if(preferCheck)preferCheck.checked=cfg.preferFrankfurt;
         const peerCheck=root.querySelector('#aio-nexus-peers');if(peerCheck)peerCheck.checked=!!cfg.nexusPeers;
         const bgCheck=root.querySelector('#aio-peer-background');if(bgCheck)bgCheck.checked=!!cfg.nexusBackground;
-        const state=!cfg.autoPowerMill?'Disabled':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':effectiveMillCount()>=MILL_LIMIT?(millCount===null?'Estimated mill limit reached · awaiting counter':'PowerMill limit reached (8/8)'):restoreFault?'Paused · select a weapon manually':manualSelection||performance.now()<manualUntil?'Paused · manual selection':batchPending?'Waiting for placement confirmation':performance.now()<retryAt?'Paused · placement retry':!movement?'Waiting for movement':millLastTry&&ownPosition&&Math.hypot(ownPosition.x-millLastTry.x,ownPosition.y-millLastTry.y)<MILL_STEP?'Waiting for placement spacing':'Ready to place';
+        const state=!cfg.autoPowerMill?'Disabled':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':effectiveMillCount()>=MILL_LIMIT?(millCount===null?'Estimated mill limit reached · awaiting counter':'PowerMill limit reached (8/8)'):restoreFault?'Paused · select a weapon manually':manualSelection||performance.now()<manualUntil?'Paused · manual selection':batchPending?'Waiting for placement confirmation':performance.now()<retryAt?'Paused · placement retry':!movement?'Waiting for movement':millLastTry&&ownPosition&&ownPosition.x===millLastTry.x&&ownPosition.y===millLastTry.y?'Waiting for next position':'Ready to place';
         setText(root.querySelector('#aio-status'),state);
         root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Press a key':keyLabel(cfg[b.dataset.aioBind])));
     }
