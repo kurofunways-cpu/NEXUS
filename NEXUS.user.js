@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.1.6
+// @version      3.2.0
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -18,7 +18,7 @@
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...stored, collapsed: stored.collapsed || {},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -278,6 +278,129 @@
     function keyLabel(code) { return code.replace(/^Key/,'').replace(/^Digit/,''); }
     function consume(e) { e.preventDefault(); e.stopImmediatePropagation(); }
 
+
+    // Home theme: style the actual native nodes; do not clone or relocate controls.
+    function setupHomeTheme() {
+        const home=get('homepage');
+        if(!home || !document.body)return;
+        if(!get('aio-home-theme-style')){
+            const style=document.createElement('style');style.id='aio-home-theme-style';
+            style.textContent=`
+            #homepage.aio-home-theme {
+                --home-bg:#222c33;--home-field:#35424a;--home-line:#4c5a62;
+                --home-text:#e8eef0;--home-muted:#aab8bf;--home-accent:#e9a365;
+                background-color:rgba(22,31,34,.40)!important;
+                backdrop-filter:blur(2px);
+            }
+            #homepage.aio-home-theme #main-content{background:transparent!important;box-shadow:none!important;border-color:transparent!important}
+            #homepage.aio-home-theme #game-left-content-main,
+            #homepage.aio-home-theme #game-right-content-main,
+            #homepage.aio-home-theme #left-content,
+            #homepage.aio-home-theme #right-content{background:transparent!important;border-color:transparent!important;box-shadow:none!important}
+            #homepage.aio-home-theme #game-middle-main,
+            #homepage.aio-home-theme .aio-home-card{
+                background:var(--home-bg)!important;color:var(--home-text)!important;
+                border:1px solid var(--home-line)!important;border-radius:16px!important;
+                box-shadow:0 12px 32px rgba(0,0,0,.25)!important;
+            }
+            #homepage.aio-home-theme #nickname,
+            #homepage.aio-home-theme #server-select,
+            #homepage.aio-home-theme #play,
+            #homepage.aio-home-theme .game-mode,
+            #homepage.aio-home-theme #ffa-mode,
+            #homepage.aio-home-theme #sandbox-mode,
+            #homepage.aio-home-theme #battleroyale-mode{
+                font-family:system-ui,Arial,sans-serif!important;
+                text-shadow:none!important;border-radius:8px!important;
+                border:1px solid var(--home-line)!important;box-shadow:none!important;
+                box-sizing:border-box!important;transition:background-color .12s,border-color .12s;
+            }
+            #homepage.aio-home-theme #nickname{
+                background:var(--home-field)!important;color:var(--home-text)!important;
+                font-size:15px!important;font-weight:600!important;padding-left:12px!important;
+                text-align:left!important;
+            }
+            #homepage.aio-home-theme #nickname::placeholder{color:var(--home-muted)!important}
+            #homepage.aio-home-theme #server-select{
+                background:var(--home-field)!important;color:var(--home-text)!important;
+                font-size:13px!important;font-weight:650!important;padding-left:9px!important;
+                text-shadow:none!important;
+            }
+            #homepage.aio-home-theme #server-select.aio-lock-inset{appearance:none!important;padding-right:var(--aio-lock-space,38px)!important;text-overflow:ellipsis}
+            #homepage.aio-home-theme #server-select:disabled{opacity:1!important;cursor:not-allowed!important}
+            #homepage.aio-home-theme #server-select option{background:#29333b;color:#e8eef0}
+            #homepage.aio-home-theme #play{
+                background:var(--home-accent)!important;color:#242b2d!important;
+                font-weight:750!important;letter-spacing:.6px!important;
+                border-color:#efb17c!important;
+            }
+            #homepage.aio-home-theme #play-text{font-family:system-ui,Arial,sans-serif!important;font-weight:750!important;font-size:28px!important;color:#242b2d!important;text-shadow:none!important;letter-spacing:1px!important;-webkit-text-stroke:0!important}
+            #homepage.aio-home-theme #play:hover{background:#f2b681!important}
+            #homepage.aio-home-theme .game-mode,
+            #homepage.aio-home-theme #ffa-mode,
+            #homepage.aio-home-theme #sandbox-mode,
+            #homepage.aio-home-theme #battleroyale-mode{
+                background:var(--home-field)!important;color:var(--home-muted)!important;
+                font-size:13px!important;font-weight:650!important;letter-spacing:.1px!important;
+            }
+            #homepage.aio-home-theme :is(.game-mode,#ffa-mode,#sandbox-mode,#battleroyale-mode) *{
+                font-family:system-ui,Arial,sans-serif!important;text-shadow:none!important;
+                -webkit-text-stroke:0!important;color:inherit!important;
+            }
+            #homepage.aio-home-theme :is(.game-mode,#ffa-mode,#sandbox-mode,#battleroyale-mode):is(.dark-blue-button-3-active,.active,[aria-selected="true"],[aria-pressed="true"],.aio-mode-active){
+                background:#40545c!important;color:#eef6f5!important;border-color:#92b5c7!important;
+            }
+            #homepage.aio-home-theme :is(.game-mode,#ffa-mode,#sandbox-mode,#battleroyale-mode):hover{border-color:#92b5c7!important}
+            #homepage.aio-home-theme :is(#nickname,#server-select,#play,.game-mode):focus-visible{outline:2px solid #92b5c7!important;outline-offset:2px}
+            #homepage.aio-home-theme #top-wrap-left,
+            #top-wrap-left.aio-home-side,
+            #homepage.aio-home-theme #top-wrap-right{border-radius:8px!important;background:rgba(34,44,51,.88)!important;border-color:#4c5a62!important;box-shadow:none!important}
+            #aio-server-lock-home.aio-home-lock{
+                border:1px solid #596a73!important;border-radius:6px!important;
+                box-shadow:none!important;
+            }
+            #aio-server-lock-home.aio-home-lock[data-locked="true"]{background:#e9a365!important;box-shadow:none!important;border-color:#e9a365!important}
+            #aio-server-lock-home.aio-home-lock[data-locked="false"]{background:#455861!important;box-shadow:none!important}
+            #aio-server-lock-home.aio-home-lock svg{width:62%;height:62%}
+            #aio-server-lock-home.aio-home-lock[data-locked="true"] svg g{stroke:#283238!important}
+            #aio-server-lock-home.aio-home-lock[data-locked="false"] svg g{stroke:#29333b!important}
+            #aio-home-brand{position:fixed;z-index:10000;display:none;pointer-events:none;text-align:center;color:#edf2f2;font:650 20px/1.2 system-ui,Arial,sans-serif;letter-spacing:3px;text-shadow:0 2px 8px #1e282d}
+            #aio-home-brand small{display:block;color:#cad5d8;font:500 10px/1.5 system-ui,Arial,sans-serif;letter-spacing:1.6px;margin-top:3px}
+            @media(prefers-reduced-motion:reduce){#homepage.aio-home-theme *{transition:none!important}}
+            `;
+            (document.head||document.documentElement).append(style);
+        }
+        home.classList.toggle('aio-home-theme',cfg.homeTheme);
+        const select=get('server-select'), play=get('play'), nick=get('nickname');
+        let card=get('game-middle-main');
+        if(!card && select && play && nick){
+            let el=select.parentElement;
+            while(el && el!==home){if(el.contains(play)&&el.contains(nick)){card=el;break;}el=el.parentElement;}
+            if(card)card.classList.add('aio-home-card');
+        }
+        const show=cfg.homeTheme&&visible(home)&&!visible(get('pop-ui'));
+        const side=get('top-wrap-left');
+        if(side)side.classList.toggle('aio-home-side',show);
+        if(select){
+            select.classList.toggle('aio-lock-inset',cfg.homeTheme);
+            const h=select.offsetHeight;
+            if(h>0)select.style.setProperty('--aio-lock-space',Math.round(h*.78)+9+'px');
+        }
+        let brand=get('aio-home-brand');
+        if(!brand){
+            brand=document.createElement('div');brand.id='aio-home-brand';
+            brand.innerHTML='NEXUS<small>SPLOOP.IO</small>';brand.setAttribute('aria-hidden','true');
+            document.body.append(brand);
+        }
+        const rect=card?.getBoundingClientRect();
+        const showBrand=show&&rect&&rect.width>0&&rect.top>60;
+        brand.style.display=showBrand?'block':'none';
+        if(showBrand){
+            brand.style.left=rect.left+'px';brand.style.width=rect.width+'px';
+            brand.style.top=Math.max(8,rect.top-54)+'px';
+        }
+    }
+
     // Server lock: native disabled control plus capture-phase guards.
     // The checkbox is anchored beside the original server-select, without moving it.
     const serverControls='#server-select,#change-server,#ffa-mode,#sandbox-mode,#battleroyale-mode';
@@ -311,13 +434,15 @@
         if (box) {
             const check=box.querySelector('input');check.checked=cfg.serverLock;box.dataset.locked=String(cfg.serverLock);
             box.title=cfg.serverLock?'Servidor travado. Clique no cadeado para liberar.':'Servidor destravado. Clique no cadeado para travar.';
-            const show=!!select&&visible(select)&&visible(home)&&!visible(get('pop-ui'));
+            box.classList.toggle('aio-home-lock',cfg.homeTheme);
+            const show=!!select&&visible(select)&&visible(home)&&!visible(get('pop-ui'))&&!!select.selectedOptions?.[0]?.textContent?.trim();
             box.style.display=show?'flex':'none';
             if(show){
                 const rect=select.getBoundingClientRect();
-                const size=Math.max(26,Math.round(rect.height));
+                const size=Math.max(20,Math.round(rect.height*(cfg.homeTheme?.76:1)));
                 box.style.width=size+'px';box.style.height=size+'px';
-                box.style.left=Math.max(4,Math.min(rect.right+5,innerWidth-size-4))+'px';
+                const left=cfg.homeTheme?rect.right-size-4:rect.right+5;
+                box.style.left=Math.max(4,Math.min(left,innerWidth-size-4))+'px';
                 box.style.top=Math.max(4,rect.top+(rect.height-size)/2)+'px';
             }
         }
@@ -456,6 +581,7 @@
         const pauseCheck=root.querySelector('#aio-pause-players'); if (pauseCheck) pauseCheck.checked=cfg.pauseForPlayers;
         const arrowCheck=root.querySelector('#aio-player-arrow-toggle'); if (arrowCheck) arrowCheck.checked=cfg.showPlayerArrow;
         const lockCheck=root.querySelector('#aio-server-lock'); if (lockCheck) lockCheck.checked=cfg.serverLock;
+        const themeCheck=root.querySelector('#aio-home-theme-toggle'); if(themeCheck)themeCheck.checked=cfg.homeTheme;
         const state=!cfg.autoPowerMill?'Desativado':!alive?'Aguardando partida':!power?'Aguardando upgrade PowerMill':cfg.pauseForPlayers && nearby>0?'Pausado · '+nearby+' jogador(es) próximo(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Pausado · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Aguardando detecção de jogadores':(attacking||autoAttacking)?'Pausado · ataque em curso':'Pronto para colocar';
         setText(root.querySelector('#aio-status'),state);
         root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Pressione uma tecla':keyLabel(cfg[b.dataset.aioBind])));
@@ -536,10 +662,11 @@
         if (!get('aio-options')) {
             const root=document.createElement('div'); root.id='aio-options';
             const automation=document.createElement('section');
-            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pausar perto de jogadores <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Seta de jogadores <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Trava de troca de servidor <input id="aio-server-lock" type="checkbox"></label><div style="font:11px system-ui;color:#92b5c7;padding:2px 3px 8px">Abra o cadeado ao lado do seletor para trocar de servidor.</div>';
+            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pausar perto de jogadores <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Seta de jogadores <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Trava de troca de servidor <input id="aio-server-lock" type="checkbox"></label><div style="font:11px system-ui;color:#92b5c7;padding:2px 3px 8px">Abra o cadeado no seletor para trocar de servidor.</div><label class="aio-row">Visual NEXUS do menu <input id="aio-home-theme-toggle" type="checkbox"></label>';
             root.append(automation); collapseGroup(automation,'Automação');
             automation.querySelector('#aio-pause-players').addEventListener('change',e=>{cfg.pauseForPlayers=e.target.checked;save();syncUI();});
             automation.querySelector('#aio-player-arrow-toggle').addEventListener('change',e=>{cfg.showPlayerArrow=e.target.checked;save();renderPlayerArrow();syncUI();});
+            automation.querySelector('#aio-home-theme-toggle').addEventListener('change',e=>{cfg.homeTheme=e.target.checked;save();setupHomeTheme();syncServerLock();syncUI();});
             automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
             automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
             const binds=document.createElement('section'); root.append(binds);
@@ -562,6 +689,6 @@
         }
     }
     // Refresh only the visual overlay between packets; placement remains tick-driven.
-    setInterval(()=>{renderPlayerArrow();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
+    setInterval(()=>{renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
     if(document.readyState==='complete') initialize(); else window.addEventListener('load',initialize,{once:true});
 })();
