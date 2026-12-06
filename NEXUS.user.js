@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.2
+// @version      3.9.3
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -228,13 +228,14 @@
                 if (!Array.isArray(m)) return;
                 if (m[0] === 35 && Array.isArray(m[4])) {
                     ws = socket; resetLife(); alive = true; preferredDone=true; myId = Number(m[1]);
+                    serverPlayPendingUntil=0;if(serverListPanel)serverListPanel.hidden=true;
                     startHatSession(socket,currentMode());
                     if(cfg.autoBuyHats)queueMicrotask(autoBuyHatTick);
                     inventory = m[4].slice(); power = inventory.includes(POWERMILL); opened = false; syncUI();
                 } else if (socket === ws && m[0] === 14) {
                     // Available upgrades are not a modal: do not pause movement or placement.
                 } else if (socket === ws && m[0] === 19) {
-                    resetLife(); opened = false; syncUI();
+                    resetLife(); opened = false; serverPlayPendingUntil=0;syncUI();
                 }
                 return;
             }
@@ -243,7 +244,7 @@
                 e.data.arrayBuffer().then(b=>receiveBytes(new Uint8Array(b))).catch(()=>{});
             } else receiveBytes(bytes(e.data));
         });
-        socket.addEventListener('close', () => { hatSessions.delete(socket); if (socket === ws) { resetLife(); ws = null; opened = false; syncUI(); } });
+        socket.addEventListener('close', () => { hatSessions.delete(socket); if (socket === ws) { resetLife(); ws = null; opened = false;serverPlayPendingUntil=0;syncUI(); } });
     }
     // Movement snapshots: packet 20, 19-byte records, player type 0.
     // Protocol reference: Murka, Sploop.io Socket API (MIT), GreasyFork 550560.
@@ -590,10 +591,10 @@
         if (!home || visible(get('pop-progress-loss'))) return;
         if (visible(get('pop-ui'))) { if (visible(get('pop-settings'))) toggleSettings(); return; }
         if (!visible(home)) {
-            pause(); opened = true; home.style.display = 'flex'; home.style.pointerEvents = 'auto';
+            pause(); opened = true; serverPlayPendingUntil=0; home.style.display = 'flex'; home.style.pointerEvents = 'auto';
             if (gear) { gearStyle = [gear.style.display,gear.style.pointerEvents]; gear.style.display = 'flex'; gear.style.pointerEvents = 'auto'; }
         } else if (opened) {
-            opened = false; home.style.display = 'none';
+            opened = false; home.style.display = 'none';if(serverListPanel)serverListPanel.hidden=true;
             if (gear && gearStyle) [gear.style.display,gear.style.pointerEvents] = gearStyle;
         }
     }
@@ -608,7 +609,7 @@
     // Public server directory: Sploop++ documents GET /servers, r = region code, d[1] = population.
     const SERVER_REFRESH=5000;
     let liveCounts=new Map(), liveUpdated=0, liveFailure=false, liveBusy=false, liveNext=0, liveFailures=0;
-    let serverListSignature='', serverListPanel=null;
+    let serverListSignature='', serverListPanel=null, serverPlayPendingUntil=0;
     const knownCodes={
         sandbox:{'EU#1':['SFRA'],'EU#2':['SFRA2BIS'],'USA#1':['SCA'],'USA#2':['SCA2'],'AS#1':['SGP'],'AS#2':['SGP2'],'AS#3':['SGP3BIS']},
         classic:{'EU#1':['FRA1FFA'],'USA#1':['CA1FFA'],'AS#1':['SGP1FFA']},
@@ -726,12 +727,29 @@
     window.addEventListener('keydown',e=>{
         if(e.isTrusted&&e.target instanceof Element&&e.target.closest('#play,#server-select,#ffa-mode,#sandbox-mode,#battleroyale-mode,#event-mode,#aio-live-servers,#aio-server-lock-home')&&['Enter',' ','ArrowUp','ArrowDown'].includes(e.key))preferredManual=true;
     },true);
+    // Hide synchronously on PLAY, before the native click handler starts the
+    // connection. In-flight directory responses must not reopen the panel.
+    function hideServerListForPlay(now=performance.now()){
+        preferredManual=true;
+        serverPlayPendingUntil=now+15000;
+        if(serverListPanel)serverListPanel.hidden=true;
+    }
     window.addEventListener('click',e=>{
-        if(e.target instanceof Element&&e.target.closest('#play'))preferredManual=true;
+        if(e.target instanceof Element&&e.target.closest('#play'))hideServerListForPlay();
     },true);
-    function serverListVisible(){
-        const select=get('server-select');
-        return cfg.liveServers&&visible(get('homepage'))&&visible(select)&&!visible(get('pop-ui'))&&!!select?.selectedOptions?.[0]?.textContent?.trim();
+    function serverListVisible(now=performance.now()){
+        const home=get('homepage'),select=get('server-select'),homeVisible=visible(home);
+        if(serverPlayPendingUntil){
+            if(!homeVisible||(alive&&!opened))serverPlayPendingUntil=0;
+            else{
+                // Recover a failed/cancelled join only if the native PLAY
+                // button is available again. Never show during active loading.
+                const play=get('play');
+                if(now<serverPlayPendingUntil||!visible(play)||play.disabled||play.getAttribute('aria-disabled')==='true')return false;
+                serverPlayPendingUntil=0;
+            }
+        }
+        return cfg.liveServers&&(!alive||opened)&&homeVisible&&visible(select)&&!visible(get('pop-ui'))&&!!select?.selectedOptions?.[0]?.textContent?.trim();
     }
     async function refreshServerDirectory(){
         if(liveBusy||document.hidden||(!serverListVisible()&&!preferredSafe())||Date.now()<liveNext)return;
@@ -1633,7 +1651,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.2',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.3',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
