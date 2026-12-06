@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.1.4
+// @version      3.1.5
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -278,56 +278,92 @@
     function keyLabel(code) { return code.replace(/^Key/,'').replace(/^Digit/,''); }
     function consume(e) { e.preventDefault(); e.stopImmediatePropagation(); }
 
-    // Server protection: require a fresh, intentional Shift + left click.
-    // The native YES action remains intact; NO and close are never intercepted.
-    let serverGesture = null;
-    function validServerGesture(event, gesture, button, now) {
-        return !!gesture && gesture.button === button && event.isTrusted &&
-            event.shiftKey && event.button === 0 && now-gesture.at <= 1500;
+    // Server lock: native disabled control plus capture-phase guards.
+    // The checkbox is anchored beside the original server-select, without moving it.
+    const serverControls='#server-select,#change-server,#ffa-mode,#sandbox-mode,#battleroyale-mode';
+    const lockOwned=new Map();
+    let lockedSelection=null, lockedSelect=null;
+    function setServerLock(value) {
+        cfg.serverLock=!!value;
+        lockedSelection=null; lockedSelect=null;
+        save(); syncServerLock(); syncUI();
     }
     function syncServerLock() {
-        const warning=get('pop-progress-loss'), yes=get('change-server');
-        if (!warning || !yes || !warning.contains(yes)) return;
-        let hint=get('aio-server-lock-hint');
-        if (!hint) {
-            hint=document.createElement('div'); hint.id='aio-server-lock-hint';
-            hint.textContent='NEXUS · Segure SHIFT e clique em YES para trocar.';
-            hint.style.cssText='font:600 12px/1.4 system-ui,Arial,sans-serif;color:#e3e9ec;background:#29333b;border:1px solid #47545d;border-radius:4px;padding:5px 8px;margin:6px auto 0;max-width:95%;text-align:center;pointer-events:none;text-shadow:none;';
-            warning.append(hint);
+        const select=get('server-select'), home=get('homepage');
+        let box=get('aio-server-lock-home');
+        if (select && document.body && !box) {
+            box=document.createElement('label');
+            box.id='aio-server-lock-home';
+            box.style.cssText='position:fixed;z-index:10001;display:none;align-items:center;gap:5px;padding:5px 7px;background:#29333b;color:#e3e9ec;border:1px solid #47545d;border-radius:4px;font:600 11px/1.3 system-ui,Arial,sans-serif;cursor:pointer;white-space:nowrap;box-sizing:border-box;pointer-events:auto;';
+            const check=document.createElement('input');
+            check.type='checkbox';check.id='aio-server-lock-home-check';check.style.cssText='margin:0;width:16px;height:16px;accent-color:#92b5c7;cursor:pointer;';
+            check.setAttribute('aria-label','Travar troca de servidor');
+            check.addEventListener('change',()=>setServerLock(check.checked));
+            const label=document.createElement('span');label.textContent='Lock';
+            box.append(check,label);document.body.append(box);
+            // Keep game mouse handlers from seeing gestures on our independent control.
+            for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','touchstart','touchend']) box.addEventListener(type,e=>e.stopPropagation());
         }
-        hint.hidden=!cfg.serverLock;
-        if (cfg.serverLock) yes.setAttribute('title','Segure SHIFT e clique para confirmar');
-        else if (yes.getAttribute('title')==='Segure SHIFT e clique para confirmar') yes.removeAttribute('title');
-        if (!visible(warning)) serverGesture=null;
+        if (box) {
+            const check=box.querySelector('input');check.checked=cfg.serverLock;
+            box.title=cfg.serverLock?'Servidor travado. Desmarque para trocar.':'Servidor destravado. Marque para bloquear.';
+            const show=!!select&&visible(select)&&visible(home)&&!visible(get('pop-ui'));
+            box.style.display=show?'flex':'none';
+            if(show){
+                const rect=select.getBoundingClientRect();
+                const w=box.offsetWidth;
+                box.style.left=Math.max(4,Math.min(rect.right+7,innerWidth-w-4))+'px';
+                box.style.top=Math.max(4,rect.top+(rect.height-box.offsetHeight)/2)+'px';
+            }
+        }
+        for(const [el,previous] of lockOwned){
+            if(!cfg.serverLock||!el.isConnected){
+                if(el.disabled===true)el.disabled=previous;
+                lockOwned.delete(el);
+            }
+        }
+        if(cfg.serverLock){
+            if(select){
+                if(lockedSelect!==select){lockedSelect=select;lockedSelection=select.value||null;}
+                if(lockedSelection===null&&select.value)lockedSelection=select.value;
+                if(!lockOwned.has(select))lockOwned.set(select,select.disabled);
+                if(!select.disabled)select.disabled=true;
+            }
+            const yes=get('change-server');
+            if(yes&&'disabled' in yes){
+                if(!lockOwned.has(yes))lockOwned.set(yes,yes.disabled);
+                if(!yes.disabled)yes.disabled=true;
+            }
+        }
+        const warning=get('pop-progress-loss'),yes=get('change-server');
+        if(warning&&yes&&warning.contains(yes)){
+            let hint=get('aio-server-lock-hint');
+            if(!hint){
+                hint=document.createElement('div');hint.id='aio-server-lock-hint';
+                hint.textContent='NEXUS · Servidor travado. Desmarque Lock no menu para trocar.';
+                hint.style.cssText='font:600 12px/1.4 system-ui,Arial,sans-serif;color:#e3e9ec;background:#29333b;border:1px solid #47545d;border-radius:4px;padding:5px 8px;margin:6px auto 0;max-width:95%;text-align:center;pointer-events:none;text-shadow:none;';
+                warning.append(hint);
+            }
+            hint.hidden=!cfg.serverLock;
+            if(cfg.serverLock)yes.setAttribute('aria-disabled','true');
+            else yes.removeAttribute('aria-disabled');
+        }
     }
     function guardServer(e) {
-        if (!cfg.serverLock) { serverGesture=null; return; }
-        const target=e.target instanceof Element?e.target.closest('#change-server'):null;
-        const warning=get('pop-progress-loss');
-        if (e.type==='pointerdown') {
-            serverGesture=null;
-            if (target && visible(warning) && warning.contains(target) && e.isTrusted && e.shiftKey && e.button===0)
-                serverGesture={button:target,at:performance.now()};
+        if(!cfg.serverLock)return;
+        const target=e.target instanceof Element?e.target.closest(serverControls):null;
+        if(!target)return;
+        if(e.type==='change'||e.type==='input'){
+            if(target.id!=='server-select')return;
+            // Do not block the site's initial server-list population.
+            if(!e.isTrusted&&!alive)return;
+            if(lockedSelection!==null&&[...target.options].some(o=>o.value===lockedSelection))target.value=lockedSelection;
         }
-        if (!target || !warning || !warning.contains(target)) return;
-        if (e.type==='click') {
-            const allowed=visible(warning) && validServerGesture(e,serverGesture,target,performance.now());
-            serverGesture=null;
-            if (allowed) return;
-        } else if (validServerGesture(e,serverGesture,target,performance.now())) return;
         consume(e);
     }
-    for (const type of ['pointerdown','pointerup','mousedown','mouseup','click','dblclick','auxclick','touchstart','touchend']) {
+    for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','dblclick','auxclick','touchstart','touchend','wheel','keydown','keyup','input','change']){
         window.addEventListener(type,guardServer,{capture:true,passive:false});
     }
-    window.addEventListener('pointercancel',()=>{serverGesture=null;},true);
-    window.addEventListener('blur',()=>{serverGesture=null;},true);
-    document.addEventListener('visibilitychange',()=>{serverGesture=null;});
-    window.addEventListener('keyup',e=>{if(e.key==='Shift')serverGesture=null;},true);
-    window.addEventListener('keydown',e=>{
-        if (!cfg.serverLock || !['Enter',' '].includes(e.key)) return;
-        if (e.target instanceof Element && e.target.closest('#change-server')) consume(e);
-    },true);
     window.addEventListener('keydown', e => {
         if (capture) {
             consume(e); if (e.repeat) return;
@@ -495,11 +531,11 @@
         if (!get('aio-options')) {
             const root=document.createElement('div'); root.id='aio-options';
             const automation=document.createElement('section');
-            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pausar perto de jogadores <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Seta de jogadores <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Trava de troca de servidor <input id="aio-server-lock" type="checkbox"></label><div style="font:11px system-ui;color:#92b5c7;padding:2px 3px 8px">Shift + clique em YES para confirmar.</div>';
+            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pausar perto de jogadores <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Seta de jogadores <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Trava de troca de servidor <input id="aio-server-lock" type="checkbox"></label><div style="font:11px system-ui;color:#92b5c7;padding:2px 3px 8px">Desmarque Lock ao lado do seletor para trocar de servidor.</div>';
             root.append(automation); collapseGroup(automation,'Automação');
             automation.querySelector('#aio-pause-players').addEventListener('change',e=>{cfg.pauseForPlayers=e.target.checked;save();syncUI();});
             automation.querySelector('#aio-player-arrow-toggle').addEventListener('change',e=>{cfg.showPlayerArrow=e.target.checked;save();renderPlayerArrow();syncUI();});
-            automation.querySelector('#aio-server-lock').addEventListener('change',e=>{cfg.serverLock=e.target.checked;serverGesture=null;save();syncServerLock();syncUI();});
+            automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
             automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
             const binds=document.createElement('section'); root.append(binds);
             for (const [field,label] of Object.entries(bindings)) {
