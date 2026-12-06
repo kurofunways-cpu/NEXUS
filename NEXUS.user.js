@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.8.2
+// @version      3.8.3
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -208,7 +208,7 @@
     document.addEventListener('visibilitychange',()=>{if(document.hidden){clearPeerArrows();if(!cfg.nexusBackground)disconnectPeers();}else peerTick();});
 
     function resetLife() {
-        ownPosition=null;disconnectPeers();
+        ownPosition=null;disconnectPeers();resetWinterTracking();
         for (const arrow of playerArrows.values()) arrow.remove();
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
         myId = null; nearby = null; lastPlayerTick = 0; alive = false; power = false;
@@ -414,7 +414,7 @@
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
             lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
-            observeManual(now);settleMill(now);publishPeerPosition(now);
+            recordWinterPositions(now);observeManual(now);settleMill(now);publishPeerPosition(now);
             if(nexusPeers.size)renderNexusArrows(now);
             renderPlayerArrow(); syncUI(); autoMill(); }
     }
@@ -908,31 +908,88 @@
         };
     }
 
-    // Identify the wearer from the transformed sprite center and the latest
-    // native player snapshot. The camera follows the local player. Do not
-    // assign a cosmetic on ambiguous or stale matches.
-    function resolveWinterWearer(targets,own,screenX,screenY,W,H,scale,self){
+
+    // Match interpolated sprite positions against a short, relative-coordinate
+    // history. Both the local camera and remote entities are interpolated by
+    // the game, so the latest packet alone is not a reliable draw coordinate.
+    const winterPositionHistory=[],winterRenderTracks=new Map();
+    function resetWinterTracking(){winterPositionHistory.length=0;winterRenderTracks.clear();}
+    function recordWinterPositions(now){
+        if(!ownPosition||!validGamePlayerId(myId)){resetWinterTracking();return;}
+        const points=new Map([[myId,{x:0,y:0}]]);
+        for(const target of playerDirections)points.set(target.id,{x:target.x-ownPosition.x,y:target.y-ownPosition.y});
+        winterPositionHistory.push({at:now,points});
+        while(winterPositionHistory.length>10||winterPositionHistory[0].at<now-340)winterPositionHistory.shift();
+        for(const [id,t] of winterRenderTracks)if(!points.has(id)||now-t.confirmedAt>400)winterRenderTracks.delete(id);
+    }
+    function winterSegmentDistance(x,y,a,b){
+        const dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy;
+        const t=den?Math.max(0,Math.min(1,((x-a.x)*dx+(y-a.y)*dy)/den)):0;
+        return Math.hypot(x-a.x-t*dx,y-a.y-t*dy);
+    }
+    function resolveWinterWearer(targets,own,screenX,screenY,W,H,scale,self,now,history,tracks){
         if(!own||!Number.isFinite(scale)||scale<0.05||scale>20)return null;
-        const worldX=own.x+(screenX-W/2)/scale,worldY=own.y+(screenY-H/2)/scale;
-        let best=null,first=Infinity,second=Infinity;
+        const x=(screenX-W/2)/scale,y=(screenY-H/2)/scale;
+        if(!Number.isFinite(x)||!Number.isFinite(y))return null;
+        const candidates=[];
         for(const target of [{id:self,x:own.x,y:own.y},...targets]){
-            const d=Math.hypot(target.x-worldX,target.y-worldY);
-            if(d<first){second=first;first=d;best=target;}
-            else if(d<second)second=d;
+            const current={x:target.x-own.x,y:target.y-own.y};
+            const liveDistance=Math.hypot(current.x-x,current.y-y);
+            let d=liveDistance,prev=current;
+            for(let i=history.length-1;i>=0;i--){
+                const sample=history[i];
+                if(now-sample.at>340||now<sample.at)break;
+                const point=sample.points.get(target.id);
+                if(!point)break;
+                // Do not interpolate a teleport or a respawn across the map.
+                if(Math.hypot(point.x-prev.x,point.y-prev.y)>360)break;
+                d=Math.min(d,winterSegmentDistance(x,y,prev,point));
+                prev=point;
+            }
+            candidates.push({target,d,liveDistance});
         }
-        return first<=48&&second-first>=20?best:null;
+        candidates.sort((a,b)=>a.d-b.d||a.liveDistance-b.liveDistance);
+        const first=candidates[0],second=candidates[1];
+        if(first&&first.d<=76&&(!second||second.d-first.d>=18)){
+            tracks.set(first.target.id,{x,y,at:now,confirmedAt:now});
+            return first.target;
+        }
+        // Short hysteresis: retain a recently confirmed identity for smooth
+        // motion, but never override a clearly competing current player.
+        const held=[];
+        for(const c of candidates){
+            const track=tracks.get(c.target.id);
+            if(!track||now-track.confirmedAt>220||now-track.at>110||c.d>125)continue;
+            const shift=Math.hypot(x-track.x,y-track.y);
+            if(shift>55)continue;
+            if(candidates.some(other=>other!==c&&other.d+25<c.d))continue;
+            held.push({c,track,shift});
+        }
+        held.sort((a,b)=>a.shift-b.shift);
+        if(held.length&&(!held[1]||held[1].shift-held[0].shift>=22)){
+            const {c,track}=held[0];
+            tracks.set(c.target.id,{x,y,at:now,confirmedAt:track.confirmedAt});
+            return c.target;
+        }
+        return null;
     }
     function skinForWearer(wearer,self,targets,peers,now,ownSkin,applyOthers){
         if(!wearer)return 'original';
         if(wearer.id===self)return ownSkin;
-        const matches=matchNexusPlayers(targets,peers,now,self);
+        // Once the native wearer is identified, use its temporary game ID
+        // rather than requiring relay coordinates to match every rendered frame.
+        // Expire with the same lifetime as the existing peer connection.
+        const exact=[...peers.values()].filter(p=>validGamePlayerId(p.gameId)&&p.gameId===wearer.id&&now>=p.at&&now-p.at<=3500);
+        if(exact.length===1)return validWinterSkin(exact[0].hatSkin)?exact[0].hatSkin:'original';
+        if(exact.length>1)return 'original';
+        // Old clients without a game ID remain compatible with the original
+        // conservative coordinate matching. Do not mix in other explicit IDs.
+        const legacy=new Map([...peers].filter(([,p])=>!validGamePlayerId(p.gameId)));
+        const matches=matchNexusPlayers(targets,legacy,now,self);
         for(const [id,target] of matches)if(target.id===wearer.id){
-            const peer=peers.get(id);
+            const peer=legacy.get(id);
             return validWinterSkin(peer?.hatSkin)?peer.hatSkin:'original';
         }
-        // A known participant with a temporarily stale position is not a
-        // non-NEXUS player. Preserve the native texture until confirmed.
-        for(const p of peers.values())if(p.gameId===wearer.id&&now-p.at<=3500)return 'original';
         return applyOthers?ownSkin:'original';
     }
     let hatSkinUnmatched=0;
@@ -948,7 +1005,7 @@
         const matrix=ctx.getTransform(),scale=Math.sqrt(Math.abs(matrix.a*matrix.d-matrix.b*matrix.c));
         const cx=x+dw/2,cy=y+dh/2;
         const screenX=matrix.a*cx+matrix.c*cy+matrix.e,screenY=matrix.b*cx+matrix.d*cy+matrix.f;
-        const wearer=resolveWinterWearer(playerDirections,ownPosition,screenX,screenY,ctx.canvas.width,ctx.canvas.height,scale,myId);
+        const wearer=resolveWinterWearer(playerDirections,ownPosition,screenX,screenY,ctx.canvas.width,ctx.canvas.height,scale,myId,now,winterPositionHistory,winterRenderTracks);
         if(!wearer){hatSkinUnmatched++;return null;}
         const peers=cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1?nexusPeers:new Map();
         const skinId=skinForWearer(wearer,myId,playerDirections,peers,now,selectedWinterSkin().id,!!cfg.winterHatForOthers);
@@ -1431,7 +1488,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.8.2',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.8.3',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
