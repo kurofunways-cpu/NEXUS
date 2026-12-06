@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.14
+// @version      3.9.15
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -508,6 +508,7 @@
             if (p[0] === 19 || p[0] === 9) {attacking = true;if(batchPending)batchPending.manual=true;holdOneManualAttack(true);}
             if (p[0] === 18 || p[0] === 8){attacking = false;holdOneManualAttack(false);}
             if (p[0] === 23) {autoAttacking = p.length>1 ? !!p[1] : !autoAttacking;if(batchPending)batchPending.manual=true;}
+            if(p[0]===18||p[0]===8||p[0]===23)holdSpinResumeIdle();
             if (p[0] === 6 && p.length === 2) {
                 const next=p[1]&15;
                 if(next&&next!==movement&&next!==lastAttemptMove){millFailures=0;retryAt=0;}
@@ -1654,7 +1655,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.14',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.15',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2494,6 +2495,12 @@
             holdSpinSendDirection(holdSpinRealDirection());
         }
         return true;
+    }
+    function holdSpinResumeIdle(now=performance.now()){
+        // Resume the current spin phase as soon as the last native attack
+        // ends rather than waiting for the periodic direction update.
+        if(!holdSpinActive||attacking||autoAttacking||!holdOneAllowed()||ws!==holdOneSocket)return;
+        try{holdSpinSendDirection(spinAngleBytes(spinVisualAngle(now)));holdSpinLastSent=now;}catch{stopHoldOne();}
     }
     function stopHoldSpin(){
         const active=holdSpinActive;holdSpinActive=false;holdSpinLastDirection=null;
