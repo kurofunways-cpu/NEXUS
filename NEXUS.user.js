@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.4
+// @version      3.9.5
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -530,7 +530,7 @@
         if(aim||job.aim)send(13,...(aim||job.aim));
     }
     function canMill() {
-        return cfg.autoPowerMill && alive && power && !blocked() && !playersBlocked() &&
+        return cfg.autoPowerMill && alive && power && !holdOneDown && !blocked() && !playersBlocked() &&
             !attacking && !autoAttacking && !manualSelection && heldItem!==null &&
             heldItem!==POWERMILL && !restorePending && !restoreFault && !batchPending &&
             performance.now()>=manualUntil && performance.now()>=retryAt && effectiveMillCount()<MILL_LIMIT &&
@@ -1651,7 +1651,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.4',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.5',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2371,10 +2371,10 @@
     }
 
     // Undisplayed convenience shortcut: hold physical 1 for one second.
-    // Dispatch normal local game key events; do not guess weapon IDs.
-    const HOLD_ONE_SEQUENCE=[1,2,2,1],HOLD_ONE_DELAY=1000,HOLD_ONE_INTERVAL=100;
+    // Native SELECT_BY_TYPE: primary=0, secondary=1. The server resolves
+    // equipped weapon IDs, including upgrades. No synthetic keyboard events.
+    const HOLD_ONE_SEQUENCE=[1,0],HOLD_ONE_DELAY=1000,HOLD_ONE_INTERVAL=100;
     let holdOneDown=false,holdOneTimer=null,holdOneIndex=0,holdOneSocket=null;
-    const holdOneEvents=new WeakSet();
     function stopHoldOne(){
         holdOneDown=false;holdOneIndex=0;holdOneSocket=null;
         if(holdOneTimer!==null){clearTimeout(holdOneTimer);holdOneTimer=null;}
@@ -2383,23 +2383,14 @@
         return alive&&!blocked()&&!capture&&ws?.readyState===1&&ws.bufferedAmount<2048&&
             !Object.keys(bindings).some(k=>cfg[k]==='Digit1');
     }
-    function dispatchHoldOneDigit(digit){
-        const code='Digit'+digit,key=String(digit),number=48+digit;
-        const target=document.activeElement||document.body||document;
-        for(const type of ['keydown','keyup']){
-            const e=new KeyboardEvent(type,{key,code,bubbles:true,cancelable:true,composed:true,keyCode:number,which:number});
-            // Chromium/game handlers may use legacy keyCode/which.
-            if(e.keyCode!==number)Object.defineProperty(e,'keyCode',{get:()=>number});
-            if(e.which!==number)Object.defineProperty(e,'which',{get:()=>number});
-            holdOneEvents.add(e);
-            target.dispatchEvent(e);
-        }
-    }
     function holdOneTick(){
         holdOneTimer=null;
         if(!holdOneDown||!holdOneAllowed()||ws!==holdOneSocket){stopHoldOne();return;}
-        manualPriority();
-        dispatchHoldOneDigit(HOLD_ONE_SEQUENCE[holdOneIndex]);
+        const slot=HOLD_ONE_SEQUENCE[holdOneIndex];
+        // Treat this as a manual selection so PowerMill never restores a
+        // previous item over the deliberate weapon swap.
+        noteSelection(0,slot);
+        try{send(0,slot);}catch{stopHoldOne();return;}
         holdOneIndex=(holdOneIndex+1)%HOLD_ONE_SEQUENCE.length;
         if(holdOneDown)holdOneTimer=setTimeout(holdOneTick,HOLD_ONE_INTERVAL);
     }
@@ -2425,7 +2416,6 @@
     }
 
     window.addEventListener('keydown', e => {
-        if(holdOneEvents.has(e))return;
         if (capture) {
             consume(e); if (e.repeat) return;
             const field = capture; capture = null;
