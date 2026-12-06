@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.12
+// @version      3.9.13
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1653,7 +1653,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.12',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.13',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2378,6 +2378,7 @@
     let holdOneDown=false,holdOneTimer=null,holdOneSocket=null,holdOneStarted=0;
     let holdOnePending=null,holdOneSlot=0,holdOneLastSent=0,holdOneCode=null;
     let holdOneManual=null,holdOneResumeAt=0;
+    const holdOneWeaponIds=[null,null];
     const HOLD_MANUAL_SETTLE=100;
     const HOLD_SPIN_PERIOD=600,HOLD_SPIN_SEND_INTERVAL=50;
     let holdSpinActive=false,holdSpinFrame=null,holdSpinStarted=0,holdSpinBase=0,holdSpinLastSent=-Infinity;
@@ -2500,6 +2501,7 @@
     function stopHoldOne(){
         stopHoldSpin();
         holdOneManual=null;holdOneResumeAt=0;
+        holdOneWeaponIds.fill(null);
         holdOneDown=false;holdOneCode=null;holdOneSocket=null;holdOnePending=null;holdOneSlot=0;
         if(holdOneTimer!==null){clearTimeout(holdOneTimer);holdOneTimer=null;}
     }
@@ -2507,28 +2509,47 @@
         return alive&&!blocked()&&!capture&&ws?.readyState===1&&ws.bufferedAmount<2048&&
             !Object.keys(bindings).some(k=>cfg[k]===(holdOneCode||'Digit1'));
     }
+    function holdOneWeaponSlot(id){
+        if(!Number.isInteger(id))return -1;
+        const learned=holdOneWeaponIds.indexOf(id);
+        return learned>=0?learned:inventory.slice(0,2).indexOf(id);
+    }
+    function holdOneResume(now,slot=-1){
+        if(slot>=0)holdOneSlot=slot;
+        holdOneManual=null;holdOnePending=null;
+        holdOneResumeAt=now+HOLD_MANUAL_SETTLE;
+    }
     function holdOneManualSelection(op,id,now=performance.now()){
         if(!holdOneDown)return;
-        const weaponSlot=op===0?(id<2?id:-1):inventory.slice(0,2).indexOf(id);
+        const weaponSlot=op===0?(id<2?id:-1):holdOneWeaponSlot(id);
         holdOnePending=null;
-        if(weaponSlot>=0){
-            holdOneSlot=weaponSlot;holdOneManual=null;
-            holdOneResumeAt=now+HOLD_MANUAL_SETTLE;
-            return;
-        }
-        // Construction, food and other native items remain selected until
-        // their manual use ends or the user explicitly selects a weapon.
-        holdOneManual={used:false,attacking:false};
+        if(weaponSlot>=0){holdOneResume(now,weaponSlot);return;}
+        // Preserve the physical hold while a native construction is selected.
+        const old=holdOneManual;
+        const same=old&&old.op===op&&old.id===id;
+        holdOneManual={op,id,used:false,attacking:false,at:now,snapshot,
+            seenBuild:!!(same&&old.seenBuild),cancelRequested:!!same,
+            weaponSamples:0,lastWeaponSnapshot:snapshot,weaponId:null};
         holdOneResumeAt=0;
         stopHoldSpin();
+    }
+    function holdOneObserveManual(now){
+        const m=holdOneManual;
+        if(!m||m.attacking||snapshot<=m.snapshot||snapshot===m.lastWeaponSnapshot||heldItem===null)return;
+        m.lastWeaponSnapshot=snapshot;
+        const slot=holdOneWeaponSlot(heldItem);
+        if(slot<0){m.seenBuild=true;m.weaponSamples=0;m.weaponId=null;return;}
+        if(!m.seenBuild&&!m.cancelRequested)return;
+        if(m.weaponId===heldItem)m.weaponSamples++;
+        else{m.weaponId=heldItem;m.weaponSamples=1;}
+        // Two distinct server snapshots avoid mistaking an old weapon
+        // snapshot immediately following a build selection for cancellation.
+        if(m.weaponSamples>=2&&now-m.at>=HOLD_MANUAL_SETTLE)holdOneResume(now,slot);
     }
     function holdOneManualAttack(active,now=performance.now()){
         if(!holdOneDown||!holdOneManual)return;
         if(active){holdOneManual.used=true;holdOneManual.attacking=true;}
-        else if(holdOneManual.used){
-            holdOneManual=null;holdOnePending=null;
-            holdOneResumeAt=now+HOLD_MANUAL_SETTLE;
-        }
+        else if(holdOneManual.used)holdOneResume(now);
     }
     function holdOneSelect(slot,now){
         noteSelection(0,slot,now);
@@ -2539,6 +2560,7 @@
     function holdOneAdvance(now=performance.now()){
         if(!holdOneDown)return;
         if(!holdOneAllowed()||ws!==holdOneSocket){stopHoldOne();return;}
+        holdOneObserveManual(now);
         if(holdOneManual||now<holdOneResumeAt)return;
         if(holdOneCode==='Digit2'&&now-holdOneStarted>=HOLD_ONE_THRESHOLD)startHoldSpin(now);
         if(!holdOneDown)return;
@@ -2547,7 +2569,7 @@
             // The first selection can legitimately be a no-op (primary
             // already equipped). Subsequent selections require a changed ID.
             if(snapshot>p.snapshot&&heldItem!==null&&(p.initial||heldItem!==p.before)){
-                holdOneSlot=p.slot;holdOnePending=null;
+                holdOneSlot=p.slot;holdOneWeaponIds[p.slot]=heldItem;holdOnePending=null;
             }else if(now-p.at>=HOLD_ONE_ACK_TIMEOUT){
                 // A manual action or delayed snapshot can invalidate an ACK.
                 // Retain the physical hold and retry at the existing timeout.
@@ -2565,7 +2587,9 @@
     function holdOneKeyDown(e){
         if(!e.isTrusted)return false;
         if(e.code!=='Digit1'&&e.code!=='Digit2')return false;
-        if(holdOneCode&&holdOneCode!==e.code){if(e.repeat)return false;stopHoldOne();}
+        // A second weapon key is a manual selection, not a transfer of the
+        // original physical hold. Let the native game handle it.
+        if(holdOneCode&&holdOneCode!==e.code)return false;
         if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!holdOneAllowed()||Object.keys(bindings).some(k=>cfg[k]===e.code)){
             stopHoldOne();return false;
         }
