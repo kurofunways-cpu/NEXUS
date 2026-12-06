@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.20
+// @version      3.9.21
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1654,7 +1654,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.20',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.21',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2859,7 +2859,7 @@
     }
     function secretOpen(){
         if(secretAuthorized){cfg.slateTab='secret';setup();return;}
-        if(secretBusy||get('aio-secret-dialog'))return;
+        if(get('aio-secret-dialog'))return;
         const d=document.createElement('dialog');d.id='aio-secret-dialog';
         d.style.cssText='color:#e3e9ec;background:#29333b;border:1px solid #596a73;border-radius:8px;padding:20px;max-width:90vw;z-index:2147483647;font:14px system-ui;';
         const form=document.createElement('form');form.innerHTML='<strong>Secret</strong><p>Creator access</p><input type="password" aria-label="Password" autocomplete="off" maxlength="128" required style="width:220px;max-width:70vw;padding:8px;"><p aria-live="polite" style="min-height:1em"></p><button type="submit">Unlock</button> <button type="button">Cancel</button>';
@@ -2867,7 +2867,7 @@
         form.querySelector('[type=button]').addEventListener('click',()=>d.close());
         d.addEventListener('close',()=>{input.value='';d.remove();});
         form.addEventListener('submit',async e=>{
-            e.preventDefault();if(secretBusy)return;secretBusy=true;button.disabled=true;
+            e.preventDefault();if(secretBusy){status.textContent='Checking session. Try again.';return;}secretBusy=true;button.disabled=true;
             const password=input.value;input.value='';status.textContent='Checking…';const epoch=secretEpoch;
             try{
                 const r=await secretRequest('login',{password});
@@ -2907,8 +2907,8 @@
         if (root) {
             root.dataset.slateTab='custom';
             let secret=root.querySelector('[data-aio-group="Secret"]');
+            tabs.set('secret','Secret');
             if(secretAuthorized){
-                tabs.set('secret','Secret');
                 if(!secret){
                     secret=document.createElement('section');secret.dataset.aioGroup='Secret';
                     const p=document.createElement('p');p.textContent='Creator access verified. No private features configured yet.';
@@ -2917,13 +2917,13 @@
                 }
             }else if(secret)secret.remove();
         }
-        if (!tabs.has(cfg.slateTab)) cfg.slateTab='automation';
+        if (!tabs.has(cfg.slateTab)||(cfg.slateTab==='secret'&&!secretAuthorized)) cfg.slateTab='automation';
         const signature=JSON.stringify([...tabs]);
         if (nav.dataset.signature!==signature) {
             nav.dataset.signature=signature; nav.replaceChildren();
             for (const [id,label] of tabs) {
                 const b=document.createElement('button'); b.type='button'; b.dataset.slateTarget=id; b.textContent=label;
-                b.addEventListener('click',()=>{cfg.slateTab=id;save();setupSlate(panel,content);});
+                b.addEventListener('click',()=>{if(id==='secret'){secretOpen();return;}cfg.slateTab=id;save();setupSlate(panel,content);});
                 nav.append(b);
             }
         }
