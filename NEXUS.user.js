@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.5.5
+// @version      3.5.6
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -612,7 +612,7 @@
         let spriteSerial=0;
         function smallSource(c){return c&&c.id!=='game-canvas'&&c.width>0&&c.height>0&&c.width<=1600&&c.height<=500&&c.width*c.height<=250000;}
         function spriteRecord(ctx){
-            const c=ctx.canvas;if(!smallSource(c))return null;
+            const c=ctx.canvas;if(c===tooltipProbe||c===tooltipOutput||c===tooltipOverlay||!smallSource(c))return null;
             let rec=spriteRecords.get(c);
             if(!rec||rec.w!==c.width||rec.h!==c.height){rec={w:c.width,h:c.height,revision:++spriteSerial,draws:[],mixed:false};spriteRecords.set(c,rec);}
             return rec;
@@ -981,11 +981,141 @@
     }
 
 
+
+    // Tooltip fallback: identify the native flat brown hover card in the
+    // rendered UI. Use a separate pointer-transparent overlay, never write
+    // pixels to the game's canvas or alter the displayed item data.
+    function tooltipBrown(r,g,b,a=255){
+        return a>=210&&Math.abs(r-79)<=12&&Math.abs(g-63)<=10&&Math.abs(b-59)<=12&&r-g>=8&&r-g<=27&&g-b>=-3&&g-b<=17;
+    }
+    function findTooltipPanel(data,w,h,scale,hoverX,hoverY){
+        // Identify long horizontal runs of the native background, then group
+        // adjacent rows. Text and rounded corners are permitted inside the card.
+        let groups=[],current=null;
+        const minW=Math.max(30,Math.round(75*scale)),minH=Math.max(14,Math.round(28*scale));
+        for(let y=0;y<h;y++){
+            let start=-1,last=-1,good=0;
+            const runs=[];
+            for(let x=0;x<w;x++){
+                const i=(y*w+x)*4;
+                if(tooltipBrown(data[i],data[i+1],data[i+2],data[i+3])){
+                    if(start<0)start=x;
+                    last=x;good++;
+                }else if(start>=0&&x-last>Math.max(3,Math.round(10*scale))){
+                    if(last-start+1>=minW*.32)runs.push([start,last,good]);
+                    start=-1;last=-1;good=0;
+                }
+            }
+            if(start>=0&&last-start+1>=minW*.32)runs.push([start,last,good]);
+            let best=null;
+            for(const run of runs){
+                if(run[1]-run[0]+1>=minW&&(!best||run[1]-run[0]>best[1]-best[0]))best=run;
+            }
+            if(best){
+                if(!current||y-current.bottom>Math.max(3,Math.round(12*scale))||best[1]<current.left||best[0]>current.right){
+                    if(current)groups.push(current);
+                    current={left:best[0],right:best[1],top:y,bottom:y,rows:1};
+                }else{
+                    current.left=Math.min(current.left,best[0]);current.right=Math.max(current.right,best[1]);current.bottom=y;current.rows++;
+                }
+            }
+        }
+        if(current)groups.push(current);
+        const candidates=[];
+        for(const g of groups){
+            const width=g.right-g.left+1,height=g.bottom-g.top+1;
+            if(width<minW||height<minH||width/height<.85||width/height>7||g.rows/height<.52)continue;
+            if(hoverX<g.left-60*scale||hoverX>g.right+60*scale||Math.min(Math.abs(hoverY-g.top),Math.abs(hoverY-g.bottom))>190*scale)continue;
+            // Flat, nearly rectangular background with non-brown foreground text.
+            let match=0,total=0,light=0;
+            for(let y=g.top+2;y<g.bottom-1;y++)for(let x=g.left+2;x<g.right-1;x++){
+                const i=(y*w+x)*4;total++;
+                if(tooltipBrown(data[i],data[i+1],data[i+2],data[i+3]))match++;
+                else if(data[i]>140&&data[i+1]>125&&data[i+2]>100&&data[i+3]>180)light++;
+            }
+            if(!total||match/total<.58||light/total<.006||light/total>.36)continue;
+            // Require brown on both vertical edges and both horizontal edges.
+            const edge=(x,y)=>{const i=(y*w+x)*4;return tooltipBrown(data[i],data[i+1],data[i+2],data[i+3]);};
+            let edgeGood=0;
+            for(const t of [.2,.35,.5,.65,.8]){
+                const x=Math.round(g.left+t*(width-1)),y=Math.round(g.top+t*(height-1));
+                edgeGood+=Number(edge(x,g.top+2))+Number(edge(x,g.bottom-2))+Number(edge(g.left+2,y))+Number(edge(g.right-2,y));
+            }
+            if(edgeGood<14)continue;
+            candidates.push({...g,score:match/total*width*height});
+        }
+        candidates.sort((a,b)=>b.score-a.score);
+        return candidates[0]||null;
+    }
+    let hoverPoint=null,tooltipOverlay=null,tooltipProbe=null,tooltipOutput=null,tooltipReadFailures=0;
+    function hideTooltipOverlay(){if(tooltipOverlay)tooltipOverlay.style.display='none';}
+    function updateTooltipOverlay(){
+        if(!cfg.gameTheme||!hudPlaying||document.hidden||!hoverPoint||visible(get('pop-ui'))||visible(get('hat-menu'))||visible(get('clan-menu'))){hideTooltipOverlay();return;}
+        const canvas=get('game-canvas');
+        if(!canvas||!canvas.width||!canvas.height||tooltipReadFailures>=3){hideTooltipOverlay();return;}
+        const rect=canvas.getBoundingClientRect();
+        if(rect.width<=0||rect.height<=0){hideTooltipOverlay();return;}
+        const x=hoverPoint.x-rect.left,y=hoverPoint.y-rect.top;
+        if(x<0||x>rect.width||y<0||y>rect.height||!(y<rect.height*.19||y>rect.height*.77)){hideTooltipOverlay();return;}
+        try{
+            const sx=canvas.width/rect.width,sy=canvas.height/rect.height;
+            // Sample only the vicinity of the hovered top/bottom item row.
+            const left=Math.max(0,Math.floor((x-rect.height*.52)*sx)),right=Math.min(canvas.width,Math.ceil((x+rect.height*.52)*sx));
+            const top=Math.max(0,Math.floor((y-rect.height*.29)*sy)),bottom=Math.min(canvas.height,Math.ceil((y+rect.height*.29)*sy));
+            const sw=right-left,sh=bottom-top;
+            if(sw<=0||sh<=0){hideTooltipOverlay();return;}
+            if(!tooltipProbe){
+                tooltipProbe=document.createElement('canvas');
+                tooltipOutput=document.createElement('canvas');
+                tooltipOverlay=document.createElement('canvas');
+                tooltipOverlay.id='aio-tooltip-overlay';
+                tooltipOverlay.setAttribute('aria-hidden','true');
+                tooltipOverlay.style.cssText='position:fixed;pointer-events:none;z-index:9998;display:none;margin:0;padding:0;border:0;';
+                document.body.append(tooltipOverlay);
+            }
+            const pw=Math.max(1,Math.round(sw/sx*.5)),ph=Math.max(1,Math.round(sh/sy*.5));
+            if(tooltipProbe.width!==pw)tooltipProbe.width=pw;
+            if(tooltipProbe.height!==ph)tooltipProbe.height=ph;
+            const probe=tooltipProbe.getContext('2d',{willReadFrequently:true});
+            probe.clearRect(0,0,pw,ph);
+            probe.drawImage(canvas,left,top,sw,sh,0,0,pw,ph);
+            const sample=probe.getImageData(0,0,pw,ph);
+            const panel=findTooltipPanel(sample.data,pw,ph,.5,(x*sx-left)*pw/sw,(y*sy-top)*ph/sh);
+            if(!panel){hideTooltipOverlay();return;}
+            const l=Math.max(0,left+Math.floor((panel.left-2)*sw/pw)),t=Math.max(0,top+Math.floor((panel.top-2)*sh/ph));
+            const rr=Math.min(canvas.width,left+Math.ceil((panel.right+3)*sw/pw)),bb=Math.min(canvas.height,top+Math.ceil((panel.bottom+3)*sh/ph));
+            const w=rr-l,h=bb-t;if(w<=0||h<=0||w*h>800000){hideTooltipOverlay();return;}
+            if(tooltipOutput.width!==w)tooltipOutput.width=w;
+            if(tooltipOutput.height!==h)tooltipOutput.height=h;
+            const output=tooltipOutput.getContext('2d',{willReadFrequently:true});
+            output.clearRect(0,0,w,h);output.drawImage(canvas,l,t,w,h,0,0,w,h);
+            const raw=output.getImageData(0,0,w,h),d=raw.data;
+            // Only replace the confirmed flat brown background. Text, prices,
+            // resource colors and all other original pixels remain visible.
+            for(let i=0;i<d.length;i+=4){
+                if(tooltipBrown(d[i],d[i+1],d[i+2],d[i+3])){
+                    d[i]=41;d[i+1]=51;d[i+2]=59;d[i+3]=255;
+                }else d[i+3]=0;
+            }
+            if(tooltipOverlay.width!==w)tooltipOverlay.width=w;
+            if(tooltipOverlay.height!==h)tooltipOverlay.height=h;
+            tooltipOverlay.getContext('2d').putImageData(raw,0,0);
+            tooltipOverlay.style.left=(rect.left+l/sx)+'px';tooltipOverlay.style.top=(rect.top+t/sy)+'px';
+            tooltipOverlay.style.width=w/sx+'px';tooltipOverlay.style.height=h/sy+'px';tooltipOverlay.style.display='block';
+            hudStats.tooltipOverlays=(hudStats.tooltipOverlays||0)+1;
+            tooltipReadFailures=0;
+        }catch{tooltipReadFailures++;hideTooltipOverlay();}
+    }
+    window.addEventListener('pointermove',e=>{hoverPoint={x:e.clientX,y:e.clientY};},{passive:true,capture:true});
+    window.addEventListener('blur',()=>{hoverPoint=null;hideTooltipOverlay();});
+    document.addEventListener('pointerout',e=>{if(!e.relatedTarget){hoverPoint=null;hideTooltipOverlay();}});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)hideTooltipOverlay();});
+
     function hudDiagnostics(){
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.5.5',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.5.6',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,tooltipOverlays:hudStats.tooltipOverlays||0,tooltipReadFailures,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
@@ -1004,7 +1134,7 @@
         }
         if(!get('aio-hud-extra-style')){
             const extra=document.createElement('style');extra.id='aio-hud-extra-style';
-            extra.textContent='html.aio-game-slate :is(#tooltip,#item-tooltip,#upgrade-tooltip,#item-info,#pop-pack-builder,#pop-confirmation) {background-color:#29333b!important;color:#e8eef0!important;border-color:#4c5a62!important;border-radius:9px!important;box-shadow:none!important;text-shadow:none!important;font-family:system-ui,Arial,sans-serif!important} html.aio-game-slate :is(#tooltip,#item-tooltip,#upgrade-tooltip,#item-info) :is(.title,.description,.header,.name){text-shadow:none!important;-webkit-text-stroke:0!important;font-family:system-ui,Arial,sans-serif!important} html.aio-game-slate #pop-pack-builder :is(button,select,input[type="text"],textarea){border-radius:6px!important;border-color:#4c5a62!important;font-family:system-ui,Arial,sans-serif!important;text-shadow:none!important}';
+            extra.textContent='html.aio-game-slate :is(#tooltip,#ui-tooltip,.ui-tooltip,#item-tooltip,#upgrade-tooltip,#item-info,#pop-pack-builder,#pop-confirmation) {background-color:#29333b!important;color:#e8eef0!important;border-color:#4c5a62!important;border-radius:9px!important;box-shadow:none!important;text-shadow:none!important;font-family:system-ui,Arial,sans-serif!important} html.aio-game-slate :is(#tooltip,#ui-tooltip,.ui-tooltip,#item-tooltip,#upgrade-tooltip,#item-info) :is(.title,.description,.header,.name){text-shadow:none!important;-webkit-text-stroke:0!important;font-family:system-ui,Arial,sans-serif!important} html.aio-game-slate #pop-pack-builder :is(button,select,input[type="text"],textarea){border-radius:6px!important;border-color:#4c5a62!important;font-family:system-ui,Arial,sans-serif!important;text-shadow:none!important}';
             (document.head||document.documentElement).append(extra);
         }
         document.documentElement.classList.toggle('aio-game-slate',!!cfg.gameTheme);
@@ -1549,5 +1679,6 @@
     // Refresh only the visual overlay between packets; placement remains tick-driven.
     setInterval(()=>{updateHudVisibility();renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
     setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();},500);
+    setInterval(updateTooltipOverlay,50);
     if(document.readyState==='complete') initialize(); else window.addEventListener('load',initialize,{once:true});
 })();
