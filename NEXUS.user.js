@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.3.0
+// @version      3.3.1
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -285,7 +285,7 @@
     let liveCounts=new Map(), liveUpdated=0, liveFailure=false, liveBusy=false, liveNext=0, liveFailures=0;
     let serverListSignature='', serverListPanel=null;
     const knownCodes={
-        sandbox:{'EU#1':['SFRA'],'EU#2':['SFRA2BIS','SFRA2'],'USA#1':['SCA'],'USA#2':['SCA2'],'AS#1':['SGP'],'AS#2':['SGP2'],'AS#3':['SGP3BIS']},
+        sandbox:{'EU#1':['SFRA'],'EU#2':['SFRA2BIS'],'USA#1':['SCA'],'USA#2':['SCA2'],'AS#1':['SGP'],'AS#2':['SGP2'],'AS#3':['SGP3BIS']},
         classic:{'EU#1':['FRA1FFA'],'USA#1':['CA1FFA'],'AS#1':['SGP1FFA']},
         event:{'EU#1':['FR1EVENT'],'USA#1':['CA1EVENT']}
     };
@@ -307,22 +307,33 @@
         const match=text.match(/^(.*?)\s+-\s*(\d+)\s*$/);
         return {name:match?match[1].trim():text,initial:match?Number(match[2]):null};
     }
-    function currentMode(){
-        const active=el=>el&&(el.classList.contains('dark-blue-button-3-active')||el.classList.contains('active')||el.classList.contains('aio-mode-active')||el.getAttribute('aria-selected')==='true'||el.getAttribute('aria-pressed')==='true');
-        if(active(get('sandbox-mode')))return 'sandbox';
-        if(active(get('ffa-mode')))return 'classic';
-        if(active(get('event-mode'))||active(get('battleroyale-mode')))return 'event';
+    function regionId(option){
+        return optionInfo(option).name.toUpperCase().match(/^(EU|USA|AS)#\d+/)?.[0]??null;
+    }
+    function modeFromOptions(options,activeMode=null){
+        const ids=new Set(options.map(regionId).filter(Boolean));
+        // Only Sandbox has numbered secondary regions in the current native list.
+        if([...ids].some(id=>/#(?:2|3|[4-9]|\d{2,})$/.test(id)))return 'sandbox';
+        if(activeMode)return activeMode;
+        if(ids.size===3&&['EU#1','USA#1','AS#1'].every(id=>ids.has(id)))return 'classic';
+        if(ids.size===2&&ids.has('EU#1')&&ids.has('USA#1'))return 'event';
         return null;
     }
+    function currentMode(select=get('server-select')){
+        const active=el=>el&&(el.classList.contains('dark-blue-button-3-active')||el.classList.contains('active')||el.getAttribute('aria-selected')==='true'||el.getAttribute('aria-pressed')==='true');
+        const choices=[['sandbox',get('sandbox-mode')],['classic',get('ffa-mode')],['event',get('event-mode')||get('battleroyale-mode')]];
+        const selected=choices.filter(([,el])=>active(el));
+        return modeFromOptions([...(select?.options||[])],selected.length===1?selected[0][0]:null);
+    }
     function populationFor(option,mode,counts){
-        // Prefer exact IDs embedded in native option values, including URL hostnames.
-        const keys=String(option.value).toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+        // Native option values can be numeric indices, not API server IDs.
+        const fields=[option.value,...Object.values(option.dataset||{})];
+        const keys=fields.flatMap(v=>String(v).toUpperCase().split(/[^A-Z0-9]+/));
         const exact=[...new Set(keys.filter(k=>counts.has(k)))];
         if(exact.length===1)return counts.get(exact[0]);
         if(exact.length>1)return null;
-        const id=optionInfo(option).name.toUpperCase().match(/^(EU|USA|AS)#\d+/)?.[0];
+        const id=regionId(option);
         const candidates=knownCodes[mode]?.[id]||[];
-        // Never guess if multiple server IDs match the same displayed name.
         const matched=candidates.filter(k=>counts.has(k));
         return matched.length===1?counts.get(matched[0]):null;
     }
@@ -364,11 +375,11 @@
             for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','touchstart','touchend'])serverListPanel.addEventListener(type,e=>e.stopPropagation());
         }
         serverListPanel.hidden=false;
-        const mode=currentMode();
+        const mode=currentMode(select);
         const rows=[...select.options].filter(o=>optionInfo(o).name&&o.value&&!o.disabled).map(o=>{
             const info=optionInfo(o);
             const count=populationFor(o,mode,liveCounts);
-            return {value:o.value,name:info.name,count:count??(!liveUpdated?info.initial:null),selected:o===select.selectedOptions[0]};
+            return {value:o.value,name:info.name,count:count??info.initial,live:count!==null,selected:o===select.selectedOptions[0]};
         });
         const signature=JSON.stringify([rows,cfg.serverLock,select.disabled]);
         if(signature!==serverListSignature){
@@ -378,7 +389,8 @@
                 const btn=document.createElement('button');btn.type='button';btn.className='aio-server-row';
                 btn.disabled=cfg.serverLock||select.disabled;btn.setAttribute('aria-current',String(row.selected));
                 const label=document.createElement('span');label.textContent=row.name;
-                const count=document.createElement('span');count.className='aio-server-count';count.textContent=row.count===null?'—':String(row.count);
+                const count=document.createElement('span');count.className='aio-server-count';count.textContent=row.count===null?'—':String(row.count)+(row.live?'':'*');
+                count.title=row.live?'Última contagem recebida da API':'Contagem original do menu; pode estar desatualizada';
                 btn.append(label,count);
                 btn.addEventListener('click',()=>{
                     const native=get('server-select');
@@ -389,8 +401,8 @@
                 list.append(btn);
             }
         }
-        const unknown=rows.some(row=>row.count===null);
-        const status=liveFailure?(liveUpdated?'Dados antigos · reconectando':'Sem atualização · tentando novamente'):!liveUpdated?'Consultando…':unknown?'Alguns servidores sem dados':'Atualiza a cada 5 s';
+        const unknown=rows.some(row=>!row.live);
+        const status=liveFailure?(liveUpdated?'Dados antigos · reconectando':'* Dados iniciais · tentando novamente'):!liveUpdated?'Consultando…':unknown?'* Dados iniciais nos não associados':'Atualiza a cada 5 s';
         setText(serverListPanel.querySelector('.aio-live-status'),status);
         setText(serverListPanel.querySelector('.aio-live-lock'),cfg.serverLock?'Travado':'');
         const card=get('game-middle-main')||select.closest('.aio-home-card')||select.parentElement;
@@ -544,8 +556,9 @@
         }
         const modes=[...new Set(['ffa-mode','sandbox-mode','battleroyale-mode','event-mode'].map(get).filter(Boolean))];
         for(const mode of modes){
-            const active=mode.classList.contains('dark-blue-button-3-active')||mode.classList.contains('active')||mode.getAttribute('aria-selected')==='true'||mode.getAttribute('aria-pressed')==='true';
-            mode.classList.toggle('aio-mode-active',cfg.homeTheme&&active);
+            const inferred=currentMode(select);
+            const modeId=mode.id==='sandbox-mode'?'sandbox':mode.id==='ffa-mode'?'classic':'event';
+            mode.classList.toggle('aio-mode-active',cfg.homeTheme&&inferred===modeId);
         }
         // Scope icon styling to small native clickable controls in side areas.
         if(show){
