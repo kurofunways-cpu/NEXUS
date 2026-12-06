@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.8.0
+// @version      3.8.1
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -18,7 +18,7 @@
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:true, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, winterHatSkin: 'original', cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:true, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...stored, collapsed: stored.collapsed || {},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -874,6 +874,98 @@
     window.addEventListener('pointermove',e=>{hudHover={x:e.clientX,y:e.clientY};},{capture:true,passive:true});
     window.addEventListener('blur',()=>{hudHover=null;});
     document.addEventListener('pointerout',e=>{if(!e.relatedTarget)hudHover=null;});
+
+    // Winter hat cosmetics: bundled image data, no additional network requests.
+    const WINTER_HAT_SKINS=Object.freeze([{"id":"original","label":"Original","src":"data:image/webp;base64,UklGRooDAABXRUJQVlA4WAoAAAAQAAAAPwAAPwAAQUxQSAIBAAARL6CgbRsWF9LfIiLAjwM3kiQ5ypzAP+kjfbk+av1T8//HcDvdAx+I6P8EyA9nTpdFP43HWb8Lh3kl8Cpdz2nbREl7JE5uoW5qzpD4vueM0aSxIAw2jZmXxhZ6IKodcsY0BypCD8iEBeSMRURmSDNkdJuxHKgUL4AtoQQehN50uS0+lVJPli0nWM6c+He9V8wtW0ou1spNFkbMTBNDe9ODEkyyMKJtZARbtRBONhndHoQeOBNKoHKTBSuQEcuRCcuArcJRwAkLQKV4D5wJBfDAjuJ0FHQAYibwCHSCD6bYCPGRiPt9I9TUSdjnxIZWJXKazCtB+I+VwkFeqrEV17qW/wRWUDggYgIAALAOAJ0BKkAAQAA/EXyzU6wnpKKoG/wBgCIJZwDTZr4IcVW46KcfKp27Td4pwqoI23mrm6GpoxfrbDhqWKwfEXknRUZPxvd7A68Q2ylF8u24kbvwOIKYlIOgUlk33jUDpXIcMbm4iO+2aLbk4hV10Y+jBCCiDA3RAu9BOo6jAAD++2mtW9JQq0KDZSpOon9Tp5il61RLLkYF7V134AcOB5ycdVnR6E2HRUVvPDlp2HhVlq0I8lXmOMFsywv7YPZkYEbYMM1v3OtbSU3qbrIk3KCHhgto4yZayjz3W+SOFh1gc82WXByjajmfjohuuty09+NAAIHFvm7K9Nvpf/VbabepZQw4VmQpnpqTq6m21BBDrJzXoc+wirSj/PktYarqXYsOv1uvFssGufdAmw9HRiSrMSbaxw/6TIS0wne9wMhxE+CHaHGbZTUNM/hqwVCBixyUID2rezJIYGXJni68K4rghipEncPLcqSM4JmzbIYu7HxyEyDrK2xMiQoT5ZFcpKk6aVSROIuW9EOQxC9V6ppwZNhDHwFfQf3pAfwa8cN70MbsGwI3VMP9PaVmGHL3LmU5gZvj39cHOV6NmRlWLqAvBLrrVHw1S5sUbLHCCxhEOfmDpg4SZ8FbuoRGBwJm5DDwv58na0520LG+AmLwd1q87TKXvT27gItgdEH2zBMc20vip8vgEjnOeRkQIAuJAP64cvq7da51t9zERHTpAbAs8rHjUSvhMiKxS1HHoIGsabU0QnbTWoxjmCkb2jdSmwmx4XRl06ce1TBeCmRPau5BAhEl/BlvV4f9CcMBslp+AAA="},{"id":"arctic","label":"Arctic Deluxe","src":"data:image/webp;base64,UklGRrQFAABXRUJQVlA4WAoAAAAQAAAAXwAAXwAAQUxQSH4BAAARL6CgbRsWF9LfIiKgZwM5rm3XbXUpcQAUAvV0EPb+sadhcwASeec/mFj0Ofd96oj+T4D8a8NT9e4Mxa6qWp2dpm+zmYcezkZCP0pGig46G/vIbCLo6GriPJRMlKH8ZiFtQ1VETi+tX5R9SJfrTX87Rhs7dvHbwTqmqtYJ1TC/qzn1oJ2wgjZCdZhCUI8JjIyRRlCHKQyPCZ2wYuRByCBpuIracRml+BUUCR5UCA604bKAG66iOk4d5BTUWF8YEyJoZcyfBReV6j8r/mxsr6T1s6YvY13JAGWnv17+87q5Zm4zV8xFc9JJCfAwdzYXSStA7O0cjzibk2YuUmaIbIwJUxgOc2YINjAcRjrBg3ZCAhVCBQWCgs7WQidUzEOJGdMZCXJW5grZKDOkUxwiKDMJMlImyJmRBFoYs7Uslu5dswOdx+rzXXVhEXQcy7J8L8/XfRJiGFvFYhvyJrah2cR5yJmQPpDEZhnwRqQdVLEaD2YzcnnzI4ZPL61f8l8NVlA4IBAEAADwFgCdASpgAGAAPxF0sVEsJqSirxeK8YAiCWMAzwdf0+T0/2G/ZW6GXVpsGgVKP4DRhNjrcVBPJ9Wq5XHEn6Cn8Pm2XBabHu6thZIwKjbKGnXHpw513OHassS/e7QDQqxb42UpqdgzPgtPOfQSdyUssnQ5NBwNWatkhWsVXt3yd8Acu9hrWiARBpjoUy3OUpVzYN9WDI5zQ1qOjbr2LPs9gLzR+y4CsGSh4vla9SOKKWeyPQNGQXQGBaq6+bGKXUAA/vz/ANvHxjcCmKNU/ngv8x3OG/j+20aRcnko/npuJSBTFHLfvhPKG7LQ93fMuDOa04Kl7z6AWDVLeAnbYJh5XnhxtANBNDMN47L3K7rGDqW2tuo0rnl4SaF8U6lPjMiOYoEp7wanc0ya9EaKQ94BEmTuBbKqzz+3aYHKKW0GAMaHrWx3lZDV+TkUcq+QWpbDUM0WWfZnVPntQ6dRXuhFCENGhKmCa4V+iQsLbjRwl1NzHw7e8K6NPvl2NA/vRZnrQScVbU3QlIqP+H91B63qPSuiZhMw7g8pNQ5xEADQsWZr8PzmOMhJXJovILOh5bocxFrC6/A0QNNV3QUgIV2w2SEnroXXO9ucR5oTl4CqhNgk6Lb6qNBpnIthZ9QrMk5E2I83zkYhgnfyBTlsqKgjh0HfHAN1UTKIq68o1IID+RplX6wfZRX9/cfPHUuk1V4L/iM1hMwnuZ2fSQ3glPA/xYpfWxfgtBOtQiHrZ6DV2x/APaDmSz973p1y6LQilYRq1RAgY7IFbbCIHpLZcC1j2nQjIETagD1oDDMFNaQXTrSwqdR0yHJw19jzOtWUMTudtN5Su6prTTPEveiRIZawNpw4gBqPzUK02iXMtlZ6hlE5NOZqKuO8+q9OKyorxEV7m+Qx4ELHVGbnAcRrvdJUJU/mEOHQ8ZX3PkaqRk6Jay35KLZMSUK3Q5S5y8RYSjdAOkRivutxhtMmFn4mbH+NIAr7UlVq2sEdfe8uUtVoE8njpdBO/Ye25YuhSNG/54IwNkxqwiQZjJGAcyc2hD13lCcNWbYPtL+Ht9OIjN68S1VBKKc9fLSmVpHD8h0ANscHWpTasFyKphkEkgCLsAvZQoawrvvLh3a5J9fDO6/MgM/0NY88PfwhyklbDYI3oUrKUfGvNv2+rzG2S1A3OFilLiM+F9NP6Zw+wpz8gQHEMKlm9AqSZfz5212BKnzK2EWlNvCprlLEys6FEUpsBWvim+AXO/VykMNCpgY/pkqdiWYBpFEAGM2cP8OrLemYifpYY/ZBYCxYUkuru3vfyv7s7VK70ucvnPJWF218Kw43yOt5OZ1j5Z8gFtGxWBvAPS/3oSbXAl/qYYEOHXqu5dJk3tdUlkJdC1slnmFBI6gAAA=="},{"id":"explorer","label":"Cozy Explorer","src":"data:image/webp;base64,UklGRsYFAABXRUJQVlA4WAoAAAAQAAAAXwAAXwAAQUxQSIABAAARL6AgABk2J40A7C8iAqF5QpJt7W3b/CDkOVQ4V+McOibmblhA+/e/GFHI9/1p04j+T4D86z66rgdLUZ+PdkLfUG+m6HYy01+oF5Hz9UCL+noWOXfV1ZHqQBJpqqrJcfqAurNuJkrQ0als6XpzuDi06mCyMe5hH7DZXJ6saZ6s6QKKBJ0wZ0bCBIZOEGmMN8wHY8EERsJINRcICygSZlAleExQfBZsJHhQwZ0E3HAzKCg+gSJBQR+MCVMYHtMYO8TnkTIjalbmgmhKTYhuLZAyoKq1RlL3a92c/nN0c81cNfdh7swSYONkRDR35iREMCeflAUinTFjGmOHqQyPKYwJ80HIgo2EBAqEGSQNd0IVnJ5AZ4I6jDTCDlQICyZ0QsYUZWK6tbMyM6RQEqRSdpBOcYigzJMgz4xFoJHhjOWjGPMCPsPugg5DP/3V+1XwfcSFa9u4C7MOZBE5Py1C/RhYREQ+VZPjhAH/JJeDsOuLJFbDC29GHhtHMfzouh7k/xZWUDggIAQAANAXAJ0BKmAAYAA/EWqtUKwlpCKwGquJgCIJYwDMyNzv/t7Xv18vgm46O5+XPpm2ht480UXPojBZv8b/hZOueI4ApzWgaAaMuF5yp0RHWZ7obJAW8Obs+GLIrWcgjJ9xbnk6Ld2mgoZutaLLau8dqRE/UGYYbFM5kfOYUQodsB0V2YxYRyZfEOXPRaOEAINOcpVegz4ytYHtOvkuzriqSLSCgT65Y1dm/9YqwtzC3KQdl1SCspoqRbg5UOVApkYSbfdgftIrFEAA/vnQcX6Alg9Vqz7hn1FP82TNKWbGEONo5ghJabePdD3lxGg3uHoQOEDskfwFen6QvVzkkuqOEIKhGCIo3WcExXvl6UN5ZzbC+0kpeYXz3yR9jraVDv72ZhBz49R9Nli2O0mmDuZF1hSUaX4nmh64BQodG19PquoRbORrwIx6yhFxEg7Q/ofY47UnKjULgKx2gbsp8LpN1Yn0eJ03YGXc+do4A7/kr5WUXYyXTc7FQkW/3Omap2DxcfO5664PaEGrWjy7W2YeROHlbztOnqCpTUNnYTqoiumP9QBKxnTNqxRKeLACZ993vi+0Ti6z/LZ/FS6FCvuNcIWIdQdASJTTYivqCn4ajHdsFg3ZNTJ+Wf3C9Sji9AZeMeXT+BhGRKSdfYZ37kFm9pA1UGjOKWl1TN1CRmtcmWbv+wX06yHtt02i8ODM93VFMM4jkl9DtqvRDO9aFK45sNjUrVhM0K56uxD49Z/lujv4xxTqN1xmwcy/3v71Fp7QXI7kcODcGqK3K2ahbsIgA+5cExE4izmWvRDkTCEW67+25hn2I4e8JoKGpeD3XSUlKP3mrpDvsVrtqEas6mByMbDn7SibITw1WQcigfKRLrtJQDFkOpasKciZ4HLKCDaeweBNvBq3yYEfqHPAgEJIP1PUP+bAL17S9H+1SB1uisS0sXsjhQr95x3UYav10LRS6VSTwK7Gh5WpY5bMmZkTD0HnDYxK0mpDVc6+r6Al60WUu1GnLHSsjApPnLZZzeC5Ts1QdYVEuU0mLId0wNPdbGeBIDkCO+quQ0NWAq4rwTrjk7SsnTvMEaUpkY5P+PBxHtBkLAB+WvOijbXUr5mzQuvm1p4bGp9yyx0C3iwdvRXfwGuPuO2xGIARqrmscFIXetJMHU+HTjVMF5wgBDrDmHUIAm+Ds+sbXhHsC6jVyEHPY4lSy1XqK5Bne/Z3W87ffxRoesQOiEr9st3jOC5523uceS7vDhpx6LhmtG4RFSb0Sbb4YB7nPOlyOctAlOYh1Guj9goZxsmxRzTn7jSpxwqLSsesGF8JIDt/6BW8MhzfiqCd2bq/4ECkATCw9ygKjwMYfDONXUlQ57Ehk/8jRIAeTK/Jjgo6JuwU8FfGQzmQFEwIJBRBjDNDPKzDbFQAAA=="},{"id":"festive","label":"Festive","src":"data:image/webp;base64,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"},{"id":"royal","label":"Royal Frost","src":"data:image/webp;base64,UklGRoAFAABXRUJQVlA4WAoAAAAQAAAAXwAAXwAAQUxQSGkBAAARL6CmbQMWF1GvHREBPiLg2LbdpnoO9CL1JvVRPUkDkPXe/AcDyPfdH+qI/k+A/HfPatcF08Pelzx3+9yxBP2SWG72vScpFZEjWG1LcazqKXLVmmKsihSlKlFolUnYXi67OdFZ7X3P831PZ0s6e+0aVEGZpSVoxJl1mJtHwgwe1kJEPXrMnS4omxwdOpAUXAMKBk8CvuEiasQllDk2mMGjxdw8Oszo0WOKxwzwFDHP9bRg/eBymHa0dOK6mXOclulGr/T3ZLqbl00b6M50Rqd0I132StMGOlG6O11QnwiQO50UlwNkoAsua4ioR48pdNmjw9w8WkzwaDBScEnAGRdRA+6AEoUl1N3wLSaoQ4/JxqZsR/NsIdkjCbR4dBh1WAo0GPzaCnZA7eaCRi0Ff6yL+iEthWUmm+12uxDXoa4XwlDXMkhdQ1FqolDmmjXHsablCBVRSPO3jiXop4PQHj/Ehkc2amnXyL8aAFZQOCDwAwAAsBQAnQEqYABgAD8RbrBRrCWkIq1aq2mAIglBuNC4HuO2G+8cf2M6udlu/XnX9sIfkAzZGVNA8ZWckmHHe/yYxB7GUfQDxXqfQ6EkV2XgSeGOtB6w+/AWsWAMhddLauzcjWznVZYlmke5GScI3u4+3Yg4FiNiVdHcrMd/hhVI5qklN/dA7ofd93RYPaP97hqJfIj4Tugxcjpwwe6jiUo/9KcsWR+wLvyqW/b9ndmAAP75NP+U2Wlzq3GB168Brawz9SXi+YR3kcXKgXMPjbVM9yyuVFM/pQCz0oPWcC7L6m1oFThFJZ4U29A0IzygirPk9bk4gDoOxA/rqdHmLTP+oSFiW/W4kX/iwcID9iZnoy7iEELqiyNHkZEDNj6aCTi26lArAHy2f/+O7Sz5pI28WPCVSthcBkKIqwc8jfix2XrnohLFcvifRIDIYNp4Iv2+/Qwyl1v7OuvMbdp1O/v+gpUYJktAbXW+bk7NSAvKdRknRigksrOyukmLCn+zumdHDHrbe9Yfq5g2tWBVIRlAm3AHrg8hki0mXR4X4x6MD+y99cotTk4zinosCaYDmIf+11NWAPkizbJv8QOuQwHp/n5hyxjEgDZGPZu1FnaynD2AgllN7xNTERMkOj9AZMmEBYljWUhDa1R84z+2WncpwUxi5GpWRHW3Cx7Ba7NpHu+ENLSQ92M4rpWRqttlT5RS2dycP9Huer86tZk0I9mwicoOy53U+jU6Oy8NxY3YtXRRlGGewvymsbMU7tpWSr3uFHa0VR7sKVoF6RzdVaCXJ5nQnaY8IWgLTSvdnsyW3F/19fjf+fc1cNuNzTS2ahcYqr5kq5p1bbHp8oRdpOhyLDbbKJlpYSM8xstLGattfU1SbhCXkw1WkG9jVjcs0k9VIEBFi5gCCryrjkFnrhj/1rWsDVZ29vq+wOtxAEBCp1lhCBWVHf7BRpEhIn5+B/OsPW0DuRgmVcsRtR65h8lRrRZncB//lkrcBAf8NuYROyj8WnPM7R7VXkXVdG5DtY4/3dbd8/PUfbEExN01PYSqfmZ/lUG2APjWJtrU9UNQRWOuUBY+TrFGO2Ys/dnBZbor4jgdernWJeUrDWEk8KUx7udriFKgKwgS5lEArLp3BwEC/cxY8ZdH6ydEkb+XslzWDfpgqz7bKJKVUeopkQHfyoqFK64noTaSZV8jUCEMMi4MQtBdbKFZzu2Rby4S2h0Nffl6fdmj9a+sdAsE611b2xVb7B02i5l/6/juttmQQse/eXcJHaHzcL4C1toLtL5AuCVQHzlvUYrUeDM5wJtIqwzmsqaqF/X//1gz370Euwd1UlKhY8xn1tyLHhZlkyAA"},{"id":"shadow","label":"Shadow Ice","src":"data:image/webp;base64,UklGRhYFAABXRUJQVlA4WAoAAAAQAAAAXwAAXwAAQUxQSHEBAAARLyCmIVMamUtEBN0CjmzbbZuPoB6SxZ5KfUSvhJ7p738xlsD3n0Md0f8JkD9289Kyd0Qn/Z4dTavvDzTDBw0krX7OJH2Feo6xJlIkrc0UxyqluNV5hr4uMAx16+1lt10ajXXvrys21atj0+LZtHjYgNLiUT1MiwN1OD2AjgbqMMligZHRIINuBgWUDBQkd7o0wQpKcBnVKrygbjh1oN4ggEaDiElq2GBaiwNiJ0eLDEhZOosCuKnrLdTN6zUOXKOWycTPm9Q4zNPfJv49k9Vi3kjX093oEt1yZBuUrbeK8450MtH1RgGQjDxA7jYOIQPdzaII9GiRMa3FASMWDWg0iKDewIOOBg7U4oqAe5yCkho6zJ1ushBoq4YZ01lEzGjhMJPBWqBJ8VmwR1xxoBusOOHKTrj2gsdcV0Jzfb4uu6WYHmc4sW9nCGGqywwyVjUUfVWgaGuKcI4VDcnxU3EkMnwIwprGN1/Cmx6q15X8rwEAVlA4IH4DAADQFgCdASpgAGAAPxF0qVAsJqOisdgLgYAiCWQAzlnlSnKphn0W4zBmFOnFajQ0kicLmtEZWYWmD7jn16m2B6jtRI1vdwy2yIqz+OP83p2QbQ4+GbbDGlp4FjPXGYo56UNRcbEBMR2pPgujrPKlDMSn7XJHrE3Fm5swyWsTMPMMx1YKts/IE3GMyggQBLGq2v8LWHQr5/eud990tHDHa+ZXx2wa6aNEUUerkEq2PiW9g6rZTgScrYlHCS/XBURwAAD+93pD/jQkxrf118i+FFf0WoEV4Q0nV8P4a2M+AT0cJ9F3VpUCJ4n3n/kXdDInTiOl2Yra1zX9KpkzpqjflfiVuQ3oHk8T3eJYW0Zxz9Pq26btJX6aGUOg+IU4X349V7uV2S9lhoMW9fK+ywGDvAYmDSrnHcV0tDGr8jSAPuqDCQ/O7y8sW2/h105Us36/1Vdxl8e1Mo3IKW3avlrdk1Jrkf3Ex4VuFwWHGUzsJHSaioIjANAfEIsQjfdwePmxaa0y6aZWxTBmA3dkzLzwx//aB6z1LQd8+U3mclwlK4Z3G+mg58X6p0e28WUm7w5O6e72CDSPXC9sFn/tjLVmn4q3iUN5pqB0VDQ6oekCaghWkbSFxpKIq+5k+IL7k6HjGHmRa0ZN8Y+UQjVwZn3B4h3E/wctfH5ap+bE7Pq7m9+1BGJj3NF14S9nw1EE3o8lyMbp8wxc8kqDArG5hUAAK9xkLkFdfEgUxmHfoU9+V5BtFMots1kw49nU1sa8sp6wDbME2twwte9yHAPdwIYiEyu7zHaPHfZ9DDBCiZAI48x1BFYIaoNeu3MFbZjUNdQ6GAUqpfZ6n1N/E+v0BpBOnraf2c1EobpqBejvEHfmbDUEsKvgjID0gkhTNhfYbZR/7P3Tu88ZcHYKANhO/tuwv9SOWB4zn46W11IG3ETTNXcCwDhxQTYHesMzCBFdluSBdod4EYmuQme5Ar0yWqavGwTMi4KHTbGyydECgsgPK4UTdTxHgxq8u0JMQrJH837by2uTsceJEJptw8ShKhgfh4tGsXOAcPu1qpfp9nCFDpQkSClJfR770rzKgbLsC9KzKgl5c+xIqWwJZXgGeqTBFCEunBubj8K7rtK2NRtD4bd5L5sdzlhgD+y3l/BgEgJPDEoUnjUb3no4O2jZsU8fpT7NkdUwosz0xWE+LAAAAAA="}]);
+    const winterHatImages=new Map(), winterHatBitmaps=new WeakSet();
+    let hatSkinDraws=0;
+    function selectedWinterSkin(){
+        return WINTER_HAT_SKINS.find(s=>s.id===cfg.winterHatSkin)||WINTER_HAT_SKINS[0];
+    }
+    function winterHatImage(id){
+        const skin=WINTER_HAT_SKINS.find(s=>s.id===id);
+        if(!skin)return null;
+        if(!winterHatImages.has(id)){
+            const image=new Image();image.src=skin.src;winterHatImages.set(id,image);
+        }
+        return winterHatImages.get(id);
+    }
+    function isWinterHatSource(img){
+        if(!img||typeof img!=='object')return false;
+        if(winterHatBitmaps.has(img))return true;
+        const path=img.currentSrc||img.src;
+        if(typeof path!=='string')return false;
+        const filename=path.split(/[?#]/)[0].split('/').pop().toLowerCase();
+        return filename==='hat_14.webp'||filename==='hat_14.png';
+    }
+    if(typeof window.createImageBitmap==='function'){
+        const originalBitmap=window.createImageBitmap;
+        window.createImageBitmap=function(source,...args){
+            const result=Reflect.apply(originalBitmap,this,[source,...args]);
+            if(!isWinterHatSource(source)||args.length>1)return result;
+            return result.then(bitmap=>{winterHatBitmaps.add(bitmap);return bitmap;});
+        };
+    }
+    function winterHatDraw(ctx,img,args){
+        if(cfg.winterHatSkin==='original'||ctx.canvas?.id!=='game-canvas'||!isWinterHatSource(img))return null;
+        const skin=selectedWinterSkin();
+        if(skin.id==='original')return null;
+        const image=winterHatImage(skin.id);
+        if(!image?.complete||!image.naturalWidth||!image.naturalHeight)return null;
+        const w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
+        if(!w||!h)return null;
+        let mapped;
+        if(args.length===2)mapped=[...args,w,h];
+        else if(args.length===4)mapped=args;
+        else if(args.length===8){
+            const sx=image.naturalWidth/w,sy=image.naturalHeight/h;
+            mapped=[args[0]*sx,args[1]*sy,args[2]*sx,args[3]*sy,...args.slice(4)];
+        }else return null;
+        return {image,args:mapped};
+    }
+    function paintWinterHatSelection(){
+        const section=get('aio-hat-skins');
+        if(!section)return;
+        const skin=selectedWinterSkin();
+        for(const button of section.querySelectorAll('[data-winter-skin]')){
+            const selected=button.dataset.winterSkin===skin.id;
+            button.classList.toggle('aio-skin-active',selected);
+            button.setAttribute('aria-pressed',String(selected));
+        }
+        setText(section.querySelector('.aio-hat-selected'),'Selected: '+skin.label);
+    }
+    function createHatSkinSection(){
+        const section=document.createElement('section');section.id='aio-hat-skins';section.dataset.aioGroup='Hat skins';
+        section.className='aio-appearance-section';
+        const title=document.createElement('h3');title.className='aio-skin-heading';title.textContent='Hat skins';
+        const tabs=document.createElement('div');tabs.className='aio-skin-tabs';
+        const tab=document.createElement('button');tab.type='button';tab.className='aio-skin-tab';tab.textContent='Winter Hat';tab.setAttribute('aria-pressed','true');tabs.append(tab);
+        const description=document.createElement('p');description.className='aio-appearance-desc';
+        description.textContent='Choose a texture by clicking its image. Visual only, on this device. All rendered Winter Hats use the selected texture. The real hat and its effects are unchanged.';
+        const grid=document.createElement('div');grid.className='aio-skin-grid';
+        for(const skin of WINTER_HAT_SKINS){
+            const card=document.createElement('button');card.type='button';card.dataset.winterSkin=skin.id;card.className='aio-skin-card';
+            const image=document.createElement('img');image.src=skin.src;image.alt=skin.label;image.draggable=false;
+            const label=document.createElement('span');label.textContent=skin.label;
+            card.append(image,label);
+            card.addEventListener('click',e=>{
+                e.stopPropagation();
+                cfg.winterHatSkin=skin.id;
+                if(skin.id!=='original')winterHatImage(skin.id);
+                save();paintWinterHatSelection();
+            });
+            grid.append(card);
+        }
+        const status=document.createElement('p');status.className='aio-hat-selected';status.textContent='Selected: '+selectedWinterSkin().label;
+        section.append(title,tabs,description,grid,status);
+        for(const button of grid.children){
+            const chosen=button.dataset.winterSkin===selectedWinterSkin().id;
+            button.classList.toggle('aio-skin-active',chosen);button.setAttribute('aria-pressed',String(chosen));
+        }
+        return section;
+    }
+    if(selectedWinterSkin().id!=='original')winterHatImage(selectedWinterSkin().id);
+
     function setupCanvasTheme(){
         const proto=window.CanvasRenderingContext2D?.prototype;
         if(!proto||proto.__nxSlateInstalled)return;
@@ -1227,6 +1319,8 @@
             }catch{info.result=null;return null;}
         }
         if(orig.drawImage)proto.drawImage=function(img,...args){
+            const cosmetic=winterHatDraw(this,img,args);
+            if(cosmetic){hatSkinDraws++;return orig.drawImage.call(this,cosmetic.image,...cosmetic.args);}
             markSprite(this);
             if(active(this)&&img){
                 const source=img.currentSrc||img.src||'',kind=hudAssetKind(source);
@@ -1291,7 +1385,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.8.0',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.8.1',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2026,7 +2120,7 @@
             top.after(nav);
         }
         const groups=[...content.children].filter(el=>el!==top && el!==nav && el.id!=='aio-options');
-        const tabs=new Map([['automation','Automation'],['appearance','Appearance'],['binds','Keybinds']]);
+        const tabs=new Map([['automation','Automation'],['appearance','Appearance'],['hats','Hat skins'],['binds','Keybinds']]);
         for (const group of groups) {
             const name=group.dataset.aioGroup;
             group.dataset.slateTab=name?'native:'+name:'native:other';
@@ -2046,8 +2140,8 @@
         }
         for (const group of groups) group.classList.toggle('aio-slate-hidden',group.dataset.slateTab!==cfg.slateTab);
         if (root) {
-            root.classList.toggle('aio-slate-hidden',!['automation','appearance','binds'].includes(cfg.slateTab));
-            const groupName={automation:'Automation',appearance:'Appearance',binds:'Custom keybinds'}[cfg.slateTab];
+            root.classList.toggle('aio-slate-hidden',!['automation','appearance','hats','binds'].includes(cfg.slateTab));
+            const groupName={automation:'Automation',appearance:'Appearance',hats:'Hat skins',binds:'Custom keybinds'}[cfg.slateTab];
             for (const group of root.children) group.classList.toggle('aio-slate-hidden',group.dataset.aioGroup!==groupName);
         }
         for (const b of nav.children) {
@@ -2083,6 +2177,16 @@
             #pop-settings.aio-slate-panel{border-radius:12px!important;box-shadow:0 12px 32px #0004!important}
             #pop-settings #aio-slate-nav button{border-radius:6px;padding:8px 9px}
             #pop-settings #aio-slate-nav button.aio-active{background:#40545c;color:#e8eef0;box-shadow:inset 2px 0 #92b5c7}
+            #pop-settings .aio-skin-heading{font:650 17px/1.3 system-ui;color:#e8eef0;margin:0 0 12px;text-shadow:none}
+            #pop-settings .aio-skin-tabs{display:flex;gap:6px;border-bottom:1px solid #47545d;margin-bottom:10px;padding-bottom:7px}
+            #pop-settings .aio-skin-tab{font:600 12px/1.3 system-ui;background:#40545c;color:#e8eef0;border:1px solid #92b5c7;border-radius:6px;padding:6px 12px;cursor:pointer;text-shadow:none}
+            #pop-settings .aio-skin-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0}
+            #pop-settings .aio-skin-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:100px;padding:7px 3px;background:#303c44;border:1px solid #47545d;border-radius:8px;cursor:pointer;color:#e8eef0;font:600 11px/1.3 system-ui;text-align:center;text-shadow:none}
+            #pop-settings .aio-skin-card img{width:64px;height:64px;object-fit:contain;pointer-events:none}
+            #pop-settings .aio-skin-card:hover,#pop-settings .aio-skin-card:focus-visible{border-color:#b4d7e5;background:#384952}
+            #pop-settings .aio-skin-card.aio-skin-active{border-color:#92b5c7;box-shadow:inset 0 0 0 1px #92b5c7;background:#40545c}
+            #pop-settings .aio-hat-selected{font:600 11px/1.4 system-ui;color:#b4d7e5;margin:6px 0;text-shadow:none}
+            @media(max-width:480px){#pop-settings .aio-skin-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#pop-settings .aio-skin-card img{width:52px;height:52px}}
             #pop-settings .aio-appearance-section > .aio-heading{border-top:0;font-size:17px;padding:2px 0 12px;letter-spacing:.1px}
             #pop-settings .aio-appearance-card{background:#303c44;border:1px solid #47545d;border-radius:9px;padding:11px 12px 3px;margin:0 0 10px}
             #pop-settings .aio-appearance-title{font:650 13px/1.35 system-ui;color:#e8eef0}
@@ -2139,6 +2243,7 @@
             for(const [id,field] of [["aio-home-theme-toggle","homeTheme"],["aio-game-theme-toggle","gameTheme"],["aio-clean-menu","cleanMenu"],["aio-top-navigation","topNavigation"],["aio-show-logo","showLogo"],["aio-show-extras","showExtras"]]){
                 appearance.querySelector('#'+id).addEventListener('change',e=>{cfg[field]=e.target.checked;save();setupGameTheme();setupHomeTheme();syncServerLock();renderServerList();syncUI();});
             }
+            root.append(createHatSkinSection());
             const binds=document.createElement('section'); root.append(binds);
             for (const [field,label] of Object.entries(bindings)) {
                 const row=document.createElement('div'); row.className='aio-row'; row.append(document.createTextNode(label));
