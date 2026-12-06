@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.4.0
+// @version      3.5.0
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -18,10 +18,17 @@
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, cleanMenu: true, showProfile: false, showShop: false, showSkins: false, showRanking: false, showQuests: false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...stored, collapsed: stored.collapsed || {},
         native: stored.native || read('SploopSavedSettings')
     };
+    // Migrate old localized group keys without changing any saved preferences.
+    for(const [oldKey,newKey] of [['Autom\u0061\u00e7\u00e3o','Automation'],['Atalhos\u0020personalizados','Custom keybinds']]){
+        if(Object.prototype.hasOwnProperty.call(cfg.collapsed,oldKey)){
+            if(!Object.prototype.hasOwnProperty.call(cfg.collapsed,newKey))cfg.collapsed[newKey]=cfg.collapsed[oldKey];
+            delete cfg.collapsed[oldKey];
+        }
+    }
     function save() { try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch {} }
     const visible = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
     const editing = () => document.activeElement?.matches('input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]');
@@ -273,7 +280,7 @@
         }
     }
     function toggleMill() { cfg.autoPowerMill = !cfg.autoPowerMill; save(); if (!cfg.autoPowerMill) cancelMill(); syncUI(); if (cfg.autoPowerMill) autoMill(); }
-    const bindings = { menuKey:'Menu principal', settingsKey:'Configurações', millKey:'Auto PowerMill' };
+    const bindings = { menuKey:'Main menu', settingsKey:'Settings', millKey:'Auto PowerMill' };
     const actions = { menuKey:toggleMenu, settingsKey:toggleSettings, millKey:toggleMill };
     function keyLabel(code) { return code.replace(/^Key/,'').replace(/^Digit/,''); }
     function consume(e) { e.preventDefault(); e.stopImmediatePropagation(); }
@@ -436,8 +443,8 @@
             style.textContent='#aio-live-servers{position:fixed;z-index:10000;width:252px;max-width:calc(100vw - 20px);padding:13px;background:#222c33;color:#e8eef0;border:1px solid #4c5a62;border-radius:12px;box-shadow:0 12px 30px #0003;font:13px/1.4 system-ui,Arial,sans-serif;box-sizing:border-box;text-align:left;text-shadow:none}#aio-live-servers[hidden]{display:none!important}#aio-live-servers header{display:flex;align-items:center;justify-content:space-between;font-weight:650;font-size:14px;padding:0 2px 8px}#aio-live-servers .aio-live-label{font-size:10px;font-weight:500;color:#aab8bf}#aio-live-servers .aio-server-rows{display:grid;gap:4px;overflow:auto;max-height:42vh}#aio-live-servers .aio-server-row{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;margin:0;padding:8px 9px;border:1px solid transparent;border-radius:6px;background:#35424a;color:#e8eef0;font:500 12px/1.35 system-ui,Arial,sans-serif;text-align:left;box-sizing:border-box;cursor:pointer;text-shadow:none;box-shadow:none}#aio-live-servers .aio-server-row[aria-current=true]{border-color:#92b5c7;background:#40545c}#aio-live-servers .aio-server-row:disabled{opacity:1;cursor:default}#aio-live-servers .aio-server-row:not(:disabled):hover{border-color:#92b5c7}#aio-live-servers .aio-server-count{color:#c6e0e8;font-variant-numeric:tabular-nums;font-weight:700;flex:none}#aio-live-servers footer{font:11px/1.4 system-ui,Arial,sans-serif;color:#aab8bf;margin-top:8px;display:flex;justify-content:space-between;gap:6px}';
             (document.head||document.documentElement).append(style);
             serverListPanel=document.createElement('section');serverListPanel.id='aio-live-servers';
-            serverListPanel.setAttribute('aria-label','Lista de servidores');
-            serverListPanel.innerHTML='<header><span>Servidores</span><span class="aio-live-label">JOGADORES</span></header><div class="aio-server-rows"></div><footer><span class="aio-live-status"></span><span class="aio-live-lock"></span></footer>';
+            serverListPanel.setAttribute('aria-label','Server list');
+            serverListPanel.innerHTML='<header><span>Servers</span><span class="aio-live-label">PLAYERS</span></header><div class="aio-server-rows"></div><footer><span class="aio-live-status"></span><span class="aio-live-lock"></span></footer>';
             document.body.append(serverListPanel);
             for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','touchstart','touchend'])serverListPanel.addEventListener(type,e=>e.stopPropagation());
         }
@@ -457,7 +464,7 @@
                 btn.disabled=cfg.serverLock||select.disabled;btn.setAttribute('aria-current',String(row.selected));
                 const label=document.createElement('span');label.textContent=row.name;
                 const count=document.createElement('span');count.className='aio-server-count';count.textContent=row.count===null?'—':String(row.count)+(row.live?'':'*');
-                count.title=row.live?'Última contagem recebida da API':'Contagem original do menu; pode estar desatualizada';
+                count.title=row.live?'Latest population from the server directory':'Original menu count; may be outdated';
                 btn.append(label,count);
                 btn.addEventListener('click',()=>{
                     const native=get('server-select');
@@ -469,9 +476,9 @@
             }
         }
         const unknown=rows.some(row=>!row.live);
-        const status=liveFailure?(liveUpdated?'Dados antigos · reconectando':'* Dados iniciais · tentando novamente'):!liveUpdated?'Consultando…':unknown?'* Dados iniciais nos não associados':'Atualiza a cada 5 s';
+        const status=liveFailure?(liveUpdated?'Stale data · retrying':'* Initial counts · retrying'):!liveUpdated?'Fetching…':unknown?'* Unmatched initial counts':'Refreshes every 5 s';
         setText(serverListPanel.querySelector('.aio-live-status'),status);
-        setText(serverListPanel.querySelector('.aio-live-lock'),cfg.serverLock?'Travado':'');
+        setText(serverListPanel.querySelector('.aio-live-lock'),cfg.serverLock?'Locked':'');
         const card=get('game-middle-main')||select.closest('.aio-home-card')||select.parentElement;
         const rect=card.getBoundingClientRect(),width=serverListPanel.offsetWidth,height=serverListPanel.offsetHeight;
         let x=rect.right+14,y=rect.top;
@@ -492,8 +499,59 @@
         document.documentElement.classList.toggle('aio-game-slate',!!cfg.gameTheme);
     }
 
+
+    // Clean homepage. Original elements and native event handlers remain intact.
+    const homeVisibility = {
+        showProfile: ['#nav-profile'],
+        showShop: ['#nav-shop'],
+        showSkins: ['#nav-skins'],
+        showRanking: ['#nav-ranking'],
+        showQuests: ['#nav-quests','#nav-quest','#nav-missions'],
+        showLogo: ['#logo'],
+        showExtras: ['#shop-io-games','#google_play','#landscape','#nav-discord','#discord-button','#nav-craft','#craft-link','#account-info','#account-container','#user-info','#top-wrap-right']
+    };
+    function setupCleanMenu(){
+        const root=document.documentElement;
+        if(!root)return;
+        if(!get('aio-clean-menu-style')){
+            const style=document.createElement('style');style.id='aio-clean-menu-style';
+            style.textContent=[
+                'html.aio-clean-menu #homepage :is(#cross-promo,#bottom-wrap,#game-left-content-main,#game-right-content-main,#game-bottom-content,#left-content,#right-content,#shop-io-games,#google_play){display:none!important}',
+                'html.aio-clean-menu #homepage #game-content{justify-content:center!important}',
+                'html.aio-clean-menu #homepage #main-content{width:auto!important}',
+                'html.aio-clean-menu #homepage .background-img-play{display:none!important}',
+                'html.aio-clean-menu #homepage :is(#new-changelog,.new-changelog,.new-tag){visibility:hidden!important}',
+                ...Object.entries(homeVisibility).map(([field,selectors])=>'html.aio-hide-'+field+' :is('+selectors.join(',')+'){display:none!important}'),
+                'html.aio-clean-menu #homepage :is(#nav-profile,#nav-shop,#nav-skins,#nav-ranking,#nav-quests,#nav-quest,#nav-missions){border-radius:8px}',
+                'html.aio-clean-menu #homepage :is(#nav-profile,#nav-shop,#nav-skins,#nav-ranking,#nav-quests,#nav-quest,#nav-missions):focus-visible{outline:2px solid #92b5c7;outline-offset:3px}'
+            ].join('\n');
+            (document.head||root).append(style);
+        }
+        root.classList.toggle('aio-clean-menu',!!cfg.cleanMenu);
+        // Keep account and navigation accessible outside the homepage when in other screens.
+        const home=get('homepage');
+        const onHome=!!home&&visible(home);
+        for(const field of Object.keys(homeVisibility))root.classList.toggle('aio-hide-'+field,!!cfg.cleanMenu&&onHome&&!cfg[field]);
+        // Some builds use a different ID for the quest tab. Detect an exact label
+        // only among native navigation elements, not the shop or other page content.
+        if(home){
+            const nav=home.querySelectorAll('[id^="nav-"]');
+            for(const el of nav){
+                if(/^(QUESTS?|MISSIONS?)$/i.test(el.textContent.trim())){
+                    el.classList.add('aio-quest-nav');
+                }
+            }
+        }
+        if(!get('aio-clean-quest-style')){
+            const style=document.createElement('style');style.id='aio-clean-quest-style';
+            style.textContent='html.aio-hide-showQuests #homepage .aio-quest-nav{display:none!important}';
+            (document.head||root).append(style);
+        }
+    }
+
     // Home theme: style the actual native nodes; do not clone or relocate controls.
     function setupHomeTheme() {
+        setupCleanMenu();
         const home=get('homepage');
         if(!home || !document.body)return;
         if(!get('aio-home-theme-style')){
@@ -655,7 +713,7 @@
             document.body.append(brand);
         }
         const rect=card?.getBoundingClientRect();
-        const showBrand=show&&rect&&rect.width>0&&rect.top>60;
+        const showBrand=show&&rect&&rect.width>0&&rect.top>60&&!(cfg.cleanMenu&&[cfg.showLogo,cfg.showProfile,cfg.showShop,cfg.showSkins,cfg.showRanking,cfg.showQuests].some(Boolean))&&cfg.cleanMenu;
         brand.style.display=showBrand?'block':'none';
         if(showBrand){
             brand.style.left=rect.left+'px';brand.style.width=rect.width+'px';
@@ -685,7 +743,7 @@
             (document.head||document.documentElement).append(style);
             const check=document.createElement('input');
             check.type='checkbox';check.id='aio-server-lock-home-check';check.style.cssText='position:absolute;width:100%;height:100%;inset:0;margin:0;opacity:0;cursor:pointer;z-index:1;';
-            check.setAttribute('aria-label','Travar troca de servidor');
+            check.setAttribute('aria-label','Lock server switching');
             check.addEventListener('change',()=>setServerLock(check.checked));
             const icon=document.createElement('span');icon.style.cssText='display:flex;align-items:center;justify-content:center;width:100%;height:100%;pointer-events:none;';
             icon.innerHTML='<svg viewBox="0 0 32 32" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><g stroke="#252820" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path class="aio-closed-lock" d="M9 15V10a7 7 0 0 1 14 0v5h-4v-5a3 3 0 0 0-6 0v5Z" fill="#f3eed9"/><path class="aio-open-lock" d="M9 15V10a7 7 0 0 1 14 0h-4a3 3 0 0 0-6 0v5Z" fill="#f3eed9"/><rect x="5.5" y="13" width="21" height="15" rx="3.5" fill="#f3eed9"/><path d="M16 19v4" fill="none" stroke-width="3.5"/></g></svg>';
@@ -695,7 +753,7 @@
         }
         if (box) {
             const check=box.querySelector('input');check.checked=cfg.serverLock;box.dataset.locked=String(cfg.serverLock);
-            box.title=cfg.serverLock?'Servidor travado. Clique no cadeado para liberar.':'Servidor destravado. Clique no cadeado para travar.';
+            box.title=cfg.serverLock?'Server locked. Click the lock to unlock.':'Server unlocked. Click the lock to lock.';
             box.classList.toggle('aio-home-lock',cfg.homeTheme);
             const show=!!select&&visible(select)&&visible(home)&&!visible(get('pop-ui'))&&!!select.selectedOptions?.[0]?.textContent?.trim();
             box.style.display=show?'flex':'none';
@@ -732,7 +790,7 @@
             let hint=get('aio-server-lock-hint');
             if(!hint){
                 hint=document.createElement('div');hint.id='aio-server-lock-hint';
-                hint.textContent='NEXUS · Servidor travado. Abra o cadeado no menu para trocar.';
+                hint.textContent='NEXUS · Server locked. Unlock it in the main menu to switch.';
                 hint.style.cssText='font:600 12px/1.4 system-ui,Arial,sans-serif;color:#e3e9ec;background:#29333b;border:1px solid #47545d;border-radius:4px;padding:5px 8px;margin:6px auto 0;max-width:95%;text-align:center;pointer-events:none;text-shadow:none;';
                 warning.append(hint);
             }
@@ -847,34 +905,35 @@
         const lockCheck=root.querySelector('#aio-server-lock'); if (lockCheck) lockCheck.checked=cfg.serverLock;
         const themeCheck=root.querySelector('#aio-home-theme-toggle'); if(themeCheck)themeCheck.checked=cfg.homeTheme;
         const gameThemeCheck=root.querySelector('#aio-game-theme-toggle'); if(gameThemeCheck)gameThemeCheck.checked=cfg.gameTheme;
+        for(const [id,field] of [["aio-clean-menu","cleanMenu"],["aio-show-profile","showProfile"],["aio-show-shop","showShop"],["aio-show-skins","showSkins"],["aio-show-ranking","showRanking"],["aio-show-quests","showQuests"],["aio-show-logo","showLogo"],["aio-show-extras","showExtras"]]){const input=root.querySelector('#'+id);if(input)input.checked=!!cfg[field];}
         const liveCheck=root.querySelector('#aio-live-servers-toggle'); if(liveCheck)liveCheck.checked=cfg.liveServers;
         const preferCheck=root.querySelector('#aio-prefer-frankfurt'); if(preferCheck)preferCheck.checked=cfg.preferFrankfurt;
-        const state=!cfg.autoPowerMill?'Desativado':!alive?'Aguardando partida':!power?'Aguardando upgrade PowerMill':cfg.pauseForPlayers && nearby>0?'Pausado · '+nearby+' jogador(es) próximo(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Pausado · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Aguardando detecção de jogadores':(attacking||autoAttacking)?'Pausado · ataque em curso':'Pronto para colocar';
+        const state=!cfg.autoPowerMill?'Disabled':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':'Ready to place';
         setText(root.querySelector('#aio-status'),state);
-        root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Pressione uma tecla':keyLabel(cfg[b.dataset.aioBind])));
+        root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Press a key':keyLabel(cfg[b.dataset.aioBind])));
     }
     // Slate: keep native controls in their existing DOM locations.
-    const labels = {'Graphics':'Gráficos','Texture Packs':'Texturas','Keybinds':'Teclas do jogo','Audio':'Áudio','Sound':'Som','Controls':'Controles','General':'Geral','Gameplay':'Jogabilidade','Interface':'Interface','Language':'Idioma'};
+    const labels = {'Graphics':'Graphics','Texture Packs':'Texture Packs','Keybinds':'Game keybinds','Audio':'Audio','Sound':'Sound','Controls':'Controls','General':'General','Gameplay':'Gameplay','Interface':'Interface','Language':'Language'};
     function setupSlate(panel, content) {
         panel.classList.add('aio-slate-panel');
         content.classList.add('aio-slate-content');
         let top=get('aio-slate-top'), nav=get('aio-slate-nav');
         if (!top) {
             top=document.createElement('div'); top.id='aio-slate-top';
-            top.innerHTML='<strong>NEXUS</strong><button type="button" aria-label="Fechar configurações">×</button>';
+            top.innerHTML='<strong>NEXUS</strong><button type="button" aria-label="Close settings">×</button>';
             top.querySelector('button').addEventListener('click',toggleSettings);
             content.prepend(top);
         }
         if (!nav) {
-            nav=document.createElement('nav'); nav.id='aio-slate-nav'; nav.setAttribute('aria-label','Categorias');
+            nav=document.createElement('nav'); nav.id='aio-slate-nav'; nav.setAttribute('aria-label','Categories');
             top.after(nav);
         }
         const groups=[...content.children].filter(el=>el!==top && el!==nav && el.id!=='aio-options');
-        const tabs=new Map([['automation','Automação'],['binds','Atalhos']]);
+        const tabs=new Map([['automation','Automation'],['appearance','Appearance'],['binds','Keybinds']]);
         for (const group of groups) {
             const name=group.dataset.aioGroup;
             group.dataset.slateTab=name?'native:'+name:'native:other';
-            tabs.set(group.dataset.slateTab,name?(labels[name]||name):'Jogo');
+            tabs.set(group.dataset.slateTab,name?(labels[name]||name):'Game');
         }
         const root=get('aio-options');
         if (root) root.dataset.slateTab='custom';
@@ -890,8 +949,9 @@
         }
         for (const group of groups) group.classList.toggle('aio-slate-hidden',group.dataset.slateTab!==cfg.slateTab);
         if (root) {
-            root.classList.toggle('aio-slate-hidden',!['automation','binds'].includes(cfg.slateTab));
-            for (const group of root.children) group.classList.toggle('aio-slate-hidden',cfg.slateTab==='binds' && group.dataset.aioGroup!=='Atalhos personalizados');
+            root.classList.toggle('aio-slate-hidden',!['automation','appearance','binds'].includes(cfg.slateTab));
+            const groupName={automation:'Automation',appearance:'Appearance',binds:'Custom keybinds'}[cfg.slateTab];
+            for (const group of root.children) group.classList.toggle('aio-slate-hidden',group.dataset.aioGroup!==groupName);
         }
         for (const b of nav.children) {
             const active=b.dataset.slateTarget===cfg.slateTab;
@@ -929,23 +989,27 @@
         if (!get('aio-options')) {
             const root=document.createElement('div'); root.id='aio-options';
             const automation=document.createElement('section');
-            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pausar perto de jogadores <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Seta de jogadores <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Trava de troca de servidor <input id="aio-server-lock" type="checkbox"></label><div style="font:11px system-ui;color:#92b5c7;padding:2px 3px 8px">Abra o cadeado no seletor para trocar de servidor.</div><label class="aio-row">Visual NEXUS do menu <input id="aio-home-theme-toggle" type="checkbox"></label><label class="aio-row">Visual Slate dentro do jogo <input id="aio-game-theme-toggle" type="checkbox"></label><label class="aio-row">Lista de servidores ao vivo <input id="aio-live-servers-toggle" type="checkbox"></label><label class="aio-row">Sandbox · Frankfurt mais cheio ao iniciar <input id="aio-prefer-frankfurt" type="checkbox"></label>';
-            root.append(automation); collapseGroup(automation,'Automação');
+            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pause near players <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Player direction arrows <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Server switching lock <input id="aio-server-lock" type="checkbox"></label><div style="font:11px system-ui;color:#92b5c7;padding:2px 3px 8px">Unlock the server selector to switch servers.</div><label class="aio-row">Live server list <input id="aio-live-servers-toggle" type="checkbox"></label><label class="aio-row">Prefer busiest Frankfurt Sandbox on startup <input id="aio-prefer-frankfurt" type="checkbox"></label>';
+            root.append(automation); collapseGroup(automation,'Automation');
             automation.querySelector('#aio-pause-players').addEventListener('change',e=>{cfg.pauseForPlayers=e.target.checked;save();syncUI();});
             automation.querySelector('#aio-player-arrow-toggle').addEventListener('change',e=>{cfg.showPlayerArrow=e.target.checked;save();renderPlayerArrow();syncUI();});
             automation.querySelector('#aio-prefer-frankfurt').addEventListener('change',e=>{cfg.preferFrankfurt=e.target.checked;save();syncUI();});
             automation.querySelector('#aio-live-servers-toggle').addEventListener('change',e=>{cfg.liveServers=e.target.checked;save();renderServerList();refreshServerDirectory();syncUI();});
-            automation.querySelector('#aio-game-theme-toggle').addEventListener('change',e=>{cfg.gameTheme=e.target.checked;save();setupGameTheme();syncUI();});
-            automation.querySelector('#aio-home-theme-toggle').addEventListener('change',e=>{cfg.homeTheme=e.target.checked;save();setupHomeTheme();syncServerLock();syncUI();});
             automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
             automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
+            const appearance=document.createElement('section');
+            appearance.innerHTML="<label class=\"aio-row\">NEXUS main menu theme <input id=\"aio-home-theme-toggle\" type=\"checkbox\"></label><label class=\"aio-row\">In-game Slate theme <input id=\"aio-game-theme-toggle\" type=\"checkbox\"></label><label class=\"aio-row\">Clean main menu (hide promotions and clutter) <input id=\"aio-clean-menu\" type=\"checkbox\"></label><label class=\"aio-row\">Show Profile <input id=\"aio-show-profile\" type=\"checkbox\"></label><label class=\"aio-row\">Show Shop <input id=\"aio-show-shop\" type=\"checkbox\"></label><label class=\"aio-row\">Show Skins <input id=\"aio-show-skins\" type=\"checkbox\"></label><label class=\"aio-row\">Show Ranking <input id=\"aio-show-ranking\" type=\"checkbox\"></label><label class=\"aio-row\">Show Quests <input id=\"aio-show-quests\" type=\"checkbox\"></label><label class=\"aio-row\">Show game logo <input id=\"aio-show-logo\" type=\"checkbox\"></label><label class=\"aio-row\">Show account and extra shortcuts <input id=\"aio-show-extras\" type=\"checkbox\"></label><div style=\"font:11px system-ui;color:#92b5c7;padding:4px 3px 8px\">Clean menu hides promotional areas. Enable individual shortcuts to restore them. Turn off Clean main menu to restore the native layout.</div>";
+            root.append(appearance); collapseGroup(appearance,'Appearance');
+            for(const [id,field] of [["aio-home-theme-toggle","homeTheme"],["aio-game-theme-toggle","gameTheme"],["aio-clean-menu","cleanMenu"],["aio-show-profile","showProfile"],["aio-show-shop","showShop"],["aio-show-skins","showSkins"],["aio-show-ranking","showRanking"],["aio-show-quests","showQuests"],["aio-show-logo","showLogo"],["aio-show-extras","showExtras"]]){
+                appearance.querySelector('#'+id).addEventListener('change',e=>{cfg[field]=e.target.checked;save();setupGameTheme();setupHomeTheme();syncServerLock();renderServerList();syncUI();});
+            }
             const binds=document.createElement('section'); root.append(binds);
             for (const [field,label] of Object.entries(bindings)) {
                 const row=document.createElement('div'); row.className='aio-row'; row.append(document.createTextNode(label));
                 const btn=document.createElement('button');btn.type='button';btn.className='aio-bind';btn.dataset.aioBind=field;
                 btn.addEventListener('click',()=>{capture=field;stop();syncUI();});row.append(btn);binds.append(row);
             }
-            collapseGroup(binds,'Atalhos personalizados'); content.append(root); syncUI();
+            collapseGroup(binds,'Custom keybinds'); content.append(root); syncUI();
         }
         setupSlate(panel,content); restoreNative();
     }
