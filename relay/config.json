@@ -1,4 +1,4 @@
 {
   "version": 1,
-  "relay": null
+  "relay": "wss://nexus-peer-relay.kurofunways.workers.dev"
 }
