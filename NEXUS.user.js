@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.6.1
+// @version      3.7.0
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -18,7 +18,7 @@
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, cleanMenu: true, topNavigation: true, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, cleanMenu: true, topNavigation: true, nexusPeers:false, nexusRelay:'', nexusRoom:'', showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...stored, collapsed: stored.collapsed || {},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -46,11 +46,116 @@
     let opened = false, gearStyle = null, capture = null;
     const moveKeys = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
     const stop = () => { keys.clear(); movement = 0; };
+    const NativeWebSocket=window.WebSocket;
     const originalSend = WebSocket.prototype.send;
     const bound = new WeakSet();
     const bytes = data => data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer,data.byteOffset,data.byteLength) : null;
     function send(...data) { if (ws?.readyState === 1) originalSend.call(ws, new Uint8Array(data)); }
+
+    // Voluntary, private, in-game coordinate sharing. No game credentials or
+    // nicknames are transmitted. A self-hosted relay is required.
+    let ownPosition=null, peerSocket=null, peerKey='', peerEpoch=0, peerConnectPending=false;
+    let peerRetryAt=0, peerLastSent=0, peerStatus='Disabled';
+    const nexusPeers=new Map(), nexusArrows=new Map();
+    function peerGameKey(){
+        try{
+            const u=new URL(ws.url);
+            if(u.protocol!=='wss:'||!u.hostname.endsWith('.sploop.io'))return null;
+            return u.host.toLowerCase()+u.pathname;
+        }catch{return null;}
+    }
+    function peerConfig(){
+        if(!cfg.nexusPeers||!alive||!ownPosition||performance.now()-lastPlayerTick>1500||document.hidden||ws?.readyState!==1)return null;
+        const game=peerGameKey(), room=String(cfg.nexusRoom||'').trim();
+        if(!game||!/^[a-f0-9]{32,64}$/i.test(room))return null;
+        try{
+            const u=new URL(cfg.nexusRelay);
+            if(u.protocol!=='wss:'||u.username||u.password||u.search||u.hash)return null;
+            return {base:u.href.replace(/\/+$/,''),game,room:room.toLowerCase()};
+        }catch{return null;}
+    }
+    function clearPeerArrows(){
+        for(const a of nexusArrows.values())a.remove();
+        nexusArrows.clear();
+    }
+    function disconnectPeers(){
+        peerEpoch++;peerConnectPending=false;
+        const s=peerSocket;peerSocket=null;peerKey='';peerLastSent=0;
+        nexusPeers.clear();clearPeerArrows();
+        if(s)try{s.close(1000,'Leaving room');}catch{}
+    }
+    function validPeerPosition(x,y){
+        return Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<=65535&&y<=65535;
+    }
+    function acceptPeerMessage(raw,now){
+        if(typeof raw!=='string'||raw.length>512)return;
+        let m;try{m=JSON.parse(raw);}catch{return;}
+        if(!m||typeof m.id!=='string'||!/^[a-f0-9-]{36}$/i.test(m.id))return;
+        if(m.t==='leave'){nexusPeers.delete(m.id);return;}
+        if(m.t!=='position'||!validPeerPosition(m.x,m.y))return;
+        if(nexusPeers.size>=64&&!nexusPeers.has(m.id))return;
+        nexusPeers.set(m.id,{x:m.x,y:m.y,at:now});
+    }
+    async function connectPeers(options,key){
+        peerConnectPending=true;
+        const epoch=++peerEpoch;
+        try{
+            // The token is not transmitted; the hash partitions by game world.
+            const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('nexus-peers-v1|'+options.game+'|'+options.room));
+            const room=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
+            if(epoch!==peerEpoch||!peerConfig()||peerKey!==key)return;
+            const s=new NativeWebSocket(options.base+'/room/'+room);
+            peerSocket=s;peerStatus='Connecting…';
+            s.addEventListener('open',()=>{if(peerSocket===s){peerStatus='Connected';peerLastSent=0;}});
+            s.addEventListener('message',e=>{if(peerSocket===s&&peerConfig())acceptPeerMessage(e.data,performance.now());});
+            s.addEventListener('close',()=>{if(peerSocket===s){peerSocket=null;nexusPeers.clear();clearPeerArrows();peerRetryAt=performance.now()+5000;peerStatus='Disconnected · retrying';}});
+            s.addEventListener('error',()=>{if(peerSocket===s){peerStatus='Connection failed';try{s.close();}catch{}}});
+        }catch{if(epoch===peerEpoch){peerStatus='Connection failed';peerRetryAt=performance.now()+5000;}}
+        finally{if(epoch===peerEpoch)peerConnectPending=false;}
+    }
+    function renderNexusArrows(now){
+        for(const [id,p] of nexusPeers)if(now-p.at>3500)nexusPeers.delete(id);
+        if(!peerConfig()||!document.body||blocked()){clearPeerArrows();return;}
+        const active=new Set(),positions=[];
+        for(const [id,p] of nexusPeers){
+            const dx=p.x-ownPosition.x,dy=p.y-ownPosition.y;
+            if(dx===0&&dy===0)continue;
+            const angle=Math.atan2(dy,dx);
+            let radius=105;
+            while(positions.some(q=>Math.hypot(q.x-radius*Math.cos(angle),q.y-radius*Math.sin(angle))<21))radius+=20;
+            positions.push({x:radius*Math.cos(angle),y:radius*Math.sin(angle)});
+            active.add(id);
+            let a=nexusArrows.get(id);
+            if(!a){
+                a=document.createElement('div');a.className='aio-nexus-peer-arrow';a.setAttribute('aria-hidden','true');
+                a.style.cssText='position:fixed;left:50%;top:50%;width:18px;height:18px;pointer-events:none;z-index:9999;filter:drop-shadow(0 1px 2px #17242c)';
+                a.innerHTML='<svg width="18" height="18" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg"><path d="M4 3 L13 9 L4 15" fill="none" stroke="#f4cf58" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+                document.body.append(a);nexusArrows.set(id,a);
+            }
+            a.style.transform='translate(-50%, -50%) rotate('+angle+'rad) translateX('+radius+'px)';
+        }
+        for(const [id,a] of nexusArrows)if(!active.has(id)){a.remove();nexusArrows.delete(id);}
+    }
+    function peerTick(){
+        const now=performance.now(),opt=peerConfig();
+        if(!opt){
+            if(peerSocket||peerConnectPending||peerKey)disconnectPeers();
+            peerStatus=!cfg.nexusPeers?'Disabled':!cfg.nexusRelay||!cfg.nexusRoom?'Relay URL and room key required':'Waiting for a match or valid configuration';
+        }else{
+            const key=JSON.stringify(opt);
+            if(peerKey!==key){disconnectPeers();peerKey=key;peerRetryAt=0;}
+            if(!peerSocket&&!peerConnectPending&&now>=peerRetryAt)connectPeers(opt,key);
+            if(peerSocket?.readyState===1&&now-peerLastSent>=500&&peerSocket.bufferedAmount<4096){
+                try{originalSend.call(peerSocket,JSON.stringify({t:'position',x:ownPosition.x,y:ownPosition.y}));peerLastSent=now;}catch{}
+            }
+            renderNexusArrows(now);
+        }
+        setText(get('aio-peer-status'),peerStatus+(peerSocket?.readyState===1?' · '+nexusPeers.size+' peers':''));
+    }
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)disconnectPeers();});
+
     function resetLife() {
+        ownPosition=null;disconnectPeers();
         for (const arrow of playerArrows.values()) arrow.remove();
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
         myId = null; nearby = null; lastPlayerTick = 0; alive = false; power = false;
@@ -109,7 +214,7 @@
             directions.push({ id, angle: Math.atan2(dy,dx), distance: Math.hypot(dx,dy) });
         }
         directions.sort((a,b)=>a.distance-b.distance || a.id-b.id);
-        return { count: others.size, directions, item: own.item, angle: own.angle };
+        return { count: others.size, directions, item: own.item, angle: own.angle, x:own.x, y:own.y };
     }
     function renderPlayerArrow() {
         const show = cfg.showPlayerArrow && alive && playerDirections.length &&
@@ -227,7 +332,7 @@
             if (now-lastPlayerTick>1000) clearSince=null;
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
-            lastPlayerTick=now; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
+            lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
             observeManual(now);settleMill(now);
             renderPlayerArrow(); syncUI(); autoMill(); }
     }
@@ -238,6 +343,7 @@
         }
     });
     WebSocket.prototype.send = function(data) {
+        if(this===peerSocket)return originalSend.call(this,data);
         bind(this);
         const p = bytes(data);
         if (p && this === ws && millJob) {
@@ -1103,7 +1209,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.6.1',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.7.0',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
@@ -1574,6 +1680,7 @@
         }
         const liveCheck=root.querySelector('#aio-live-servers-toggle'); if(liveCheck)liveCheck.checked=cfg.liveServers;
         const preferCheck=root.querySelector('#aio-prefer-frankfurt'); if(preferCheck)preferCheck.checked=cfg.preferFrankfurt;
+        const peerCheck=root.querySelector('#aio-nexus-peers');if(peerCheck)peerCheck.checked=!!cfg.nexusPeers;
         const state=!cfg.autoPowerMill?'Disabled':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':millCount===MILL_LIMIT?'PowerMill limit reached (8/8)':restoreFault?'Paused · select a weapon manually':manualSelection||performance.now()<manualUntil?'Paused · manual selection':millFailures>=3?'Paused · no placement confirmation':batchPending?'Waiting for placement confirmation':performance.now()<retryAt?'Paused · placement retry':'Ready to place';
         setText(root.querySelector('#aio-status'),state);
         root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Press a key':keyLabel(cfg[b.dataset.aioBind])));
@@ -1692,6 +1799,19 @@
             automation.querySelector('#aio-live-servers-toggle').addEventListener('change',e=>{cfg.liveServers=e.target.checked;save();renderServerList();refreshServerDirectory();syncUI();});
             automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
             automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
+            const peers=document.createElement('div');peers.className='aio-appearance-card';
+            peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">Yellow arrows to consenting NEXUS users in your private room and game server. Shares in-game coordinates with your relay.</div><label class="aio-row">Share position and show peers <input type="checkbox" id="aio-nexus-peers"></label><label class="aio-row">Relay URL <input id="aio-peer-relay" type="text" placeholder="wss://your-relay.workers.dev" autocomplete="off"></label><label class="aio-row">Private room key <input id="aio-peer-room" type="password" placeholder="32–64 hex characters" autocomplete="off"></label><div class="aio-row"><button type="button" class="aio-bind" id="aio-peer-generate">Generate key</button><button type="button" class="aio-bind" id="aio-peer-apply">Save connection</button></div><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div>';
+            automation.append(peers);
+            const relayInput=peers.querySelector('#aio-peer-relay'),roomInput=peers.querySelector('#aio-peer-room');
+            relayInput.value=cfg.nexusRelay||'';roomInput.value=cfg.nexusRoom||'';
+            peers.querySelector('#aio-nexus-peers').addEventListener('change',e=>{cfg.nexusPeers=e.target.checked;save();disconnectPeers();peerTick();});
+            peers.querySelector('#aio-peer-generate').addEventListener('click',()=>{roomInput.value=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');roomInput.type='text';roomInput.select();});
+            peers.querySelector('#aio-peer-apply').addEventListener('click',()=>{
+                const room=roomInput.value.trim();let base;
+                try{base=new URL(relayInput.value.trim());if(base.protocol!=='wss:'||base.username||base.password||base.search||base.hash||!/^[a-f0-9]{32,64}$/i.test(room))throw Error();}
+                catch{setText(get('aio-peer-status'),'Invalid WSS URL or private room key');return;}
+                cfg.nexusRelay=base.href;cfg.nexusRoom=room;roomInput.type='password';save();disconnectPeers();peerTick();
+            });
             const appearance=document.createElement('section');
             appearance.className='aio-appearance-section';
             appearance.innerHTML="<div class=\"aio-appearance-card\"><div class=\"aio-appearance-title\">Theme</div><div class=\"aio-appearance-desc\">Choose where the Slate style is applied.</div><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Main menu theme</strong><small>Slate styling for the home screen.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-home-theme-toggle\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>In-game theme</strong><small>Slate styling for the game HUD and menus.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-game-theme-toggle\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label></div><div class=\"aio-appearance-card\"><div class=\"aio-appearance-title\">Clean menu</div><div class=\"aio-appearance-desc\">Keep the Game page minimal. Other pages retain their native content.</div><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Clean main menu</strong><small>Hide promotions and visual clutter on the Game page.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-clean-menu\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label></div><div class=\"aio-appearance-card\" data-clean-dependent=\"true\"><div class=\"aio-appearance-title\">Navigation</div><div class=\"aio-appearance-desc\">Use the top navigation to open other pages. Select Game to return to the clean menu.</div><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Show top navigation</strong><small>Profile, Shop, Game, Skins, Ranking and Quests when available.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-top-navigation\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Game logo</strong><small>Show the original logo on the Game page.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-show-logo\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Account and extras</strong><small>Show account details and extra shortcuts on the Game page.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-show-extras\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label></div><p class=\"aio-appearance-note\">Changes are saved automatically. Turn off Clean main menu to restore the native layout.</p>";
@@ -1727,5 +1847,6 @@
     // Refresh only the visual overlay between packets; placement remains tick-driven.
     setInterval(()=>{updateHudVisibility();renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
     setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();},500);
+    setInterval(peerTick,200);
     if(document.readyState==='complete') initialize(); else window.addEventListener('load',initialize,{once:true});
 })();
