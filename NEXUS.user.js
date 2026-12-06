@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.7.5
+// @version      3.7.6
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -18,7 +18,7 @@
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:true, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:true, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...stored, collapsed: stored.collapsed || {},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -1259,7 +1259,99 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.7.5',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.7.6',theme:cfg.gameTheme,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+    }
+
+
+    // Hat shop: independent from Slate theme; retain all native purchase/equip handlers.
+    function setupHatShop(){
+        const menu=get('hat-menu'),content=get('hat_menu_content');
+        if(!menu||!content||!menu.contains(content))return;
+        if(!get('aio-hat-shop-style')){
+            const style=document.createElement('style');style.id='aio-hat-shop-style';
+            style.textContent=`
+                #hat-menu.aio-hat-large {
+                    width:min(580px,calc(100vw - 32px))!important;
+                    height:min(620px,calc(100vh - 40px))!important;
+                    max-width:calc(100vw - 32px)!important;
+                    max-height:calc(100vh - 40px)!important;
+                    box-sizing:border-box!important;
+                }
+                #hat-menu.aio-hat-large #hat_menu_content {
+                    width:100%!important;
+                    box-sizing:border-box!important;
+                    height:calc(min(620px,100vh - 40px) - 100px)!important;
+                    max-height:calc(min(620px,100vh - 40px) - 100px)!important;
+                    min-height:0!important;
+                    overflow-y:auto!important;
+                    overflow-x:hidden!important;
+                }
+                #hat-menu .aio-hat-transparency-control {
+                    display:flex!important;
+                    align-items:center;
+                    justify-content:center;
+                    gap:7px;
+                    box-sizing:border-box;
+                    min-height:28px;
+                    padding:3px 8px;
+                    font:600 12px/1.3 system-ui,Arial,sans-serif;
+                    color:#f0f5f7;
+                    text-shadow:0 1px 3px #111,0 0 3px #111;
+                    cursor:pointer;
+                    user-select:none;
+                }
+                #hat-menu #aio-hat-transparent {
+                    appearance:auto!important;
+                    -webkit-appearance:checkbox!important;
+                    width:16px!important;
+                    height:16px!important;
+                    flex:0 0 16px;
+                    margin:0!important;
+                    accent-color:#92b5c7;
+                    cursor:pointer;
+                }
+                html #hat-menu.aio-hat-transparent,
+                html #hat-menu.aio-hat-transparent :is(#hat_menu_content,.menu-item,.subcontent-bg,.header,.description,.content,.menu-title,.hat-shop-title,.shop-title,.pop-title,.green-button,.red-button,.orange-button,.dark-blue-button,.dark-blue-button-3,.action,.hat_action_button,button) {
+                    background-color:transparent!important;
+                    background-image:none!important;
+                    border-color:transparent!important;
+                    box-shadow:none!important;
+                    backdrop-filter:none!important;
+                    -webkit-backdrop-filter:none!important;
+                }
+                html #hat-menu.aio-hat-transparent #hat_menu_content *:not(img):not(canvas):not(svg):not(path) {
+                    background-color:transparent!important;
+                    box-shadow:none!important;
+                }
+                html #hat-menu.aio-hat-transparent :is(.header,.description,.menu-title,.hat-shop-title,.shop-title,.pop-title,.hat_action_button,button,.green-button,.red-button,.orange-button,.dark-blue-button,.dark-blue-button-3,.action) {
+                    color:#f0f5f7!important;
+                    text-shadow:0 1px 3px #111,0 0 3px #111!important;
+                    -webkit-text-stroke:0!important;
+                }
+                html #hat-menu.aio-hat-transparent :is(.hat_action_button,button,.green-button,.red-button,.orange-button,.dark-blue-button,.dark-blue-button-3,.action):not(:disabled):hover {
+                    outline:1px solid #e8eef0!important;
+                    outline-offset:-1px;
+                }
+            `;
+            (document.head||document.documentElement).append(style);
+        }
+        menu.classList.add('aio-hat-large');
+        menu.classList.toggle('aio-hat-transparent',!!cfg.hatShopTransparent);
+        let control=menu.querySelector('#aio-hat-transparent');
+        if(!control){
+            const label=document.createElement('label');
+            label.className='aio-hat-transparency-control';
+            control=document.createElement('input');control.type='checkbox';control.id='aio-hat-transparent';
+            label.append(control,document.createTextNode('Transparent shop'));
+            for(const type of ['pointerdown','pointerup','mousedown','mouseup','click'])label.addEventListener(type,e=>e.stopPropagation());
+            control.addEventListener('change',()=>{
+                cfg.hatShopTransparent=control.checked;
+                save();
+                menu.classList.toggle('aio-hat-transparent',control.checked);
+            });
+            content.parentNode.insertBefore(label,content);
+        }
+        control.checked=!!cfg.hatShopTransparent;
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
@@ -1883,6 +1975,7 @@
             cfg.nexusPeers=allowed;cfg.nexusPublicConsent=allowed;cfg.nexusBackground=allowed;save();
         }
         setupGameTheme();
+        setupHatShop();
         setup();
         const panel=get('pop-settings');
         if (panel) new MutationObserver(setup).observe(panel,{childList:true,subtree:true});
@@ -1894,7 +1987,7 @@
     setupCanvasTheme();
     // Refresh only the visual overlay between packets; placement remains tick-driven.
     setInterval(()=>{updateHudVisibility();renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
-    setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();},500);
+    setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();setupHatShop();},500);
     setInterval(peerTick,200);
     if(document.readyState==='complete') initialize(); else window.addEventListener('load',initialize,{once:true});
 })();
