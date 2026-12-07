@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.25
+// @version      3.9.26
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1656,7 +1656,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.25',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.26',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2839,13 +2839,13 @@
     let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null;
     function creatorFoodHoldMs(value=cfg.creatorFoodHoldMs){
         const n=Number(value);
-        return value===undefined||value===null||value===''||!Number.isFinite(n)?10:Math.max(1,Math.min(200,Math.round(n)));
+        return value===undefined||value===null||value===''||!Number.isFinite(n)?95:Math.max(1,Math.min(200,Math.round(n)));
     }
     // Optional locally installed creator modules. No private policy is bundled.
     function creatorFrame(scan,now){
         if(!secretAuthorized||!secretModule||!alive||!scan||creatorPending)return;
         const frame=snapshot,life=creatorLife,socket=ws;
-        const detail={life,frame,now,health:scan.health,food:creatorFood,mode:creatorMode||currentMode(),
+        const detail={life,frame,now,health:scan.health,food:creatorFood,holdMs:creatorFoodHoldMs(),mode:creatorMode||currentMode(),
             inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,distance:p.distance})),
             useItem:(id,cost)=>creatorUseItem(id,cost,frame,life,socket)};
         try{secretModule.tick(detail);}catch{secretModuleSetStatus('Private module runtime error');secretModule=null;}
@@ -2940,7 +2940,7 @@
             if(!r.ok||typeof r.key!=='string'||!/^[a-f0-9]{64}$/.test(r.key)){
                 secretModuleSetStatus(r.status===503?'Configure private module key in Cloudflare.':r.status===404?'Deploy the updated Worker.':'Private module access denied.');return;
             }
-            const raw=await fetch('https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/relay/creator-module.enc.json?v=3.9.25',{cache:'no-store',credentials:'omit',signal:controller.signal});
+            const raw=await fetch('https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/relay/creator-module.enc.json?v=3.9.26',{cache:'no-store',credentials:'omit',signal:controller.signal});
             if(!raw.ok)throw Error('Private module unavailable');
             const b=await raw.json();
             if(b.format!==1||typeof b.version!=='string'||typeof b.iv!=='string'||typeof b.ciphertext!=='string'||b.ciphertext.length>300000)throw Error('Invalid private module');
