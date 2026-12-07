@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.34
+// @version      3.9.35
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -211,8 +211,8 @@
 
     // Remember legal upgrade choices, scoped to the current game mode.
     // Protocol: server JSON [14, options], client binary [14, item], server clear 34.
-    let upgradeOffer=null,upgradePending=null,upgradeMode=null,upgradeHudAnchor=null,upgradeHudButton=null;
-    function upgradeReset(){upgradeOffer=null;upgradePending=null;upgradeMode=null;upgradeHudAnchor=null;}
+    let upgradeOffer=null,upgradePending=null,upgradeMode=null,upgradeHudAnchor=null,upgradeHudButton=null,upgradeRespawn=null;
+    function upgradeReset(){upgradeOffer=null;upgradePending=null;upgradeMode=null;upgradeHudAnchor=null;upgradeRespawn=null;}
     function upgradeKey(items){
         if(!Array.isArray(items)||!items.length||items.length>64||items.some(x=>!Number.isInteger(x)||x<0||x>254))return null;
         return [...new Set(items)].sort((a,b)=>a-b).join(',');
@@ -261,13 +261,29 @@
             try{send(14,id);}catch{upgradePending=null;offer.sent=false;}
         },60);
     }
+    // Respawn only after a confirmed death, using the native Play control.
+    function upgradeQueueRespawn(socket,mode,server){
+        if(!cfg.rememberUpgrades||!['sandbox','classic','event'].includes(mode))return;
+        upgradeRespawn={socket,mode,server,at:performance.now()};
+    }
+    function upgradeRespawnTick(){
+        const r=upgradeRespawn;if(!r)return;
+        if(!cfg.rememberUpgrades||alive||ws!==r.socket||performance.now()-r.at>15000||
+            currentMode()!==r.mode||get('server-select')?.value!==r.server||
+            r.socket.readyState!==1){upgradeRespawn=null;return;}
+        const play=get('play');
+        if(!visible(get('homepage'))||!visible(play)||play.disabled||play.getAttribute('aria-disabled')==='true'||
+            ['pop-progress-loss','pop-confirmation','pop-disconnected','pop-kick','pop-error','pop-settings'].some(id=>visible(get(id))))return;
+        upgradeRespawn=null;
+        play.click();
+    }
     function upgradeHudTick(){
         if(!document.body)return;
         if(!upgradeHudButton){
             const b=document.createElement('button');b.type='button';b.id='nx-remember-upgrades';
             b.style.cssText='position:fixed;z-index:10000;width:30px;height:30px;padding:0;border-radius:4px;border:2px solid #687981;color:#fff;font:700 18px system-ui;cursor:pointer;pointer-events:auto;display:none;box-sizing:border-box;';
-            b.title='Remember item upgrades after respawn';
-            b.setAttribute('aria-label','Remember item upgrades after respawn');
+            b.title='Remember upgrades + auto respawn';
+            b.setAttribute('aria-label','Remember upgrades + auto respawn');
             for(const type of ['pointerdown','mousedown','mouseup','pointerup'])b.addEventListener(type,e=>e.stopPropagation());
             b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();cfg.rememberUpgrades=!cfg.rememberUpgrades;save();upgradeHudTick();upgradeReplay();});
             document.body.append(b);upgradeHudButton=b;
@@ -292,7 +308,7 @@
     }
     function resetLife() {
         upgradeReset();
-        creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;creatorFoodResult='idle';creatorFoodSerial=0;creatorFoodResultAt=0;creatorFoodServer=null;creatorFoodServerAt=0;
+        creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;creatorFoodResult='idle';creatorFoodSerial=0;creatorFoodResultAt=0;creatorFoodServer=null;creatorFoodServerAt=0;creatorClown=false;
         ownPosition=null;disconnectPeers();resetWinterTracking();
         for (const arrow of playerArrows.values()) arrow.remove();
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
@@ -318,7 +334,9 @@
                 } else if (socket === ws && m[0] === 14) {
                     upgradeReceive(m[1]);
                 } else if (socket === ws && m[0] === 19) {
+                    const mode=upgradeMode,server=get('server-select')?.value,wasAlive=alive;
                     resetLife(); opened = false; serverPlayPendingUntil=0;syncUI();
+                    if(wasAlive)upgradeQueueRespawn(socket,mode,server);
                 }
                 return;
             }
@@ -338,7 +356,7 @@
         for (let i = 1; i + 18 < p.length; i += 19) {
             if (p[i] !== 0) continue;
             const id = p[i+2] | (p[i+3] << 8);
-            const pos = { x: p[i+4] | (p[i+5] << 8), y: p[i+6] | (p[i+7] << 8), item: p[i+10], angle: p[i+9], health: p[i+13]*100/255 };
+            const pos = { x: p[i+4] | (p[i+5] << 8), y: p[i+6] | (p[i+7] << 8), item: p[i+10], angle: p[i+9], health: p[i+13]*100/255, clown:!!(p[i+8]&128) };
             if (p[i+8] & 2 || p[i+13] === 0) {
                 if (id === self) own = null;
                 else others.delete(id);
@@ -354,7 +372,7 @@
             directions.push({ id, x:pos.x, y:pos.y, angle: Math.atan2(dy,dx), distance: Math.hypot(dx,dy), item:pos.item });
         }
         directions.sort((a,b)=>a.distance-b.distance || a.id-b.id);
-        return { count: others.size, directions, item: own.item, angle: own.angle, x:own.x, y:own.y, health:own.health };
+        return { count: others.size, directions, item: own.item, angle: own.angle, x:own.x, y:own.y, health:own.health,clown:own.clown };
     }
 
     // Match relay peers to visible native players one-to-one. The game ID is
@@ -557,8 +575,9 @@
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
             lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
             recordWinterPositions(now);updateMillTravel(now);observeManual(now);settleMill(now);
+            creatorClown=!!scan?.clown;
             const finishingFood=creatorPending;
-            if(finishingFood&&!finishingFood.manual){if(!scan)creatorCancelFood(true);else if(now>=finishingFood.due)creatorFinishFood(finishingFood);}
+            if(finishingFood&&!finishingFood.manual){if(!scan||creatorClown)creatorCancelFood(true);else if(now>=finishingFood.due)creatorFinishFood(finishingFood);}
             if(!finishingFood)creatorFrame(scan,now);
             holdOneAdvance(now);publishPeerPosition(now);
             if(nexusPeers.size)renderNexusArrows(now);
@@ -1762,7 +1781,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.34',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.35',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2947,7 +2966,7 @@
     const SECRET_STORAGE='NEXUS.creator.session.v1';
     let secretAuthorized=false,secretBusy=false,secretEpoch=0;
     let secretModule=null,secretModuleAttempt=null,secretModuleStatus='Waiting for private module';
-    let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null,creatorFoodResult='idle',creatorFoodSerial=0,creatorFoodResultAt=0,creatorFoodServer=null,creatorFoodServerAt=0;
+    let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null,creatorFoodResult='idle',creatorFoodSerial=0,creatorFoodResultAt=0,creatorFoodServer=null,creatorFoodServerAt=0,creatorClown=false;
     // Auto healing is network-driven, including in an inactive tab.
     function creatorBlocked(manual=false){
         if(manual)return blocked();
@@ -2962,7 +2981,7 @@
     function creatorFrame(scan,now){
         if(!secretAuthorized||!secretModule||!alive||!scan||creatorPending||qOneDown)return;
         const frame=snapshot,life=creatorLife,socket=ws;
-        const detail={life,frame,now,health:scan.health,food:creatorFood,foodResult:creatorFoodResult,foodSerial:creatorFoodSerial,foodResultAt:creatorFoodResultAt,foodServer:creatorFoodServer,foodServerAt:creatorFoodServerAt,holdMs:creatorFoodHoldMs(),mode:creatorMode||currentMode(),
+        const detail={life,frame,now,health:scan.health,clown:scan.clown,food:creatorFood,foodResult:creatorFoodResult,foodSerial:creatorFoodSerial,foodResultAt:creatorFoodResultAt,foodServer:creatorFoodServer,foodServerAt:creatorFoodServerAt,holdMs:creatorFoodHoldMs(),mode:creatorMode||currentMode(),
             inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,distance:p.distance})),
             useItem:(id,cost)=>creatorUseItem(id,cost,frame,life,socket)};
         try{secretModule.tick(detail);}catch{secretModuleSetStatus('Private module runtime error');secretModule=null;}
@@ -2973,7 +2992,7 @@
         return creatorUseItem(id,id===12?15:10,snapshot,creatorLife,ws,true);
     }
     function creatorUseItem(id,cost,frame,life,socket,manual=false){
-        if(creatorPending||(!manual&&(!secretAuthorized||creatorMode!=='sandbox'))||!alive||frame!==snapshot||life!==creatorLife||socket!==ws||
+        if(creatorPending||(!manual&&(!secretAuthorized||creatorMode!=='sandbox'||creatorClown))||!alive||frame!==snapshot||life!==creatorLife||socket!==ws||
             (!manual&&creatorUsedSnapshot===frame)||creatorBlocked(manual)||capture||foodKeyDown||holdOneManual||millJob||
             ws?.readyState!==1||ws.bufferedAmount>=2048||!isFoodItem(id)||!inventory.includes(id)||
             !Number.isInteger(cost)||cost<1||creatorFood===null||creatorFood<cost||
@@ -3014,7 +3033,7 @@
         if(creatorPending!==job)return;
         const remaining=job.due-performance.now();
         if(remaining>0){clearTimeout(job.timer);job.timer=setTimeout(()=>creatorFinishFood(job),Math.ceil(remaining));return;}
-        if((!job.manual&&(!secretAuthorized||!secretModule||creatorMode!=='sandbox'))||!alive||job.life!==creatorLife||job.socket!==ws||
+        if((!job.manual&&(!secretAuthorized||!secretModule||creatorMode!=='sandbox'||creatorClown))||!alive||job.life!==creatorLife||job.socket!==ws||
             creatorBlocked(job.manual)||capture||foodKeyDown||holdOneManual||millJob||
             (!job.manual&&performance.now()-lastPlayerTick>1000)||
             ws?.readyState!==1||ws.bufferedAmount>=2048||!inventory.includes(job.id)||
@@ -3066,10 +3085,10 @@
             if(!r.ok||typeof r.key!=='string'||!/^[a-f0-9]{64}$/.test(r.key)){
                 secretModuleSetStatus(r.status===503?'Configure private module key in Cloudflare.':r.status===404?'Deploy the updated Worker.':'Private module access denied.');return;
             }
-            const raw=await fetch('https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/06ae2a9d6bf410008c800740340867d29264d683/relay/creator-module.enc.json',{cache:'no-store',credentials:'omit',signal:controller.signal});
+            const raw=await fetch('https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/dc981e3301bd1c6264d1e812c644ce66e79b3da3/relay/creator-module.enc.json',{cache:'no-store',credentials:'omit',signal:controller.signal});
             if(!raw.ok)throw Error('Private module unavailable');
             const b=await raw.json();
-            if(b.format!==1||b.version!=='1.0.7'||typeof b.iv!=='string'||typeof b.ciphertext!=='string'||b.ciphertext.length>300000)throw Error('Invalid private module');
+            if(b.format!==1||b.version!=='1.0.8'||typeof b.iv!=='string'||typeof b.ciphertext!=='string'||b.ciphertext.length>300000)throw Error('Invalid private module');
             const decode=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
             const key=await crypto.subtle.importKey('raw',Uint8Array.from(r.key.match(/../g),x=>parseInt(x,16)),{name:'AES-GCM'},false,['decrypt']);
             const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(b.iv),additionalData:new TextEncoder().encode('NEXUS.creator.module.v1')},key,decode(b.ciphertext));
@@ -3326,7 +3345,7 @@
     setupCanvasTheme();
     installLocalSpinRenderer();
     // Refresh only the visual overlay between packets; placement remains tick-driven.
-    setInterval(()=>{updateHudVisibility();upgradeHudTick();upgradeReplay();renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
+    setInterval(()=>{updateHudVisibility();upgradeHudTick();upgradeRespawnTick();upgradeReplay();renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
     setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();setupHatShop();},500);
     setInterval(peerTick,200);
     setInterval(secretValidate,300000);
