@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.35
+// @version      3.9.36
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -308,7 +308,7 @@
     }
     function resetLife() {
         upgradeReset();
-        creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;creatorFoodResult='idle';creatorFoodSerial=0;creatorFoodResultAt=0;creatorFoodServer=null;creatorFoodServerAt=0;creatorClown=false;
+        creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;creatorFoodResult='idle';creatorFoodSerial=0;creatorFoodResultAt=0;creatorFoodServer=null;creatorFoodServerAt=0;creatorClown=false;creatorLastEatAt=-Infinity;
         ownPosition=null;disconnectPeers();resetWinterTracking();
         for (const arrow of playerArrows.values()) arrow.remove();
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
@@ -1781,7 +1781,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.35',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.36',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2966,7 +2966,7 @@
     const SECRET_STORAGE='NEXUS.creator.session.v1';
     let secretAuthorized=false,secretBusy=false,secretEpoch=0;
     let secretModule=null,secretModuleAttempt=null,secretModuleStatus='Waiting for private module';
-    let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null,creatorFoodResult='idle',creatorFoodSerial=0,creatorFoodResultAt=0,creatorFoodServer=null,creatorFoodServerAt=0,creatorClown=false;
+    let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null,creatorFoodResult='idle',creatorFoodSerial=0,creatorFoodResultAt=0,creatorFoodServer=null,creatorFoodServerAt=0,creatorClown=false,creatorLastEatAt=-Infinity;
     // Auto healing is network-driven, including in an inactive tab.
     function creatorBlocked(manual=false){
         if(manual)return blocked();
@@ -2977,13 +2977,25 @@
         const n=Number(value);
         return value===undefined||value===null||value===''||!Number.isFinite(n)?95:Math.max(1,Math.min(200,Math.round(n)));
     }
+    // Separate the food selection delay from the consumption rate.
+    function creatorHealMode(value=cfg.creatorHealMode){
+        return value==='frequency'?'frequency':'adaptive';
+    }
+    function creatorHealInterval(health,mode=creatorHealMode()){
+        if(mode==='frequency')return 400;
+        if(!Number.isFinite(health))return 400;
+        return health<=35?180:health<=50?260:400;
+    }
+    function creatorRateAllows(health,now){
+        return Number.isFinite(health)&&now+creatorFoodHoldMs()>=creatorLastEatAt+creatorHealInterval(health);
+    }
     // Optional locally installed creator modules. No private policy is bundled.
     function creatorFrame(scan,now){
         if(!secretAuthorized||!secretModule||!alive||!scan||creatorPending||qOneDown)return;
         const frame=snapshot,life=creatorLife,socket=ws;
         const detail={life,frame,now,health:scan.health,clown:scan.clown,food:creatorFood,foodResult:creatorFoodResult,foodSerial:creatorFoodSerial,foodResultAt:creatorFoodResultAt,foodServer:creatorFoodServer,foodServerAt:creatorFoodServerAt,holdMs:creatorFoodHoldMs(),mode:creatorMode||currentMode(),
             inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,distance:p.distance})),
-            useItem:(id,cost)=>creatorUseItem(id,cost,frame,life,socket)};
+            useItem:(id,cost)=>creatorRateAllows(scan.health,performance.now())&&creatorUseItem(id,cost,frame,life,socket)};
         try{secretModule.tick(detail);}catch{secretModuleSetStatus('Private module runtime error');secretModule=null;}
     }
     function manualHealOnce(){
@@ -3043,7 +3055,7 @@
         creatorPending=null;clearTimeout(job.timer);
         try{
             send(19,...(aim||serverAim||job.direction));
-            creatorFood-=job.cost;creatorFoodResult='sent';creatorFoodResultAt=performance.now();
+            creatorFood-=job.cost;creatorFoodResult='sent';creatorFoodResultAt=performance.now();creatorLastEatAt=creatorFoodResultAt;
         }catch{creatorFoodResult='cancelled';creatorFoodResultAt=performance.now();}finally{try{creatorRestoreFood(job);}catch{}}
     }
     function secretToken(){try{return localStorage.getItem(SECRET_STORAGE)||'';}catch{return '';}}
@@ -3056,6 +3068,21 @@
         if(!secretAuthorized||!section||!secretModule)return;
         try{
             secretModule.mount(section);
+            if(!section.querySelector('#nx-heal-mode')){
+                const row=document.createElement('label');row.className='aio-row';row.style.cssText='flex-wrap:wrap;';
+                const title=document.createElement('span');title.textContent='Healing method';
+                const select=document.createElement('select');select.id='nx-heal-mode';select.className='aio-bind';
+                for(const [value,label] of [['adaptive','Adaptive delay'],['frequency','Frequency control']]){
+                    const option=document.createElement('option');option.value=value;option.textContent=label;select.append(option);
+                }
+                select.value=creatorHealMode();select.style.cssText='max-width:100%;background:#35424a;color:#e3e9ec;';
+                select.setAttribute('aria-label','Healing method');
+                const desc=document.createElement('div');desc.style.cssText='font:11px system-ui;color:#aab8bf;padding:2px 3px 8px;';
+                const refresh=()=>{desc.textContent=creatorHealMode()==='frequency'?'400 ms minimum between automatic consumptions.':'180 / 260 / 400 ms minimum between automatic consumptions, based on remaining HP.';};
+                select.addEventListener('change',()=>{cfg.creatorHealMode=creatorHealMode(select.value);refresh();save();});
+                refresh();row.append(title,select);
+                const heal=section.querySelector('#nx-private-heal')||section;heal.append(row,desc);
+            }
             if(!section.querySelector('#nx-food-hold-ms')){
                 const row=document.createElement('label');row.className='aio-row';
                 row.style.cssText='flex-wrap:wrap;';
