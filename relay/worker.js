@@ -2,7 +2,7 @@
 import { DurableObject } from 'cloudflare:workers';
 const allowedOrigin=o=>o==='https://sploop.io'||(/^https:\/\/[a-z0-9-]+\.sploop\.io$/i.test(o||''));
 const position=m=>m&&m.t==='position'&&Number.isInteger(m.x)&&Number.isInteger(m.y)&&m.x>=0&&m.x<=65535&&m.y>=0&&m.y<=65535;
-const secretRoutes=new Set(['/secret/login','/secret/session','/secret/logout']);
+const secretRoutes=new Set(['/secret/login','/secret/session','/secret/logout','/secret/module']);
 const secretHeaders=origin=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Cache-Control':'no-store','Vary':'Origin','Content-Type':'application/json'});
 const secretResponse=(origin,status,data)=>new Response(JSON.stringify(data),{status,headers:secretHeaders(origin)});
 const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
@@ -38,7 +38,13 @@ async function secretAuth(req,env,storage){
     if(path==='/secret/logout')await tx.delete('secretSession');
     return true;
   });
-  return reply(valid?200:401,{ok:valid});
+  if(!valid)return reply(401);
+  if(path==='/secret/module'){
+    const key=env.NEXUS_MODULE_KEY;
+    if(typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))return reply(503);
+    return reply(200,{ok:true,key});
+  }
+  return reply(200,{ok:true});
 }
 export default {
   async fetch(req,env){
