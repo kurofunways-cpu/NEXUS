@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.22
+// @version      3.9.23
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1655,7 +1655,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.22',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.23',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2832,15 +2832,16 @@
     const SECRET_ENDPOINT='https://nexus-peer-relay.kurofunways.workers.dev/secret/';
     const SECRET_STORAGE='NEXUS.creator.session.v1';
     let secretAuthorized=false,secretBusy=false,secretEpoch=0;
+    let secretModule=null,secretModuleAttempt=null,secretModuleStatus='Waiting for private module';
     let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null;
     // Optional locally installed creator modules. No private policy is bundled.
     function creatorFrame(scan,now){
-        if(!secretAuthorized||!alive||!scan)return;
+        if(!secretAuthorized||!secretModule||!alive||!scan)return;
         const frame=snapshot,life=creatorLife,socket=ws;
         const detail={life,frame,now,health:scan.health,food:creatorFood,mode:creatorMode||currentMode(),
             inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,distance:p.distance})),
             useItem:(id,cost)=>creatorUseItem(id,cost,frame,life,socket)};
-        window.dispatchEvent(new CustomEvent('nexus:creator:frame',{detail}));
+        try{secretModule.tick(detail);}catch{secretModuleSetStatus('Private module runtime error');secretModule=null;}
     }
     function creatorUseItem(id,cost,frame,life,socket){
         if(!secretAuthorized||!alive||creatorMode!=='sandbox'||frame!==snapshot||life!==creatorLife||socket!==ws||
@@ -2869,13 +2870,56 @@
     }
     function secretToken(){try{return localStorage.getItem(SECRET_STORAGE)||'';}catch{return '';}}
     function secretStore(token){try{if(token)localStorage.setItem(SECRET_STORAGE,token);else localStorage.removeItem(SECRET_STORAGE);}catch{}}
-    function secretSetAuthorized(value){if(secretAuthorized===value)return;secretAuthorized=value;if(!value&&cfg.slateTab==='secret')cfg.slateTab='automation';setup();}
+    function secretModuleSetStatus(text){
+        secretModuleStatus=text;
+        const el=get('nx-creator-module-status');if(el&&el.textContent!==text)el.textContent=text;
+    }
+    function secretMountModule(section){
+        if(!secretAuthorized||!section||!secretModule)return;
+        try{secretModule.mount(section);}catch{secretModuleSetStatus('Private module UI error');}
+    }
+    async function secretLoadModule(){
+        if(!secretAuthorized||secretModule||secretModuleAttempt)return;
+        const token=secretToken();if(!token)return;
+        const attempt={};secretModuleAttempt=attempt;
+        const current=()=>secretAuthorized&&secretModuleAttempt===attempt&&secretToken()===token;
+        secretModuleSetStatus('Loading private module…');
+        const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+        try{
+            const r=await secretRequest('module',{token});
+            if(!current())return;
+            if(!r.ok||typeof r.key!=='string'||!/^[a-f0-9]{64}$/.test(r.key)){
+                secretModuleSetStatus(r.status===503?'Configure private module key in Cloudflare.':r.status===404?'Deploy the updated Worker.':'Private module access denied.');return;
+            }
+            const raw=await fetch('https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/relay/creator-module.enc.json?v=3.9.23',{cache:'no-store',credentials:'omit',signal:controller.signal});
+            if(!raw.ok)throw Error('Private module unavailable');
+            const b=await raw.json();
+            if(b.format!==1||typeof b.version!=='string'||typeof b.iv!=='string'||typeof b.ciphertext!=='string'||b.ciphertext.length>300000)throw Error('Invalid private module');
+            const decode=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
+            const key=await crypto.subtle.importKey('raw',Uint8Array.from(r.key.match(/../g),x=>parseInt(x,16)),{name:'AES-GCM'},false,['decrypt']);
+            const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(b.iv),additionalData:new TextEncoder().encode('NEXUS.creator.module.v1')},key,decode(b.ciphertext));
+            const source=await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+            if(!current())return;
+            let module;try{module=new Function(source)();}catch(e){if(e instanceof EvalError)throw Error('Browser blocked private module execution');throw e;}
+            if(!module||typeof module.mount!=='function'||typeof module.tick!=='function')throw Error('Invalid module interface');
+            secretModule=module;
+            const section=document.querySelector('#aio-options [data-aio-group="Secret"]');
+            if(section){const old=section.querySelector('#nx-private-heal');if(old)old.remove();secretMountModule(section);}
+            secretModuleSetStatus('Private module '+b.version+' loaded');
+        }catch(e){if(current())secretModuleSetStatus('Private module unavailable: '+(e?.message||'unknown error'));}
+        finally{clearTimeout(timer);if(secretModuleAttempt===attempt)secretModuleAttempt=null;}
+    }
+    function secretSetAuthorized(value){
+        if(!value){secretModule=null;secretModuleAttempt=null;secretModuleStatus='Waiting for private module';}
+        if(secretAuthorized!==value){secretAuthorized=value;if(!value&&cfg.slateTab==='secret')cfg.slateTab='automation';setup();}
+        if(value)void secretLoadModule();
+    }
     async function secretRequest(action,payload){
         const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
         try{
             const r=await fetch(SECRET_ENDPOINT+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),credentials:'omit',cache:'no-store',signal:controller.signal});
             if(!r.ok)return {ok:false,status:r.status};
-            const data=await r.json();return {ok:data.ok===true,token:data.token};
+            const data=await r.json();return {ok:data.ok===true,token:data.token,key:data.key};
         }finally{clearTimeout(timer);}
     }
     async function secretValidate(){
@@ -2949,8 +2993,10 @@
                     secret=document.createElement('section');secret.dataset.aioGroup='Secret';
                     const p=document.createElement('p');p.textContent='Creator access verified.';
                     const b=document.createElement('button');b.type='button';b.textContent='Lock Secret';b.className='aio-bind';b.addEventListener('click',secretLogout);
-                    secret.append(p,b);root.append(secret);
-                    window.dispatchEvent(new CustomEvent('nexus:creator:mount',{detail:secret}));
+                    const status=document.createElement('p');status.id='nx-creator-module-status';status.textContent=secretModuleStatus;
+                    const retry=document.createElement('button');retry.type='button';retry.className='aio-bind';retry.textContent='Retry private module';retry.addEventListener('click',secretLoadModule);
+                    secret.append(p,b,status,retry);root.append(secret);
+                    secretMountModule(secret);
                 }
             }else if(secret)secret.remove();
         }
