@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.46
+// @version      3.9.47
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -609,7 +609,13 @@
         bind(this);
         const p = bytes(data);
         if(p&&this===ws&&creatorPending){
-            if([0,2,14].includes(p[0]))creatorCancelFood(true);
+            if(creatorQueueBuildSelection(creatorPending,p))return;
+            if([0,2,14].includes(p[0])){
+                // A newer weapon/food selection or upgrade supersedes a
+                // deferred building choice; never replay an obsolete one.
+                creatorPending.buildSelection=null;
+                creatorCancelFood(true);
+            }
             else if([8,9,18,19,23].includes(p[0])){
                 if(p[0]===9||p[0]===19){nativeAttackKind=p[0];attacking=true;if(p.length===3)aim=[p[1],p[2]];}
                 else if(p[0]===8||p[0]===18){attacking=false;if(p.length===3)aim=[p[1],p[2]];}
@@ -1802,7 +1808,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.46',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.47',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -3140,9 +3146,30 @@
         if(id===null)return false;
         return creatorUseItem(id,id===12?15:10,snapshot,creatorLife,ws,true);
     }
+    // Construction slots can be selected while an automatic Cookie is in
+    // flight. Keep the latest explicit construction selection, not a queue
+    // of repeated keydown packets. Food and weapon selections remain native.
+    function creatorIsBuildSelection(p){
+        if(!p||p.length!==2)return false;
+        if(p[0]===0)return p[1]>=3&&p[1]<=12;
+        return p[0]===2&&inventory.includes(p[1])&&!isFoodItem(p[1])&&holdOneWeaponSlot(p[1])<0;
+    }
+    function creatorQueueBuildSelection(job,p){
+        if(!job||job.manual||!creatorIsBuildSelection(p))return false;
+        job.buildSelection=[p[0],p[1]];
+        noteSelection(p[0],p[1]);
+        holdOneManualSelection(p[0],p[1]);
+        return true;
+    }
+    function creatorManualConflict(manual){
+        if(foodKeyDown)return true;
+        const selection=holdOneManual;
+        if(!selection)return false;
+        return manual||!creatorIsBuildSelection([selection.op,selection.id]);
+    }
     function creatorUseItem(id,cost,frame,life,socket,manual=false){
         if(creatorPending||(!manual&&(!secretAuthorized||creatorMode!=='sandbox'||creatorClown))||!alive||frame!==snapshot||life!==creatorLife||socket!==ws||
-            (!manual&&creatorUsedSnapshot===frame)||creatorBlocked(manual)||(manual&&capture)||foodKeyDown||holdOneManual||millJob||
+            (!manual&&creatorUsedSnapshot===frame)||creatorBlocked(manual)||(manual&&capture)||creatorManualConflict(manual)||millJob||
             ws?.readyState!==1||ws.bufferedAmount>=2048||!isFoodItem(id)||!inventory.includes(id)||
             !Number.isInteger(cost)||cost<1||creatorFood===null||creatorFood<cost||
             !Number.isInteger(heldItem)||isFoodItem(heldItem)||!inventory.includes(heldItem))return false;
@@ -3165,6 +3192,13 @@
         if(!alive||job.life!==creatorLife||job.socket!==ws||ws?.readyState!==1)return;
         const now=performance.now(),direction=aim||serverAim||job.direction;
         send(18);send(2,job.restore);
+        const selection=job.buildSelection;
+        if(selection&&creatorIsBuildSelection(selection)){
+            // Restore the original item before the native slot selection,
+            // so native toggle behavior sees its expected selection.
+            send(...selection);
+            noteSelection(...selection);
+        }
         if(holdSpinActive){
             holdSpinSendDirection(spinAngleBytes(spinVisualAngle(now)));
             holdSpinLastPulse=now;holdSpinLastSent=now;
@@ -3186,7 +3220,7 @@
         const remaining=job.due-performance.now();
         if(remaining>0){clearTimeout(job.timer);job.timer=setTimeout(()=>creatorFinishFood(job,'tab'),Math.ceil(remaining));return;}
         if((!job.manual&&(!secretAuthorized||!secretModule||creatorMode!=='sandbox'||creatorClown))||!alive||job.life!==creatorLife||job.socket!==ws||
-            creatorBlocked(job.manual)||(job.manual&&capture)||foodKeyDown||holdOneManual||millJob||
+            creatorBlocked(job.manual)||(job.manual&&capture)||creatorManualConflict(job.manual)||millJob||
             (!job.manual&&performance.now()-lastPlayerTick>1000)||
             ws?.readyState!==1||ws.bufferedAmount>=2048||!inventory.includes(job.id)||
             !inventory.includes(job.restore)||creatorFood===null||creatorFood<job.cost){
