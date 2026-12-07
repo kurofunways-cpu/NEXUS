@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.43
+// @version      3.9.44
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -162,7 +162,7 @@
     }
     function renderNexusArrows(now){
         for(const [id,p] of nexusPeers)if(now-p.at>3500)nexusPeers.delete(id);
-        if(document.hidden||!peerConfig()||!document.body||blocked()){clearPeerArrows();return;}
+        if(document.hidden||!peerConfig()||!document.body||automationBlocked()){clearPeerArrows();return;}
         const active=new Set(),positions=[];
         const matches=matchNexusPlayers(playerDirections,nexusPeers,now,myId);
         for(const [id,p] of nexusPeers){
@@ -211,8 +211,8 @@
 
     // Remember legal upgrade choices, scoped to the current game mode.
     // Protocol: server JSON [14, options], client binary [14, item], server clear 34.
-    let upgradeOffer=null,upgradePending=null,upgradeMode=null,upgradeHudAnchor=null,upgradeHudButton=null,upgradeRespawn=null;
-    function upgradeReset(){upgradeOffer=null;upgradePending=null;upgradeMode=null;upgradeHudAnchor=null;upgradeRespawn=null;}
+    let upgradeOffer=null,upgradePending=null,upgradeMode=null,upgradeHudAnchor=null,upgradeHudButton=null,upgradeRespawn=null,upgradeRespawnObserver=null;
+    function upgradeReset(){upgradeOffer=null;upgradePending=null;upgradeMode=null;upgradeHudAnchor=null;upgradeClearRespawn();}
     function upgradeKey(items){
         if(!Array.isArray(items)||!items.length||items.length>64||items.some(x=>!Number.isInteger(x)||x<0||x>254))return null;
         return [...new Set(items)].sort((a,b)=>a-b).join(',');
@@ -243,38 +243,45 @@
         if(upgradeOffer?.key===key)return;
         // A new server offer replaces the old one; never guess a choice.
         upgradePending=null;
-        upgradeOffer={key,items:[...new Set(items)],sent:false};
-        upgradeReplay();
+        upgradeOffer={key,items:[...new Set(items)],sent:false,readyAt:performance.now()+60};
+        setTimeout(upgradeReplay,60);
     }
     function upgradeReplay(){
         const offer=upgradeOffer,profile=upgradeProfile();
-        if(!cfg.rememberUpgrades||!alive||!offer||offer.sent||!profile||ws?.readyState!==1||ws.bufferedAmount>=2048)return;
+        if(!cfg.rememberUpgrades||automationBlocked()||!offer||offer.sent||upgradePending||!profile||
+            creatorPending||millJob||ws.bufferedAmount>=2048||performance.now()<offer.readyAt)return;
         const id=profile[offer.key];
         if(!Number.isInteger(id)||!offer.items.includes(id))return;
-        // Wait until native handlers have rendered the new offer.
-        const socket=ws;
-        offer.sent=true;
-        setTimeout(()=>{
-            if(!cfg.rememberUpgrades||!alive||socket!==ws||upgradeOffer!==offer||upgradePending||ws?.readyState!==1){if(upgradeOffer===offer&&!upgradePending)offer.sent=false;return;}
-            if(blocked()||creatorPending||millJob||ws.bufferedAmount>=2048){offer.sent=false;return;}
-            upgradeChosen(id);
-            try{send(14,id);}catch{upgradePending=null;offer.sent=false;}
-        },60);
+        upgradeChosen(id);
+        try{send(14,id);}catch{upgradePending=null;offer.sent=false;}
     }
-    // Respawn only after a confirmed death, using the native Play control.
+    function upgradeClearRespawn(){
+        upgradeRespawn=null;upgradeRespawnObserver?.disconnect();upgradeRespawnObserver=null;
+    }
+    // Observe the native respawn controls instead of relying exclusively
+    // on timers that may be delayed when the tab is hidden.
     function upgradeQueueRespawn(socket,mode,server){
         if(!cfg.rememberUpgrades||!['sandbox','classic','event'].includes(mode))return;
+        upgradeClearRespawn();
         upgradeRespawn={socket,mode,server,at:performance.now()};
+        try{
+            upgradeRespawnObserver=new MutationObserver(upgradeRespawnTick);
+            for(const id of ['homepage','play','pop-ui','pop-settings','pop-death']){
+                const el=get(id);
+                if(el)upgradeRespawnObserver.observe(el,{attributes:true,attributeFilter:['style','class','disabled','aria-disabled','hidden'],childList:true});
+            }
+        }catch{}
+        queueMicrotask(upgradeRespawnTick);
     }
     function upgradeRespawnTick(){
         const r=upgradeRespawn;if(!r)return;
         if(!cfg.rememberUpgrades||alive||ws!==r.socket||performance.now()-r.at>15000||
             currentMode()!==r.mode||get('server-select')?.value!==r.server||
-            r.socket.readyState!==1){upgradeRespawn=null;return;}
+            r.socket.readyState!==1){upgradeClearRespawn();return;}
         const play=get('play');
         if(!visible(get('homepage'))||!visible(play)||play.disabled||play.getAttribute('aria-disabled')==='true'||
             ['pop-progress-loss','pop-confirmation','pop-disconnected','pop-kick','pop-error','pop-settings'].some(id=>visible(get(id))))return;
-        upgradeRespawn=null;
+        upgradeClearRespawn();
         play.click();
     }
     function upgradeHudTick(){
@@ -402,7 +409,7 @@
     }
     function renderPlayerArrow() {
         const show = cfg.showPlayerArrow && alive && playerDirections.length &&
-            performance.now() - lastPlayerTick <= 1000 && !blocked();
+            !document.hidden && performance.now() - lastPlayerTick <= 1000 && !automationBlocked();
         if (!show) { for (const arrow of playerArrows.values()) arrow.hidden = true; return; }
         if (!document.body) return;
         const active = new Set(), positioned = [];
@@ -540,7 +547,7 @@
                 if(now-pending.at>=1500){restorePending=null;restoreFault=false;}
                 return;
             }
-            if(!alive||blocked()||attacking||autoAttacking||manualSelection||now<manualUntil)return;
+            if(automationBlocked()||attacking||autoAttacking||manualSelection||now<manualUntil)return;
             if(now-pending.lastRetry>=400&&pending.retries<2){
                 pending.retries++;pending.lastRetry=now;
                 send(18);send(2,pending.item);
@@ -557,6 +564,7 @@
         if(wood===null||stone===null)return 0;
         return Math.max(0,Math.min(3,Math.floor(wood/100),Math.floor(stone/50),count===null?3:MILL_LIMIT-count));
     }
+    let backgroundServiceAt=-Infinity;
     function handleBinary(p) {
         if(p[0]===34){upgradeOffer=null;return;}
         if(p[0]===36){observeCounter(p);return;}
@@ -585,6 +593,8 @@
             if(finishingFood&&!finishingFood.manual)creatorRuntimePacket(finishingFood,scan,now);
             if(!finishingFood)creatorFrame(scan,now);
             holdOneAdvance(now);publishPeerPosition(now);
+            upgradeReplay();
+            if(document.hidden&&now-backgroundServiceAt>=250){backgroundServiceAt=now;if(cfg.autoBuyHats)autoBuyHatTick(now);if(cfg.nexusPeers&&cfg.nexusBackground)peerTick();}
             if(!document.hidden){recordWinterPositions(now);if(nexusPeers.size)renderNexusArrows(now);renderPlayerArrow();syncUI();}
             autoMill(); }
     }
@@ -643,6 +653,12 @@
         return document.hidden || editing() || opened ||
             ['homepage','pop-ui','hat-menu','clan-menu','chat-wrapper'].some(id => visible(get(id)));
     }
+    // A settings/chat/shop overlay is not a game disconnect. Only manual
+    // input needs keyboard focus. Autonomous actions retain their own guards.
+    function automationBlocked(){
+        return !alive||ws?.readyState!==1||
+            ['pop-progress-loss','pop-disconnected','pop-kick','pop-error','pop-death'].some(id=>visible(get(id)));
+    }
     // Synchronous placement and immediate restoration, based on the public
     // Dsync / Advanced Sploop placement routines and Socket API packet definitions.
     // The server still processes the selection and validates each placement.
@@ -655,7 +671,7 @@
         if(aim||job.aim)send(13,...(aim||job.aim));
     }
     function canMill() {
-        return cfg.autoPowerMill && alive && power && !holdOneDown && !foodKeyDown && !isFoodItem(heldItem) && !blocked() && !playersBlocked() &&
+        return cfg.autoPowerMill && alive && power && !holdOneDown && !foodKeyDown && !isFoodItem(heldItem) && !automationBlocked() && !playersBlocked() &&
             !attacking && !autoAttacking && !manualSelection && heldItem!==null &&
             heldItem!==POWERMILL && !restorePending && !restoreFault && !batchPending &&
             performance.now()>=manualUntil && performance.now()>=retryAt && effectiveMillCount()<MILL_LIMIT &&
@@ -1786,7 +1802,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.43',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.44',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -1867,9 +1883,11 @@
         if(!s?.started){setText(status,'Waiting for a match');return;}
         if(!s.sandbox){setText(status,'Sandbox only');return;}
         if(s.done){setText(status,'All 13 hats purchased · this server');return;}
-        if(!alive||document.hidden){setText(status,'Waiting for a match');return;}
+        if(automationBlocked()){setText(status,'Waiting for a match');return;}
+        if(creatorPending||millJob||ws.bufferedAmount>=2048)return;
         const list=hatBuyList(get('hat_menu_content'));
-        if(!list){setText(status,'Waiting for supported shop layout');return;}
+        const complete=Array.from({length:13},(_,i)=>i+1).every(id=>s.states.has(id));
+        if(!list&&!complete){setText(status,'Waiting for supported shop layout or server catalog');return;}
         const plan=hatPurchasePlan(s,list);
         if(!plan.remaining.length){s.done=true;s.fault=false;setText(status,'All 13 hats purchased · this server');return;}
         if(s.attempted.size&&now-s.sentAt<3500){setText(status,plan.owned.size+'/13 hats confirmed');return;}
@@ -3082,9 +3100,7 @@
     }
     // Auto healing is network-driven, including in an inactive tab.
     function creatorBlocked(manual=false){
-        if(manual)return blocked();
-        return (!document.hidden&&editing())||opened||
-            ['homepage','pop-ui','hat-menu','clan-menu','chat-wrapper'].some(id=>visible(get(id)));
+        return manual?blocked():automationBlocked();
     }
     function creatorFoodHoldMs(value=cfg.creatorFoodHoldMs){
         const n=Number(value);
@@ -3126,7 +3142,7 @@
     }
     function creatorUseItem(id,cost,frame,life,socket,manual=false){
         if(creatorPending||(!manual&&(!secretAuthorized||creatorMode!=='sandbox'||creatorClown))||!alive||frame!==snapshot||life!==creatorLife||socket!==ws||
-            (!manual&&creatorUsedSnapshot===frame)||creatorBlocked(manual)||capture||foodKeyDown||holdOneManual||millJob||
+            (!manual&&creatorUsedSnapshot===frame)||creatorBlocked(manual)||(manual&&capture)||foodKeyDown||holdOneManual||millJob||
             ws?.readyState!==1||ws.bufferedAmount>=2048||!isFoodItem(id)||!inventory.includes(id)||
             !Number.isInteger(cost)||cost<1||creatorFood===null||creatorFood<cost||
             !Number.isInteger(heldItem)||isFoodItem(heldItem)||!inventory.includes(heldItem))return false;
@@ -3170,7 +3186,7 @@
         const remaining=job.due-performance.now();
         if(remaining>0){clearTimeout(job.timer);job.timer=setTimeout(()=>creatorFinishFood(job,'tab'),Math.ceil(remaining));return;}
         if((!job.manual&&(!secretAuthorized||!secretModule||creatorMode!=='sandbox'||creatorClown))||!alive||job.life!==creatorLife||job.socket!==ws||
-            creatorBlocked(job.manual)||capture||foodKeyDown||holdOneManual||millJob||
+            creatorBlocked(job.manual)||(job.manual&&capture)||foodKeyDown||holdOneManual||millJob||
             (!job.manual&&performance.now()-lastPlayerTick>1000)||
             ws?.readyState!==1||ws.bufferedAmount>=2048||!inventory.includes(job.id)||
             !inventory.includes(job.restore)||creatorFood===null||creatorFood<job.cost){
@@ -3534,8 +3550,8 @@
     setupCanvasTheme();
     installLocalSpinRenderer();
     // Refresh only the visual overlay between packets; placement remains tick-driven.
-    setInterval(()=>{updateHudVisibility();upgradeHudTick();upgradeRespawnTick();upgradeReplay();renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
-    setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();setupHatShop();},500);
+    setInterval(()=>{upgradeRespawnTick();upgradeReplay();if(millJob&&!canMill())cancelMill(!manualSelection);if(!document.hidden){updateHudVisibility();upgradeHudTick();renderPlayerArrow();setupHomeTheme();syncServerLock();}},100);
+    setInterval(()=>{if(!document.hidden){applyPreferredServer();renderServerList();refreshServerDirectory();setupHatShop();}},500);
     setInterval(peerTick,200);
     setInterval(secretValidate,300000);
     setInterval(()=>{if(secretAuthorized)void secretLoadModule();},30000);
