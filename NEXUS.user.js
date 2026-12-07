@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.26
+// @version      3.9.27
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -210,7 +210,7 @@
     document.addEventListener('visibilitychange',()=>{if(document.hidden){clearPeerArrows();if(!cfg.nexusBackground)disconnectPeers();}else peerTick();});
 
     function resetLife() {
-        creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;
+        creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;creatorFoodResult='idle';
         ownPosition=null;disconnectPeers();resetWinterTracking();
         for (const arrow of playerArrows.values()) arrow.remove();
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
@@ -487,7 +487,15 @@
         if(this===peerSocket)return originalSend.call(this,data);
         bind(this);
         const p = bytes(data);
-        if(p&&this===ws&&creatorPending&&[0,2,8,9,14,18,19,23].includes(p[0]))creatorCancelFood(true);
+        if(p&&this===ws&&creatorPending){
+            if([0,2,14].includes(p[0]))creatorCancelFood(true);
+            else if([8,9,18,19,23].includes(p[0])){
+                if(p[0]===9||p[0]===19){nativeAttackKind=p[0];attacking=true;if(p.length===3)aim=[p[1],p[2]];}
+                else if(p[0]===8||p[0]===18){attacking=false;if(p.length===3)aim=[p[1],p[2]];}
+                else autoAttacking=p.length>1?!!p[1]:!autoAttacking;
+                return;
+            }
+        }
         if (p && this === ws && millJob) {
             if ((p[0]===0 || p[0]===2) && p.length===2) cancelMill(false);
             else if (p[0]===19 || p[0]===9 || p[0]===23 || p[0]===15 || (p[0]===6 && p[1]===0)) cancelMill(true);
@@ -1656,7 +1664,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.26',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.27',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2836,7 +2844,7 @@
     const SECRET_STORAGE='NEXUS.creator.session.v1';
     let secretAuthorized=false,secretBusy=false,secretEpoch=0;
     let secretModule=null,secretModuleAttempt=null,secretModuleStatus='Waiting for private module';
-    let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null;
+    let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null,creatorFoodResult='idle';
     function creatorFoodHoldMs(value=cfg.creatorFoodHoldMs){
         const n=Number(value);
         return value===undefined||value===null||value===''||!Number.isFinite(n)?95:Math.max(1,Math.min(200,Math.round(n)));
@@ -2845,7 +2853,7 @@
     function creatorFrame(scan,now){
         if(!secretAuthorized||!secretModule||!alive||!scan||creatorPending)return;
         const frame=snapshot,life=creatorLife,socket=ws;
-        const detail={life,frame,now,health:scan.health,food:creatorFood,holdMs:creatorFoodHoldMs(),mode:creatorMode||currentMode(),
+        const detail={life,frame,now,health:scan.health,food:creatorFood,foodResult:creatorFoodResult,holdMs:creatorFoodHoldMs(),mode:creatorMode||currentMode(),
             inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,distance:p.distance})),
             useItem:(id,cost)=>creatorUseItem(id,cost,frame,life,socket)};
         try{secretModule.tick(detail);}catch{secretModuleSetStatus('Private module runtime error');secretModule=null;}
@@ -2859,7 +2867,7 @@
         const direction=aim||serverAim;if(!direction)return false;
         const now=performance.now();
         const job={id,cost,restore:heldItem,life,socket,direction:direction.slice(),timer:null};
-        creatorUsedSnapshot=frame;creatorPending=job;manualPriority(now);
+        creatorUsedSnapshot=frame;creatorPending=job;creatorFoodResult='equipping';manualPriority(now);
         try{
             if(!holdSpinActive&&autoAttacking)send(23,0);
             if(!holdSpinActive&&attacking&&nativeAttackKind===9)send(8,...direction);else send(18);
@@ -2884,7 +2892,7 @@
     }
     function creatorCancelFood(restore=true){
         const job=creatorPending;if(!job)return;
-        creatorPending=null;clearTimeout(job.timer);
+        creatorPending=null;creatorFoodResult='cancelled';clearTimeout(job.timer);
         if(restore)try{creatorRestoreFood(job);}catch{}
     }
     function creatorFinishFood(job){
@@ -2898,8 +2906,8 @@
         creatorPending=null;
         try{
             send(19,...(aim||serverAim||job.direction));
-            creatorFood-=job.cost;
-        }catch{}finally{try{creatorRestoreFood(job);}catch{}}
+            creatorFood-=job.cost;creatorFoodResult='sent';
+        }catch{creatorFoodResult='cancelled';}finally{try{creatorRestoreFood(job);}catch{}}
     }
     function secretToken(){try{return localStorage.getItem(SECRET_STORAGE)||'';}catch{return '';}}
     function secretStore(token){try{if(token)localStorage.setItem(SECRET_STORAGE,token);else localStorage.removeItem(SECRET_STORAGE);}catch{}}
@@ -2940,7 +2948,7 @@
             if(!r.ok||typeof r.key!=='string'||!/^[a-f0-9]{64}$/.test(r.key)){
                 secretModuleSetStatus(r.status===503?'Configure private module key in Cloudflare.':r.status===404?'Deploy the updated Worker.':'Private module access denied.');return;
             }
-            const raw=await fetch('https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/relay/creator-module.enc.json?v=3.9.26',{cache:'no-store',credentials:'omit',signal:controller.signal});
+            const raw=await fetch('https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/relay/creator-module.enc.json?v=3.9.27',{cache:'no-store',credentials:'omit',signal:controller.signal});
             if(!raw.ok)throw Error('Private module unavailable');
             const b=await raw.json();
             if(b.format!==1||typeof b.version!=='string'||typeof b.iv!=='string'||typeof b.ciphertext!=='string'||b.ciphertext.length>300000)throw Error('Invalid private module');
