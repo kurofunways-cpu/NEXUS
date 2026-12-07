@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.36
+// @version      3.9.37
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1781,7 +1781,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.36',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.37',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2986,8 +2986,15 @@
         if(!Number.isFinite(health))return 400;
         return health<=35?180:health<=50?260:400;
     }
-    function creatorRateAllows(health,now){
-        return Number.isFinite(health)&&now+creatorFoodHoldMs()>=creatorLastEatAt+creatorHealInterval(health);
+    function creatorRateAllows(health,now,players=[]){
+        if(!Number.isFinite(health)||health<=0)return false;
+        // Never delay an already requested survival heal. The private
+        // module owns the decision to heal; this is only an extra rate gate.
+        // Worst nominal Katana tier is 48.5 HP; round up for health encoding.
+        const nearbyCount=players.filter(p=>Number.isFinite(p.distance)&&p.distance<=180).length;
+        const survivalLimit=nearbyCount>=2?80:49;
+        if(health<=survivalLimit)return true;
+        return now+creatorFoodHoldMs()>=creatorLastEatAt+creatorHealInterval(health);
     }
     // Optional locally installed creator modules. No private policy is bundled.
     function creatorFrame(scan,now){
@@ -2995,7 +3002,7 @@
         const frame=snapshot,life=creatorLife,socket=ws;
         const detail={life,frame,now,health:scan.health,clown:scan.clown,food:creatorFood,foodResult:creatorFoodResult,foodSerial:creatorFoodSerial,foodResultAt:creatorFoodResultAt,foodServer:creatorFoodServer,foodServerAt:creatorFoodServerAt,holdMs:creatorFoodHoldMs(),mode:creatorMode||currentMode(),
             inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,distance:p.distance})),
-            useItem:(id,cost)=>creatorRateAllows(scan.health,performance.now())&&creatorUseItem(id,cost,frame,life,socket)};
+            useItem:(id,cost)=>creatorRateAllows(scan.health,performance.now(),scan.directions)&&creatorUseItem(id,cost,frame,life,socket)};
         try{secretModule.tick(detail);}catch{secretModuleSetStatus('Private module runtime error');secretModule=null;}
     }
     function manualHealOnce(){
@@ -3078,7 +3085,7 @@
                 select.value=creatorHealMode();select.style.cssText='max-width:100%;background:#35424a;color:#e3e9ec;';
                 select.setAttribute('aria-label','Healing method');
                 const desc=document.createElement('div');desc.style.cssText='font:11px system-ui;color:#aab8bf;padding:2px 3px 8px;';
-                const refresh=()=>{desc.textContent=creatorHealMode()==='frequency'?'400 ms minimum between automatic consumptions.':'180 / 260 / 400 ms minimum between automatic consumptions, based on remaining HP.';};
+                const refresh=()=>{desc.textContent=creatorHealMode()==='frequency'?'400 ms preferred interval; survival heals take priority.':'180 / 260 / 400 ms preferred interval, based on HP; survival heals take priority.';};
                 select.addEventListener('change',()=>{cfg.creatorHealMode=creatorHealMode(select.value);refresh();save();});
                 refresh();row.append(title,select);
                 const heal=section.querySelector('#nx-private-heal')||section;heal.append(row,desc);
