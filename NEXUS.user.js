@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.21
+// @version      3.9.22
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -210,6 +210,7 @@
     document.addEventListener('visibilitychange',()=>{if(document.hidden){clearPeerArrows();if(!cfg.nexusBackground)disconnectPeers();}else peerTick();});
 
     function resetLife() {
+        creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;
         ownPosition=null;disconnectPeers();resetWinterTracking();
         for (const arrow of playerArrows.values()) arrow.remove();
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
@@ -227,7 +228,7 @@
                 let m; try { m = JSON.parse(e.data); } catch { return; }
                 if (!Array.isArray(m)) return;
                 if (m[0] === 35 && Array.isArray(m[4])) {
-                    ws = socket; resetLife(); alive = true; preferredDone=true; myId = Number(m[1]);
+                    ws = socket; resetLife(); alive = true; preferredDone=true; myId = Number(m[1]);creatorMode=currentMode();
                     serverPlayPendingUntil=0;if(serverListPanel)serverListPanel.hidden=true;
                     startHatSession(socket,currentMode());
                     if(cfg.autoBuyHats)queueMicrotask(autoBuyHatTick);
@@ -255,7 +256,7 @@
         for (let i = 1; i + 18 < p.length; i += 19) {
             if (p[i] !== 0) continue;
             const id = p[i+2] | (p[i+3] << 8);
-            const pos = { x: p[i+4] | (p[i+5] << 8), y: p[i+6] | (p[i+7] << 8), item: p[i+10], angle: p[i+9] };
+            const pos = { x: p[i+4] | (p[i+5] << 8), y: p[i+6] | (p[i+7] << 8), item: p[i+10], angle: p[i+9], health: p[i+13]*100/255 };
             if (p[i+8] & 2 || p[i+13] === 0) {
                 if (id === self) own = null;
                 else others.delete(id);
@@ -268,10 +269,10 @@
         const directions = [];
         for (const [id,pos] of others) {
             const dx = pos.x - own.x, dy = pos.y - own.y;
-            directions.push({ id, x:pos.x, y:pos.y, angle: Math.atan2(dy,dx), distance: Math.hypot(dx,dy) });
+            directions.push({ id, x:pos.x, y:pos.y, angle: Math.atan2(dy,dx), distance: Math.hypot(dx,dy), item:pos.item });
         }
         directions.sort((a,b)=>a.distance-b.distance || a.id-b.id);
-        return { count: others.size, directions, item: own.item, angle: own.angle, x:own.x, y:own.y };
+        return { count: others.size, directions, item: own.item, angle: own.angle, x:own.x, y:own.y, health:own.health };
     }
 
     // Match relay peers to visible native players one-to-one. The game ID is
@@ -466,13 +467,13 @@
             manualUntil=Math.max(manualUntil,performance.now()+MANUAL_QUIET);
         } else if (p[0] === 8 && p.length >= 17) {
             const v = new DataView(p.buffer,p.byteOffset,p.byteLength);
-            wood = v.getUint32(9,true); stone = v.getUint32(13,true);observeMillResources(performance.now());
+            creatorFood=v.getUint32(5,true);wood = v.getUint32(9,true); stone = v.getUint32(13,true);observeMillResources(performance.now());
         } else if (p[0] === 20) { const scan = scanPlayers(p,myId), now=performance.now();
             if (now-lastPlayerTick>1000) clearSince=null;
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
             lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
-            recordWinterPositions(now);updateMillTravel(now);observeManual(now);settleMill(now);holdOneAdvance(now);publishPeerPosition(now);
+            recordWinterPositions(now);updateMillTravel(now);observeManual(now);settleMill(now);creatorFrame(scan,now);holdOneAdvance(now);publishPeerPosition(now);
             if(nexusPeers.size)renderNexusArrows(now);
             renderPlayerArrow(); syncUI(); autoMill(); }
     }
@@ -1654,7 +1655,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.21',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.22',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2831,6 +2832,41 @@
     const SECRET_ENDPOINT='https://nexus-peer-relay.kurofunways.workers.dev/secret/';
     const SECRET_STORAGE='NEXUS.creator.session.v1';
     let secretAuthorized=false,secretBusy=false,secretEpoch=0;
+    let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null;
+    // Optional locally installed creator modules. No private policy is bundled.
+    function creatorFrame(scan,now){
+        if(!secretAuthorized||!alive||!scan)return;
+        const frame=snapshot,life=creatorLife,socket=ws;
+        const detail={life,frame,now,health:scan.health,food:creatorFood,mode:creatorMode||currentMode(),
+            inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,distance:p.distance})),
+            useItem:(id,cost)=>creatorUseItem(id,cost,frame,life,socket)};
+        window.dispatchEvent(new CustomEvent('nexus:creator:frame',{detail}));
+    }
+    function creatorUseItem(id,cost,frame,life,socket){
+        if(!secretAuthorized||!alive||creatorMode!=='sandbox'||frame!==snapshot||life!==creatorLife||socket!==ws||
+            creatorUsedSnapshot===frame||blocked()||capture||foodKeyDown||holdOneManual||millJob||
+            ws?.readyState!==1||ws.bufferedAmount>=2048||!isFoodItem(id)||!inventory.includes(id)||
+            !Number.isInteger(cost)||cost<1||creatorFood===null||creatorFood<cost||
+            !Number.isInteger(heldItem)||isFoodItem(heldItem)||!inventory.includes(heldItem))return false;
+        const direction=aim||serverAim;if(!direction)return false;
+        const restore=heldItem,spin=holdSpinActive,manual=attacking,auto=autoAttacking;
+        const now=performance.now();creatorUsedSnapshot=frame;creatorFood-=cost;manualPriority(now);
+        try{
+            if(!spin&&auto)send(23,0);
+            if(!spin&&manual&&nativeAttackKind===9)send(8,...direction);else send(18);
+            send(2,id);send(19,...direction);send(18);send(2,restore);
+            if(spin){
+                holdSpinSendDirection(spinAngleBytes(spinVisualAngle(now)));
+                holdSpinLastPulse=now;holdSpinLastSent=now;
+            }else{
+                send(13,...direction);
+                if(auto)send(23,1);
+                if(manual)send(nativeAttackKind,...direction);
+            }
+            if(holdOneDown){holdOnePending=null;holdOneResumeAt=Math.max(holdOneResumeAt,now+100);}
+            return true;
+        }catch{return false;}
+    }
     function secretToken(){try{return localStorage.getItem(SECRET_STORAGE)||'';}catch{return '';}}
     function secretStore(token){try{if(token)localStorage.setItem(SECRET_STORAGE,token);else localStorage.removeItem(SECRET_STORAGE);}catch{}}
     function secretSetAuthorized(value){if(secretAuthorized===value)return;secretAuthorized=value;if(!value&&cfg.slateTab==='secret')cfg.slateTab='automation';setup();}
@@ -2911,9 +2947,10 @@
             if(secretAuthorized){
                 if(!secret){
                     secret=document.createElement('section');secret.dataset.aioGroup='Secret';
-                    const p=document.createElement('p');p.textContent='Creator access verified. No private features configured yet.';
+                    const p=document.createElement('p');p.textContent='Creator access verified.';
                     const b=document.createElement('button');b.type='button';b.textContent='Lock Secret';b.className='aio-bind';b.addEventListener('click',secretLogout);
                     secret.append(p,b);root.append(secret);
+                    window.dispatchEvent(new CustomEvent('nexus:creator:mount',{detail:secret}));
                 }
             }else if(secret)secret.remove();
         }
