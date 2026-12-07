@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.32
+// @version      3.9.33
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -292,7 +292,7 @@
     }
     function resetLife() {
         upgradeReset();
-        creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;creatorFoodResult='idle';
+        creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;creatorFoodResult='idle';creatorFoodSerial=0;creatorFoodResultAt=0;creatorFoodServer=null;creatorFoodServerAt=0;
         ownPosition=null;disconnectPeers();resetWinterTracking();
         for (const arrow of playerArrows.values()) arrow.remove();
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
@@ -550,7 +550,7 @@
             manualUntil=Math.max(manualUntil,performance.now()+MANUAL_QUIET);
         } else if (p[0] === 8 && p.length >= 17) {
             const v = new DataView(p.buffer,p.byteOffset,p.byteLength);
-            creatorFood=v.getUint32(5,true);wood = v.getUint32(9,true); stone = v.getUint32(13,true);observeMillResources(performance.now());
+            creatorFood=creatorFoodServer=v.getUint32(5,true);creatorFoodServerAt=performance.now();wood = v.getUint32(9,true); stone = v.getUint32(13,true);observeMillResources(performance.now());
         } else if (p[0] === 20) { const scan = scanPlayers(p,myId), now=performance.now();
             if (now-lastPlayerTick>1000) clearSince=null;
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
@@ -1758,7 +1758,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.32',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.33',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2941,7 +2941,7 @@
     const SECRET_STORAGE='NEXUS.creator.session.v1';
     let secretAuthorized=false,secretBusy=false,secretEpoch=0;
     let secretModule=null,secretModuleAttempt=null,secretModuleStatus='Waiting for private module';
-    let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null,creatorFoodResult='idle';
+    let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null,creatorFoodResult='idle',creatorFoodSerial=0,creatorFoodResultAt=0,creatorFoodServer=null,creatorFoodServerAt=0;
     function creatorFoodHoldMs(value=cfg.creatorFoodHoldMs){
         const n=Number(value);
         return value===undefined||value===null||value===''||!Number.isFinite(n)?95:Math.max(1,Math.min(200,Math.round(n)));
@@ -2950,7 +2950,7 @@
     function creatorFrame(scan,now){
         if(!secretAuthorized||!secretModule||!alive||!scan||creatorPending||qOneDown)return;
         const frame=snapshot,life=creatorLife,socket=ws;
-        const detail={life,frame,now,health:scan.health,food:creatorFood,foodResult:creatorFoodResult,holdMs:creatorFoodHoldMs(),mode:creatorMode||currentMode(),
+        const detail={life,frame,now,health:scan.health,food:creatorFood,foodResult:creatorFoodResult,foodSerial:creatorFoodSerial,foodResultAt:creatorFoodResultAt,foodServer:creatorFoodServer,foodServerAt:creatorFoodServerAt,holdMs:creatorFoodHoldMs(),mode:creatorMode||currentMode(),
             inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,distance:p.distance})),
             useItem:(id,cost)=>creatorUseItem(id,cost,frame,life,socket)};
         try{secretModule.tick(detail);}catch{secretModuleSetStatus('Private module runtime error');secretModule=null;}
@@ -2969,7 +2969,7 @@
         const direction=aim||serverAim;if(!direction)return false;
         const now=performance.now();
         const job={id,cost,restore:heldItem,life,socket,manual,direction:direction.slice(),timer:null};
-        creatorUsedSnapshot=frame;creatorPending=job;creatorFoodResult='equipping';manualPriority(now);
+        creatorUsedSnapshot=frame;creatorPending=job;creatorFoodSerial++;creatorFoodResult='equipping';creatorFoodResultAt=now;manualPriority(now);
         try{
             if(!holdSpinActive&&autoAttacking)send(23,0);
             if(!holdSpinActive&&attacking&&nativeAttackKind===9)send(8,...direction);else send(18);
@@ -2994,7 +2994,7 @@
     }
     function creatorCancelFood(restore=true){
         const job=creatorPending;if(!job)return;
-        creatorPending=null;creatorFoodResult='cancelled';clearTimeout(job.timer);
+        creatorPending=null;creatorFoodResult='cancelled';creatorFoodResultAt=performance.now();clearTimeout(job.timer);
         if(restore)try{creatorRestoreFood(job);}catch{}
     }
     function creatorFinishFood(job){
@@ -3008,8 +3008,8 @@
         creatorPending=null;
         try{
             send(19,...(aim||serverAim||job.direction));
-            creatorFood-=job.cost;creatorFoodResult='sent';
-        }catch{creatorFoodResult='cancelled';}finally{try{creatorRestoreFood(job);}catch{}}
+            creatorFood-=job.cost;creatorFoodResult='sent';creatorFoodResultAt=performance.now();
+        }catch{creatorFoodResult='cancelled';creatorFoodResultAt=performance.now();}finally{try{creatorRestoreFood(job);}catch{}}
     }
     function secretToken(){try{return localStorage.getItem(SECRET_STORAGE)||'';}catch{return '';}}
     function secretStore(token){try{if(token)localStorage.setItem(SECRET_STORAGE,token);else localStorage.removeItem(SECRET_STORAGE);}catch{}}
@@ -3050,10 +3050,10 @@
             if(!r.ok||typeof r.key!=='string'||!/^[a-f0-9]{64}$/.test(r.key)){
                 secretModuleSetStatus(r.status===503?'Configure private module key in Cloudflare.':r.status===404?'Deploy the updated Worker.':'Private module access denied.');return;
             }
-            const raw=await fetch('https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/9cb3987d25a29442221979305b241e6b988710d9/relay/creator-module.enc.json',{cache:'no-store',credentials:'omit',signal:controller.signal});
+            const raw=await fetch('https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/06ae2a9d6bf410008c800740340867d29264d683/relay/creator-module.enc.json',{cache:'no-store',credentials:'omit',signal:controller.signal});
             if(!raw.ok)throw Error('Private module unavailable');
             const b=await raw.json();
-            if(b.format!==1||b.version!=='1.0.6'||typeof b.iv!=='string'||typeof b.ciphertext!=='string'||b.ciphertext.length>300000)throw Error('Invalid private module');
+            if(b.format!==1||b.version!=='1.0.7'||typeof b.iv!=='string'||typeof b.ciphertext!=='string'||b.ciphertext.length>300000)throw Error('Invalid private module');
             const decode=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
             const key=await crypto.subtle.importKey('raw',Uint8Array.from(r.key.match(/../g),x=>parseInt(x,16)),{name:'AES-GCM'},false,['decrypt']);
             const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(b.iv),additionalData:new TextEncoder().encode('NEXUS.creator.module.v1')},key,decode(b.ciphertext));
