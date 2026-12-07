@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.41
+// @version      3.9.42
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -582,7 +582,7 @@
             else if(secretModuleQuietSince===null)secretModuleQuietSince=now;
             secretApplyStaged();
             const finishingFood=creatorPending;
-            if(finishingFood&&!finishingFood.manual){if(!scan||creatorClown)creatorCancelFood(true);else if(now>=finishingFood.due)creatorFinishFood(finishingFood);}
+            if(finishingFood&&!finishingFood.manual){if(!scan||creatorClown)creatorCancelFood(true);else if(now>=finishingFood.due)creatorFinishFood(finishingFood,'packet');}
             if(!finishingFood)creatorFrame(scan,now);
             holdOneAdvance(now);publishPeerPosition(now);
             if(!document.hidden){recordWinterPositions(now);if(nexusPeers.size)renderNexusArrows(now);renderPlayerArrow();syncUI();}
@@ -1786,7 +1786,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.41',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.42',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2974,6 +2974,40 @@
     let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null,creatorFoodResult='idle',creatorFoodSerial=0,creatorFoodResultAt=0,creatorFoodServer=null,creatorFoodServerAt=0,creatorClown=false,creatorLastEatAt=-Infinity;
     const creatorTiming={foreground:{n:0,total:0,maxLate:0,maxGap:0},background:{n:0,total:0,maxLate:0,maxGap:0}};
     let creatorTimingLast=null;
+    // Dedicated, one-shot clock. No game state, credentials or packets
+    // are sent to the worker. The main thread still validates every action.
+    let creatorClock=null,creatorClockFailed=false,creatorClockSerial=0;
+    function creatorGetClock(){
+        if(creatorClock||creatorClockFailed)return creatorClock;
+        let url=null;
+        try{
+            const source='let timer=null;self.onmessage=e=>{const m=e.data;clearTimeout(timer);timer=null;if(m&&m.type==="arm"){timer=setTimeout(()=>{timer=null;self.postMessage(m.ticket)},m.delay)}};';
+            url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
+            const worker=new Worker(url);
+            creatorClock=worker;
+            worker.onmessage=e=>{
+                const job=creatorPending;
+                if(job&&!job.manual&&job.clockTicket===e.data)creatorFinishFood(job,'worker');
+            };
+            worker.onerror=()=>{if(creatorClock===worker){creatorClock=null;creatorClockFailed=true;}worker.terminate();};
+        }catch{creatorClockFailed=true;creatorClock=null;}
+        finally{if(url)URL.revokeObjectURL(url);}
+        return creatorClock;
+    }
+    function creatorArmClock(job){
+        if(job.manual)return;
+        const worker=creatorGetClock();if(!worker)return;
+        job.clockTicket=++creatorClockSerial;
+        try{worker.postMessage({type:'arm',ticket:job.clockTicket,delay:Math.max(0,Math.ceil(job.due-performance.now()))});}
+        catch{creatorClockFailed=true;try{worker.terminate();}catch{}creatorClock=null;}
+    }
+    function creatorClearClock(job){
+        clearTimeout(job.timer);
+        if(job.clockTicket!==undefined){
+            job.clockTicket=undefined;
+            try{creatorClock?.postMessage({type:'cancel'});}catch{}
+        }
+    }
     function creatorTimingPacket(now,hidden){
         const mode=hidden?'background':'foreground',last=creatorTimingLast;
         if(last&&last.mode===mode&&now>=last.at){
@@ -2983,15 +3017,16 @@
         }
         creatorTimingLast={mode,at:now};
     }
-    function creatorTimingEat(job,now,hidden){
+    function creatorTimingEat(job,now,hidden,source='tab'){
         const stat=creatorTiming[hidden||job.hidden?'background':'foreground'];
         const actual=Math.max(0,now-job.equippedAt);
         stat.n++;stat.total+=actual;stat.maxLate=Math.max(stat.maxLate,Math.max(0,now-job.due));
+        stat.sources=stat.sources||{tab:0,worker:0,packet:0};stat.sources[source]=(stat.sources[source]||0)+1;
         if(actual<1000)stat.recentHold=stat.recentHold===undefined?actual:stat.recentHold*.8+actual*.2;
     }
     function creatorTimingUI(){
         const el=get('nx-heal-timing');if(!el||document.hidden)return;
-        const line=(name,v)=>name+': '+(v.n?Math.round(v.total/v.n)+' ms avg hold, +'+Math.round(v.maxLate)+' ms max delay ('+v.n+' eats)':'no eats')+' · max packet gap '+Math.round(v.maxGap)+' ms';
+        const line=(name,v)=>name+': '+(v.n?Math.round(v.total/v.n)+' ms avg hold, +'+Math.round(v.maxLate)+' ms max delay ('+v.n+' eats)':'no eats')+' · max packet gap '+Math.round(v.maxGap)+' ms'+(v.sources?' · tab/worker/packet '+v.sources.tab+'/'+v.sources.worker+'/'+v.sources.packet:'');
         const content=line('Foreground',creatorTiming.foreground)+'\n'+line('Background',creatorTiming.background);
         if(el.textContent!==content)el.textContent=content;
     }
@@ -3054,7 +3089,8 @@
             if(!holdSpinActive&&attacking&&nativeAttackKind===9)send(8,...direction);else send(18);
             send(2,id);
             const delay=creatorFoodHoldMs();job.equippedAt=performance.now();job.hidden=document.hidden;job.due=job.equippedAt+delay;
-            job.timer=setTimeout(()=>creatorFinishFood(job),delay);
+            job.timer=setTimeout(()=>creatorFinishFood(job,'tab'),delay);
+            creatorArmClock(job);
             return true;
         }catch{creatorCancelFood(true);return false;}
     }
@@ -3074,13 +3110,13 @@
     }
     function creatorCancelFood(restore=true){
         const job=creatorPending;if(!job)return;
-        creatorPending=null;creatorFoodResult='cancelled';creatorFoodResultAt=performance.now();clearTimeout(job.timer);
+        creatorPending=null;creatorFoodResult='cancelled';creatorFoodResultAt=performance.now();creatorClearClock(job);
         if(restore)try{creatorRestoreFood(job);}catch{}
     }
-    function creatorFinishFood(job){
+    function creatorFinishFood(job,source='tab'){
         if(creatorPending!==job)return;
         const remaining=job.due-performance.now();
-        if(remaining>0){clearTimeout(job.timer);job.timer=setTimeout(()=>creatorFinishFood(job),Math.ceil(remaining));return;}
+        if(remaining>0){clearTimeout(job.timer);job.timer=setTimeout(()=>creatorFinishFood(job,'tab'),Math.ceil(remaining));return;}
         if((!job.manual&&(!secretAuthorized||!secretModule||creatorMode!=='sandbox'||creatorClown))||!alive||job.life!==creatorLife||job.socket!==ws||
             creatorBlocked(job.manual)||capture||foodKeyDown||holdOneManual||millJob||
             (!job.manual&&performance.now()-lastPlayerTick>1000)||
@@ -3088,10 +3124,10 @@
             !inventory.includes(job.restore)||creatorFood===null||creatorFood<job.cost){
             creatorCancelFood(true);return;
         }
-        creatorPending=null;clearTimeout(job.timer);
+        creatorPending=null;creatorClearClock(job);
         try{
             send(19,...(aim||serverAim||job.direction));
-            creatorFood-=job.cost;creatorFoodResult='sent';creatorFoodResultAt=performance.now();creatorLastEatAt=creatorFoodResultAt;if(!job.manual)creatorTimingEat(job,creatorFoodResultAt,document.hidden);
+            creatorFood-=job.cost;creatorFoodResult='sent';creatorFoodResultAt=performance.now();creatorLastEatAt=creatorFoodResultAt;if(!job.manual)creatorTimingEat(job,creatorFoodResultAt,document.hidden,source);
         }catch{creatorFoodResult='cancelled';creatorFoodResultAt=performance.now();}finally{try{creatorRestoreFood(job);}catch{}}
     }
     function secretToken(){try{return localStorage.getItem(SECRET_STORAGE)||'';}catch{return '';}}
@@ -3207,7 +3243,7 @@
     function secretSetAuthorized(value){
         if(!value){if(creatorPending&&!creatorPending.manual)creatorCancelFood(true);secretModule=null;secretModuleAttempt=null;secretModuleStaged=null;secretModuleRevision=0;secretModuleVersion='';secretModuleStatus='Waiting for private module';}
         if(secretAuthorized!==value){secretAuthorized=value;if(!value&&cfg.slateTab==='secret')cfg.slateTab='automation';setup();}
-        if(value&&!secretModule)void secretLoadModule();
+        if(value){creatorGetClock();if(!secretModule)void secretLoadModule();}
     }
     async function secretRequest(action,payload){
         const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
