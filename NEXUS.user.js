@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.33
+// @version      3.9.34
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -556,7 +556,11 @@
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
             lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
-            recordWinterPositions(now);updateMillTravel(now);observeManual(now);settleMill(now);creatorFrame(scan,now);holdOneAdvance(now);publishPeerPosition(now);
+            recordWinterPositions(now);updateMillTravel(now);observeManual(now);settleMill(now);
+            const finishingFood=creatorPending;
+            if(finishingFood&&!finishingFood.manual){if(!scan)creatorCancelFood(true);else if(now>=finishingFood.due)creatorFinishFood(finishingFood);}
+            if(!finishingFood)creatorFrame(scan,now);
+            holdOneAdvance(now);publishPeerPosition(now);
             if(nexusPeers.size)renderNexusArrows(now);
             renderPlayerArrow(); syncUI(); autoMill(); }
     }
@@ -1758,7 +1762,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.33',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.34',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2634,10 +2638,12 @@
         return true;
     }
     function stopHoldSpin(){
-        if(holdSpinActive)creatorCancelFood(true);
+        const keepFood=!!(creatorPending&&!creatorPending.manual);
+        if(holdSpinActive&&!keepFood)creatorCancelFood(true);
         const active=holdSpinActive;holdSpinActive=false;holdSpinLastDirection=null;holdSpinLastPulse=-Infinity;
         if(holdSpinFrame!==null){cancelAnimationFrame(holdSpinFrame);holdSpinFrame=null;}
         const restore=holdSpinRestore;holdSpinRestore=null;
+        if(keepFood){if(document.hidden)attacking=false;return;}
         if(!active||!alive||ws!==holdOneSocket||ws?.readyState!==1||ws.bufferedAmount>=2048)return;
         const direction=aim||(holdSpinMouse?spinAngleBytes(spinMouseAngle(holdSpinMouse)):restore);
         try{
@@ -2857,7 +2863,7 @@
     },true);
     window.addEventListener('mouseup',e=>{if(e.isTrusted&&e.button===0)holdOneManualAttack(false);},true);
     window.addEventListener('blur',stop);
-    document.addEventListener('visibilitychange',stop);
+    document.addEventListener('visibilitychange',()=>{stop();if(document.hidden)attacking=false;});
     document.addEventListener('focusin',()=>{ if (editing()) stop(); });
     document.addEventListener('click', e => {
         if (!(e.target instanceof Element)) return;
@@ -2942,6 +2948,12 @@
     let secretAuthorized=false,secretBusy=false,secretEpoch=0;
     let secretModule=null,secretModuleAttempt=null,secretModuleStatus='Waiting for private module';
     let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null,creatorFoodResult='idle',creatorFoodSerial=0,creatorFoodResultAt=0,creatorFoodServer=null,creatorFoodServerAt=0;
+    // Auto healing is network-driven, including in an inactive tab.
+    function creatorBlocked(manual=false){
+        if(manual)return blocked();
+        return (!document.hidden&&editing())||opened||
+            ['homepage','pop-ui','hat-menu','clan-menu','chat-wrapper'].some(id=>visible(get(id)));
+    }
     function creatorFoodHoldMs(value=cfg.creatorFoodHoldMs){
         const n=Number(value);
         return value===undefined||value===null||value===''||!Number.isFinite(n)?95:Math.max(1,Math.min(200,Math.round(n)));
@@ -2962,19 +2974,20 @@
     }
     function creatorUseItem(id,cost,frame,life,socket,manual=false){
         if(creatorPending||(!manual&&(!secretAuthorized||creatorMode!=='sandbox'))||!alive||frame!==snapshot||life!==creatorLife||socket!==ws||
-            (!manual&&creatorUsedSnapshot===frame)||blocked()||capture||foodKeyDown||holdOneManual||millJob||
+            (!manual&&creatorUsedSnapshot===frame)||creatorBlocked(manual)||capture||foodKeyDown||holdOneManual||millJob||
             ws?.readyState!==1||ws.bufferedAmount>=2048||!isFoodItem(id)||!inventory.includes(id)||
             !Number.isInteger(cost)||cost<1||creatorFood===null||creatorFood<cost||
             !Number.isInteger(heldItem)||isFoodItem(heldItem)||!inventory.includes(heldItem))return false;
         const direction=aim||serverAim;if(!direction)return false;
         const now=performance.now();
-        const job={id,cost,restore:heldItem,life,socket,manual,direction:direction.slice(),timer:null};
+        const job={id,cost,restore:heldItem,life,socket,manual,direction:direction.slice(),timer:null,due:Infinity};
         creatorUsedSnapshot=frame;creatorPending=job;creatorFoodSerial++;creatorFoodResult='equipping';creatorFoodResultAt=now;manualPriority(now);
         try{
             if(!holdSpinActive&&autoAttacking)send(23,0);
             if(!holdSpinActive&&attacking&&nativeAttackKind===9)send(8,...direction);else send(18);
             send(2,id);
-            job.timer=setTimeout(()=>creatorFinishFood(job),creatorFoodHoldMs());
+            const delay=creatorFoodHoldMs();job.due=performance.now()+delay;
+            job.timer=setTimeout(()=>creatorFinishFood(job),delay);
             return true;
         }catch{creatorCancelFood(true);return false;}
     }
@@ -2988,7 +3001,7 @@
         }else{
             send(13,...direction);
             if(autoAttacking)send(23,1);
-            if(attacking)send(nativeAttackKind,...direction);
+            if(attacking&&!document.hidden)send(nativeAttackKind,...direction);
         }
         if(holdOneDown){holdOnePending=null;holdOneResumeAt=Math.max(holdOneResumeAt,now+100);}
     }
@@ -2999,13 +3012,16 @@
     }
     function creatorFinishFood(job){
         if(creatorPending!==job)return;
+        const remaining=job.due-performance.now();
+        if(remaining>0){clearTimeout(job.timer);job.timer=setTimeout(()=>creatorFinishFood(job),Math.ceil(remaining));return;}
         if((!job.manual&&(!secretAuthorized||!secretModule||creatorMode!=='sandbox'))||!alive||job.life!==creatorLife||job.socket!==ws||
-            blocked()||capture||foodKeyDown||holdOneManual||millJob||
+            creatorBlocked(job.manual)||capture||foodKeyDown||holdOneManual||millJob||
+            (!job.manual&&performance.now()-lastPlayerTick>1000)||
             ws?.readyState!==1||ws.bufferedAmount>=2048||!inventory.includes(job.id)||
             !inventory.includes(job.restore)||creatorFood===null||creatorFood<job.cost){
             creatorCancelFood(true);return;
         }
-        creatorPending=null;
+        creatorPending=null;clearTimeout(job.timer);
         try{
             send(19,...(aim||serverAim||job.direction));
             creatorFood-=job.cost;creatorFoodResult='sent';creatorFoodResultAt=performance.now();
