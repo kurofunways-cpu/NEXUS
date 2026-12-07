@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.23
+// @version      3.9.24
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -210,7 +210,7 @@
     document.addEventListener('visibilitychange',()=>{if(document.hidden){clearPeerArrows();if(!cfg.nexusBackground)disconnectPeers();}else peerTick();});
 
     function resetLife() {
-        creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;
+        creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;
         ownPosition=null;disconnectPeers();resetWinterTracking();
         for (const arrow of playerArrows.values()) arrow.remove();
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
@@ -487,6 +487,7 @@
         if(this===peerSocket)return originalSend.call(this,data);
         bind(this);
         const p = bytes(data);
+        if(p&&this===ws&&creatorPending&&[0,2,8,9,14,18,19,23].includes(p[0]))creatorCancelFood(true);
         if (p && this === ws && millJob) {
             if ((p[0]===0 || p[0]===2) && p.length===2) cancelMill(false);
             else if (p[0]===19 || p[0]===9 || p[0]===23 || p[0]===15 || (p[0]===6 && p[1]===0)) cancelMill(true);
@@ -1655,7 +1656,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.23',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.24',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2493,7 +2494,7 @@
     // Experimental angle-independent attack pulses. Native controls are
     // retained as input state; the server receives short attack/stop pairs.
     function holdSpinPulse(now=performance.now(),force=false){
-        if(!holdSpinActive||!holdOneAllowed()||ws!==holdOneSocket||(!attacking&&!autoAttacking))return;
+        if(creatorPending||!holdSpinActive||!holdOneAllowed()||ws!==holdOneSocket||(!attacking&&!autoAttacking))return;
         if(!force&&now-holdSpinLastPulse<HOLD_SPIN_PULSE_INTERVAL)return;
         const direction=holdSpinRealDirection()||spinAngleBytes(holdSpinBase);
         holdSpinLastPulse=now;
@@ -2531,6 +2532,7 @@
         return true;
     }
     function stopHoldSpin(){
+        if(holdSpinActive)creatorCancelFood(true);
         const active=holdSpinActive;holdSpinActive=false;holdSpinLastDirection=null;holdSpinLastPulse=-Infinity;
         if(holdSpinFrame!==null){cancelAnimationFrame(holdSpinFrame);holdSpinFrame=null;}
         const restore=holdSpinRestore;holdSpinRestore=null;
@@ -2563,6 +2565,7 @@
     }
     function startHoldSpin(now){
         if(holdSpinActive)return;
+        creatorCancelFood(true);
         holdSpinRestore=(aim||serverAim)?.slice()||null;
         holdSpinBase=holdSpinMouse?spinMouseAngle(holdSpinMouse):
             holdSpinRestore?((holdSpinRestore[0]|(holdSpinRestore[1]<<8))/65535*spinTau-Math.PI):0;
@@ -2651,7 +2654,7 @@
         try{send(0,slot);}catch{stopHoldOne();}
     }
     function holdOneAdvance(now=performance.now()){
-        if(!holdOneDown)return;
+        if(creatorPending||!holdOneDown)return;
         if(!holdOneAllowed()||ws!==holdOneSocket){stopHoldOne();return;}
         if(foodKeyDown)return;
         holdOneObserveManual(now);
@@ -2833,10 +2836,11 @@
     const SECRET_STORAGE='NEXUS.creator.session.v1';
     let secretAuthorized=false,secretBusy=false,secretEpoch=0;
     let secretModule=null,secretModuleAttempt=null,secretModuleStatus='Waiting for private module';
-    let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null;
+    let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null;
+    const CREATOR_FOOD_HOLD_MS=10;
     // Optional locally installed creator modules. No private policy is bundled.
     function creatorFrame(scan,now){
-        if(!secretAuthorized||!secretModule||!alive||!scan)return;
+        if(!secretAuthorized||!secretModule||!alive||!scan||creatorPending)return;
         const frame=snapshot,life=creatorLife,socket=ws;
         const detail={life,frame,now,health:scan.health,food:creatorFood,mode:creatorMode||currentMode(),
             inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,distance:p.distance})),
@@ -2844,29 +2848,55 @@
         try{secretModule.tick(detail);}catch{secretModuleSetStatus('Private module runtime error');secretModule=null;}
     }
     function creatorUseItem(id,cost,frame,life,socket){
-        if(!secretAuthorized||!alive||creatorMode!=='sandbox'||frame!==snapshot||life!==creatorLife||socket!==ws||
+        if(creatorPending||!secretAuthorized||!alive||creatorMode!=='sandbox'||frame!==snapshot||life!==creatorLife||socket!==ws||
             creatorUsedSnapshot===frame||blocked()||capture||foodKeyDown||holdOneManual||millJob||
             ws?.readyState!==1||ws.bufferedAmount>=2048||!isFoodItem(id)||!inventory.includes(id)||
             !Number.isInteger(cost)||cost<1||creatorFood===null||creatorFood<cost||
             !Number.isInteger(heldItem)||isFoodItem(heldItem)||!inventory.includes(heldItem))return false;
         const direction=aim||serverAim;if(!direction)return false;
-        const restore=heldItem,spin=holdSpinActive,manual=attacking,auto=autoAttacking;
-        const now=performance.now();creatorUsedSnapshot=frame;creatorFood-=cost;manualPriority(now);
+        const now=performance.now();
+        const job={id,cost,restore:heldItem,life,socket,direction:direction.slice(),timer:null};
+        creatorUsedSnapshot=frame;creatorPending=job;manualPriority(now);
         try{
-            if(!spin&&auto)send(23,0);
-            if(!spin&&manual&&nativeAttackKind===9)send(8,...direction);else send(18);
-            send(2,id);send(19,...direction);send(18);send(2,restore);
-            if(spin){
-                holdSpinSendDirection(spinAngleBytes(spinVisualAngle(now)));
-                holdSpinLastPulse=now;holdSpinLastSent=now;
-            }else{
-                send(13,...direction);
-                if(auto)send(23,1);
-                if(manual)send(nativeAttackKind,...direction);
-            }
-            if(holdOneDown){holdOnePending=null;holdOneResumeAt=Math.max(holdOneResumeAt,now+100);}
+            if(!holdSpinActive&&autoAttacking)send(23,0);
+            if(!holdSpinActive&&attacking&&nativeAttackKind===9)send(8,...direction);else send(18);
+            send(2,id);
+            job.timer=setTimeout(()=>creatorFinishFood(job),CREATOR_FOOD_HOLD_MS);
             return true;
-        }catch{return false;}
+        }catch{creatorCancelFood(true);return false;}
+    }
+    function creatorRestoreFood(job){
+        if(!alive||job.life!==creatorLife||job.socket!==ws||ws?.readyState!==1)return;
+        const now=performance.now(),direction=aim||serverAim||job.direction;
+        send(18);send(2,job.restore);
+        if(holdSpinActive){
+            holdSpinSendDirection(spinAngleBytes(spinVisualAngle(now)));
+            holdSpinLastPulse=now;holdSpinLastSent=now;
+        }else{
+            send(13,...direction);
+            if(autoAttacking)send(23,1);
+            if(attacking)send(nativeAttackKind,...direction);
+        }
+        if(holdOneDown){holdOnePending=null;holdOneResumeAt=Math.max(holdOneResumeAt,now+100);}
+    }
+    function creatorCancelFood(restore=true){
+        const job=creatorPending;if(!job)return;
+        creatorPending=null;clearTimeout(job.timer);
+        if(restore)try{creatorRestoreFood(job);}catch{}
+    }
+    function creatorFinishFood(job){
+        if(creatorPending!==job)return;
+        if(!secretAuthorized||!secretModule||!alive||job.life!==creatorLife||job.socket!==ws||
+            creatorMode!=='sandbox'||blocked()||capture||foodKeyDown||holdOneManual||millJob||
+            ws?.readyState!==1||ws.bufferedAmount>=2048||!inventory.includes(job.id)||
+            !inventory.includes(job.restore)||creatorFood===null||creatorFood<job.cost){
+            creatorCancelFood(true);return;
+        }
+        creatorPending=null;
+        try{
+            send(19,...(aim||serverAim||job.direction));
+            creatorFood-=job.cost;
+        }catch{}finally{try{creatorRestoreFood(job);}catch{}}
     }
     function secretToken(){try{return localStorage.getItem(SECRET_STORAGE)||'';}catch{return '';}}
     function secretStore(token){try{if(token)localStorage.setItem(SECRET_STORAGE,token);else localStorage.removeItem(SECRET_STORAGE);}catch{}}
@@ -2891,7 +2921,7 @@
             if(!r.ok||typeof r.key!=='string'||!/^[a-f0-9]{64}$/.test(r.key)){
                 secretModuleSetStatus(r.status===503?'Configure private module key in Cloudflare.':r.status===404?'Deploy the updated Worker.':'Private module access denied.');return;
             }
-            const raw=await fetch('https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/relay/creator-module.enc.json?v=3.9.23',{cache:'no-store',credentials:'omit',signal:controller.signal});
+            const raw=await fetch('https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/relay/creator-module.enc.json?v=3.9.24',{cache:'no-store',credentials:'omit',signal:controller.signal});
             if(!raw.ok)throw Error('Private module unavailable');
             const b=await raw.json();
             if(b.format!==1||typeof b.version!=='string'||typeof b.iv!=='string'||typeof b.ciphertext!=='string'||b.ciphertext.length>300000)throw Error('Invalid private module');
@@ -2910,7 +2940,7 @@
         finally{clearTimeout(timer);if(secretModuleAttempt===attempt)secretModuleAttempt=null;}
     }
     function secretSetAuthorized(value){
-        if(!value){secretModule=null;secretModuleAttempt=null;secretModuleStatus='Waiting for private module';}
+        if(!value){creatorCancelFood(true);secretModule=null;secretModuleAttempt=null;secretModuleStatus='Waiting for private module';}
         if(secretAuthorized!==value){secretAuthorized=value;if(!value&&cfg.slateTab==='secret')cfg.slateTab='automation';setup();}
         if(value)void secretLoadModule();
     }
