@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.42
+// @version      3.9.43
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -582,7 +582,7 @@
             else if(secretModuleQuietSince===null)secretModuleQuietSince=now;
             secretApplyStaged();
             const finishingFood=creatorPending;
-            if(finishingFood&&!finishingFood.manual){if(!scan||creatorClown)creatorCancelFood(true);else if(now>=finishingFood.due)creatorFinishFood(finishingFood,'packet');}
+            if(finishingFood&&!finishingFood.manual)creatorRuntimePacket(finishingFood,scan,now);
             if(!finishingFood)creatorFrame(scan,now);
             holdOneAdvance(now);publishPeerPosition(now);
             if(!document.hidden){recordWinterPositions(now);if(nexusPeers.size)renderNexusArrows(now);renderPlayerArrow();syncUI();}
@@ -1786,7 +1786,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.42',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.43',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2977,6 +2977,54 @@
     // Dedicated, one-shot clock. No game state, credentials or packets
     // are sent to the worker. The main thread still validates every action.
     let creatorClock=null,creatorClockFailed=false,creatorClockSerial=0;
+    // Versioned runtime interface for authenticated, hot-swappable healing modules.
+    // The existing bridge remains responsible for authorization, life/socket
+    // identity, inventory, server resources and one-shot packet validation.
+    function creatorRuntimeInfo(job,scan=null){
+        return Object.freeze({life:job.life,serial:job.serial,id:job.id,cost:job.cost,
+            equippedAt:job.equippedAt,due:job.due,now:performance.now(),
+            hidden:document.hidden,holdMs:creatorFoodHoldMs(),mode:creatorHealMode(),
+            health:scan?.health??null,clown:creatorClown,heldItem,packetAge:performance.now()-lastPlayerTick});
+    }
+    function creatorRuntimeCall(name,args,fallback){
+        const runtime=secretModule?.runtime;
+        try{
+            if(typeof runtime?.[name]!=='function')return fallback;
+            const result=runtime[name](...args);
+            return result===undefined?fallback:result;
+        }catch{return fallback;}
+    }
+    function creatorRuntimeArm(job){
+        if(job.manual)return;
+        // An optional module may implement its own clock; built-in clocks
+        // continue as independent fallbacks. Completion is always guarded.
+        const finish=()=>creatorFinishFood(job,'runtime');
+        const cancel=creatorRuntimeCall('schedule',[creatorRuntimeInfo(job),finish],null);
+        if(typeof cancel==='function'){
+            if(creatorPending===job)job.runtimeCancel=cancel;
+            else try{cancel();}catch{}
+        }
+    }
+    function creatorRuntimePacket(job,scan,now){
+        if(!job||job.manual)return;
+        if(!scan||creatorClown){creatorCancelFood(true);return;}
+        const due=now>=job.due;
+        const requested=creatorRuntimeCall('onSnapshot',[creatorRuntimeInfo(job,scan)],false)===true;
+        if(due||requested)creatorFinishFood(job,'packet');
+    }
+    function creatorRuntimeHold(job){
+        const fallback=creatorFoodHoldMs();
+        if(job.manual)return fallback;
+        const n=creatorRuntimeCall('holdDuration',[creatorRuntimeInfo(job)],fallback);
+        return Number.isFinite(n)?Math.max(1,Math.min(200,Math.round(n))):fallback;
+    }
+    function creatorRuntimeRate(scan,now){
+        const fallback=creatorRateAllows(scan.health,now,scan.directions);
+        const info={health:scan.health,now,hidden:document.hidden,mode:creatorHealMode(),holdMs:creatorFoodHoldMs(),
+            lastEatAt:creatorLastEatAt,players:scan.directions.map(p=>({id:p.id,item:p.item,distance:p.distance}))};
+        const decision=creatorRuntimeCall('allowConsumption',[info,fallback],fallback);
+        return typeof decision==='boolean'?decision:fallback;
+    }
     function creatorGetClock(){
         if(creatorClock||creatorClockFailed)return creatorClock;
         let url=null;
@@ -3003,6 +3051,8 @@
     }
     function creatorClearClock(job){
         clearTimeout(job.timer);
+        const cancel=job.runtimeCancel;job.runtimeCancel=null;
+        if(cancel)try{cancel();}catch{}
         if(job.clockTicket!==undefined){
             job.clockTicket=undefined;
             try{creatorClock?.postMessage({type:'cancel'});}catch{}
@@ -3021,12 +3071,12 @@
         const stat=creatorTiming[hidden||job.hidden?'background':'foreground'];
         const actual=Math.max(0,now-job.equippedAt);
         stat.n++;stat.total+=actual;stat.maxLate=Math.max(stat.maxLate,Math.max(0,now-job.due));
-        stat.sources=stat.sources||{tab:0,worker:0,packet:0};stat.sources[source]=(stat.sources[source]||0)+1;
+        stat.sources=stat.sources||{tab:0,worker:0,packet:0,runtime:0};stat.sources[source]=(stat.sources[source]||0)+1;
         if(actual<1000)stat.recentHold=stat.recentHold===undefined?actual:stat.recentHold*.8+actual*.2;
     }
     function creatorTimingUI(){
         const el=get('nx-heal-timing');if(!el||document.hidden)return;
-        const line=(name,v)=>name+': '+(v.n?Math.round(v.total/v.n)+' ms avg hold, +'+Math.round(v.maxLate)+' ms max delay ('+v.n+' eats)':'no eats')+' · max packet gap '+Math.round(v.maxGap)+' ms'+(v.sources?' · tab/worker/packet '+v.sources.tab+'/'+v.sources.worker+'/'+v.sources.packet:'');
+        const line=(name,v)=>name+': '+(v.n?Math.round(v.total/v.n)+' ms avg hold, +'+Math.round(v.maxLate)+' ms max delay ('+v.n+' eats)':'no eats')+' · max packet gap '+Math.round(v.maxGap)+' ms'+(v.sources?' · tab/worker/packet/runtime '+v.sources.tab+'/'+v.sources.worker+'/'+v.sources.packet+'/'+v.sources.runtime:'');
         const content=line('Foreground',creatorTiming.foreground)+'\n'+line('Background',creatorTiming.background);
         if(el.textContent!==content)el.textContent=content;
     }
@@ -3064,9 +3114,9 @@
         if(!secretAuthorized||!secretModule||!alive||!scan||creatorPending||qOneDown)return;
         const frame=snapshot,life=creatorLife,socket=ws;
         const timing=creatorTiming[document.hidden?'background':'foreground'];
-        const detail={life,frame,now,health:scan.health,clown:scan.clown,food:creatorFood,foodResult:creatorFoodResult,foodSerial:creatorFoodSerial,foodResultAt:creatorFoodResultAt,foodServer:creatorFoodServer,foodServerAt:creatorFoodServerAt,holdMs:creatorFoodHoldMs(),hidden:document.hidden,packetGap:timing.recentGap||0,actualHold:timing.recentHold||0,mode:creatorMode||currentMode(),
+        const detail={life,frame,now,health:scan.health,clown:scan.clown,food:creatorFood,foodResult:creatorFoodResult,foodSerial:creatorFoodSerial,foodResultAt:creatorFoodResultAt,foodServer:creatorFoodServer,foodServerAt:creatorFoodServerAt,runtimeApi:1,holdMs:creatorFoodHoldMs(),hidden:document.hidden,packetGap:timing.recentGap||0,actualHold:timing.recentHold||0,mode:creatorMode||currentMode(),
             inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,distance:p.distance})),
-            useItem:(id,cost)=>creatorRateAllows(scan.health,performance.now(),scan.directions)&&creatorUseItem(id,cost,frame,life,socket)};
+            useItem:(id,cost)=>creatorRuntimeRate(scan,performance.now())&&creatorUseItem(id,cost,frame,life,socket)};
         try{secretModule.tick(detail);}catch{secretModuleSetStatus('Private module runtime error');secretModule=null;secretModuleRevision=0;}
     }
     function manualHealOnce(){
@@ -3082,15 +3132,16 @@
             !Number.isInteger(heldItem)||isFoodItem(heldItem)||!inventory.includes(heldItem))return false;
         const direction=aim||serverAim;if(!direction)return false;
         const now=performance.now();
-        const job={id,cost,restore:heldItem,life,socket,manual,direction:direction.slice(),timer:null,due:Infinity};
+        const job={id,cost,restore:heldItem,life,socket,manual,serial:creatorFoodSerial+1,direction:direction.slice(),timer:null,due:Infinity};
         creatorUsedSnapshot=frame;creatorPending=job;creatorFoodSerial++;creatorFoodResult='equipping';creatorFoodResultAt=now;manualPriority(now);
         try{
             if(!holdSpinActive&&autoAttacking)send(23,0);
             if(!holdSpinActive&&attacking&&nativeAttackKind===9)send(8,...direction);else send(18);
             send(2,id);
-            const delay=creatorFoodHoldMs();job.equippedAt=performance.now();job.hidden=document.hidden;job.due=job.equippedAt+delay;
+            job.equippedAt=performance.now();job.hidden=document.hidden;const delay=creatorRuntimeHold(job);job.due=job.equippedAt+delay;
             job.timer=setTimeout(()=>creatorFinishFood(job,'tab'),delay);
             creatorArmClock(job);
+            creatorRuntimeArm(job);
             return true;
         }catch{creatorCancelFood(true);return false;}
     }
@@ -3111,6 +3162,7 @@
     function creatorCancelFood(restore=true){
         const job=creatorPending;if(!job)return;
         creatorPending=null;creatorFoodResult='cancelled';creatorFoodResultAt=performance.now();creatorClearClock(job);
+        if(!job.manual)creatorRuntimeCall('onResult',[creatorRuntimeInfo(job),{result:'cancelled'}],null);
         if(restore)try{creatorRestoreFood(job);}catch{}
     }
     function creatorFinishFood(job,source='tab'){
@@ -3127,7 +3179,7 @@
         creatorPending=null;creatorClearClock(job);
         try{
             send(19,...(aim||serverAim||job.direction));
-            creatorFood-=job.cost;creatorFoodResult='sent';creatorFoodResultAt=performance.now();creatorLastEatAt=creatorFoodResultAt;if(!job.manual)creatorTimingEat(job,creatorFoodResultAt,document.hidden,source);
+            creatorFood-=job.cost;creatorFoodResult='sent';creatorFoodResultAt=performance.now();creatorLastEatAt=creatorFoodResultAt;if(!job.manual){creatorTimingEat(job,creatorFoodResultAt,document.hidden,source);creatorRuntimeCall('onResult',[creatorRuntimeInfo(job),{result:'sent',source}],null);}
         }catch{creatorFoodResult='cancelled';creatorFoodResultAt=performance.now();}finally{try{creatorRestoreFood(job);}catch{}}
     }
     function secretToken(){try{return localStorage.getItem(SECRET_STORAGE)||'';}catch{return '';}}
@@ -3234,7 +3286,7 @@
             const source=await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
             if(!current())return;
             const module=new Function(source)();
-            if(!module||typeof module.mount!=='function'||typeof module.tick!=='function')throw Error('Invalid module interface');
+            if(!module||typeof module.mount!=='function'||typeof module.tick!=='function'||(module.runtime!=null&&(typeof module.runtime!=='object'||module.runtime.api!==1)))throw Error('Invalid module interface');
             secretModuleStaged={module,revision:release.revision,version:b.version};
             if(!secretApplyStaged()&&secretModuleStaged)secretModuleSetStatus('Update '+b.version+' ready; waiting for a safe moment');
         }catch(e){if(current())secretModuleSetStatus((secretModule?'Previous module retained: ':'Private module unavailable: ')+(e?.message||'unknown error'));}
