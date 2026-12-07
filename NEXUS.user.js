@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.30
+// @version      3.9.31
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -18,7 +18,7 @@
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, winterHatSkin: 'original', winterHatForOthers: false, cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:true, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, winterHatSkin: 'original', winterHatForOthers: false, cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:true, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...stored, collapsed: stored.collapsed || {},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -209,7 +209,89 @@
     }
     document.addEventListener('visibilitychange',()=>{if(document.hidden){clearPeerArrows();if(!cfg.nexusBackground)disconnectPeers();}else peerTick();});
 
+    // Remember legal upgrade choices, scoped to the current game mode.
+    // Protocol: server JSON [14, options], client binary [14, item], server clear 34.
+    let upgradeOffer=null,upgradePending=null,upgradeMode=null,upgradeHudAnchor=null,upgradeHudButton=null;
+    function upgradeReset(){upgradeOffer=null;upgradePending=null;upgradeMode=null;upgradeHudAnchor=null;}
+    function upgradeKey(items){
+        if(!Array.isArray(items)||!items.length||items.length>64||items.some(x=>!Number.isInteger(x)||x<0||x>254))return null;
+        return [...new Set(items)].sort((a,b)=>a-b).join(',');
+    }
+    function upgradeProfile(){
+        if(!['sandbox','classic','event'].includes(upgradeMode))return null;
+        if(!cfg.upgradeProfiles||typeof cfg.upgradeProfiles!=='object'||Array.isArray(cfg.upgradeProfiles))cfg.upgradeProfiles={};
+        const p=cfg.upgradeProfiles[upgradeMode];
+        if(!p||typeof p!=='object'||Array.isArray(p))cfg.upgradeProfiles[upgradeMode]={};
+        return cfg.upgradeProfiles[upgradeMode];
+    }
+    function upgradeConfirm(ids){
+        const p=upgradePending;
+        if(!p||!Array.isArray(ids)||!ids.includes(p.id))return;
+        const profile=upgradeProfile();
+        if(profile){profile[p.key]=p.id;save();}
+        if(upgradeOffer?.key===p.key)upgradeOffer=null;
+        upgradePending=null;
+    }
+    function upgradeChosen(id){
+        if(!alive||!upgradeOffer||!upgradeOffer.items.includes(id))return;
+        upgradePending={key:upgradeOffer.key,id};
+        upgradeOffer.sent=true;
+    }
+    function upgradeReceive(items){
+        if(!alive)return;
+        const key=upgradeKey(items);if(key===null)return;
+        if(upgradeOffer?.key===key)return;
+        // A new server offer replaces the old one; never guess a choice.
+        upgradePending=null;
+        upgradeOffer={key,items:[...new Set(items)],sent:false};
+        upgradeReplay();
+    }
+    function upgradeReplay(){
+        const offer=upgradeOffer,profile=upgradeProfile();
+        if(!cfg.rememberUpgrades||!alive||!offer||offer.sent||!profile||ws?.readyState!==1||ws.bufferedAmount>=2048)return;
+        const id=profile[offer.key];
+        if(!Number.isInteger(id)||!offer.items.includes(id))return;
+        // Wait until native handlers have rendered the new offer.
+        const socket=ws;
+        offer.sent=true;
+        setTimeout(()=>{
+            if(!cfg.rememberUpgrades||!alive||socket!==ws||upgradeOffer!==offer||upgradePending||ws?.readyState!==1){if(upgradeOffer===offer&&!upgradePending)offer.sent=false;return;}
+            if(blocked()||creatorPending||millJob||ws.bufferedAmount>=2048){offer.sent=false;return;}
+            upgradeChosen(id);
+            try{send(14,id);}catch{upgradePending=null;offer.sent=false;}
+        },60);
+    }
+    function upgradeHudTick(){
+        if(!document.body)return;
+        if(!upgradeHudButton){
+            const b=document.createElement('button');b.type='button';b.id='nx-remember-upgrades';
+            b.style.cssText='position:fixed;z-index:10000;width:30px;height:30px;padding:0;border-radius:4px;border:2px solid #687981;color:#fff;font:700 18px system-ui;cursor:pointer;pointer-events:auto;display:none;box-sizing:border-box;';
+            b.title='Remember item upgrades after respawn';
+            b.setAttribute('aria-label','Remember item upgrades after respawn');
+            for(const type of ['pointerdown','mousedown','mouseup','pointerup'])b.addEventListener(type,e=>e.stopPropagation());
+            b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();cfg.rememberUpgrades=!cfg.rememberUpgrades;save();upgradeHudTick();upgradeReplay();});
+            document.body.append(b);upgradeHudButton=b;
+        }
+        const b=upgradeHudButton;
+        if(!alive||!hudPlaying||opened){b.style.display='none';return;}
+        b.style.display='block';b.style.background=cfg.rememberUpgrades?'#547c51':'#35424a';
+        b.textContent=cfg.rememberUpgrades?'✓':'↻';
+        b.setAttribute('aria-pressed',String(!!cfg.rememberUpgrades));
+        const anchor=upgradeHudAnchor;
+        const nativeWood=document.querySelector('#wood-count,#wood-resource,#resource-wood,#wood-counter');
+        let x=innerWidth-46,y=innerHeight-52;
+        if(nativeWood&&visible(nativeWood)){
+            const r=nativeWood.getBoundingClientRect();x=r.right-30;y=r.bottom+5;
+        }else if(anchor&&performance.now()-anchor.at<1500){
+            const r=anchor.canvas.getBoundingClientRect();
+            const sx=r.width/anchor.canvas.width,sy=r.height/anchor.canvas.height;
+            x=r.left+(anchor.x+anchor.w)*sx-30;y=r.top+(anchor.y+anchor.h)*sy+5;
+        }
+        b.style.left=Math.max(0,Math.min(innerWidth-30,x))+'px';
+        b.style.top=Math.max(0,Math.min(innerHeight-30,y))+'px';
+    }
     function resetLife() {
+        upgradeReset();
         creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;creatorFoodResult='idle';
         ownPosition=null;disconnectPeers();resetWinterTracking();
         for (const arrow of playerArrows.values()) arrow.remove();
@@ -230,11 +312,11 @@
                 if (m[0] === 35 && Array.isArray(m[4])) {
                     ws = socket; resetLife(); alive = true; preferredDone=true; myId = Number(m[1]);creatorMode=currentMode();
                     serverPlayPendingUntil=0;if(serverListPanel)serverListPanel.hidden=true;
-                    startHatSession(socket,currentMode());
+                    upgradeMode=currentMode();startHatSession(socket,upgradeMode);
                     if(cfg.autoBuyHats)queueMicrotask(autoBuyHatTick);
                     inventory = m[4].slice(); power = inventory.includes(POWERMILL); opened = false; syncUI();
                 } else if (socket === ws && m[0] === 14) {
-                    // Available upgrades are not a modal: do not pause movement or placement.
+                    upgradeReceive(m[1]);
                 } else if (socket === ws && m[0] === 19) {
                     resetLife(); opened = false; serverPlayPendingUntil=0;syncUI();
                 }
@@ -457,11 +539,12 @@
         return Math.max(0,Math.min(3,Math.floor(wood/100),Math.floor(stone/50),count===null?3:MILL_LIMIT-count));
     }
     function handleBinary(p) {
+        if(p[0]===34){upgradeOffer=null;return;}
         if(p[0]===36){observeCounter(p);return;}
         if (p[0] === 2 && p.length > 1) {
             // Inventory packets can grow as new slots are unlocked. Do not
             // mistake a partial or expanded list for a removal of PowerMill.
-            const ids=Array.from(p.subarray(1));
+            const ids=Array.from(p.subarray(1));upgradeConfirm(ids);
             if(ids.includes(POWERMILL))power=true;
             if(ids.length>=inventory.length&&ids.length<=20)inventory=ids;
             manualUntil=Math.max(manualUntil,performance.now()+MANUAL_QUIET);
@@ -507,6 +590,7 @@
         if (p && this === ws) {
             if(p[0]===5&&p.length===2){const session=hatSessions.get(this);if(session)session.manualUntil=performance.now()+500;}
             if (p[0] === 14 && p.length === 2) {
+                upgradeChosen(p[1]);
                 if (p[1] === POWERMILL) power = true;
                 if (p[1] === 14) power = false;
                 // An upgrade can replace the selected weapon ID. Wait for fresh state.
@@ -1601,6 +1685,16 @@
             const cosmetic=winterHatDraw(this,img,args);
             if(cosmetic){hatSkinDraws++;return orig.drawImage.call(this,cosmetic.image,...cosmetic.args);}
             markSprite(this);
+            // Capture the real wood icon bounds even when the Slate theme is off.
+            if(alive&&this.canvas?.id==='game-canvas'&&img){
+                const src=img.currentSrc||img.src||'';
+                if(/(?:^|[/_-])wood(?:[_-](?:icon|resource))?\.(?:png|webp|svg)(?:[?#]|$)/i.test(src)||/resource[_-]wood\./i.test(src)){
+                    const d=args.length===8?args.slice(4):args.length===4?args:args.length===2?[...args,img.naturalWidth||img.width,img.naturalHeight||img.height]:null;
+                    if(d){const b=box(this,...d),W=this.canvas.width,H=this.canvas.height;
+                        if(b&&b.x>W-.35*H&&b.y>.5*H&&b.w<.15*H&&b.h<.15*H)upgradeHudAnchor={...b,canvas:this.canvas,at:performance.now()};
+                    }
+                }
+            }
             if(active(this)&&img){
                 const source=img.currentSrc||img.src||'',kind=hudAssetKind(source);
                 if(kind||(!source&&typeof img.getContext==='function')){
@@ -1664,7 +1758,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.29',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.31',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -3216,7 +3310,7 @@
     setupCanvasTheme();
     installLocalSpinRenderer();
     // Refresh only the visual overlay between packets; placement remains tick-driven.
-    setInterval(()=>{updateHudVisibility();renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
+    setInterval(()=>{updateHudVisibility();upgradeHudTick();upgradeReplay();renderPlayerArrow();setupHomeTheme();syncServerLock();if(millJob&&!canMill())cancelMill(!manualSelection);},100);
     setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();setupHatShop();},500);
     setInterval(peerTick,200);
     setInterval(secretValidate,300000);
