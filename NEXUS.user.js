@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.37
+// @version      3.9.38
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -308,7 +308,7 @@
     }
     function resetLife() {
         upgradeReset();
-        creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;creatorFoodResult='idle';creatorFoodSerial=0;creatorFoodResultAt=0;creatorFoodServer=null;creatorFoodServerAt=0;creatorClown=false;creatorLastEatAt=-Infinity;
+        creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;creatorFoodResult='idle';creatorFoodSerial=0;creatorFoodResultAt=0;creatorFoodServer=null;creatorFoodServerAt=0;creatorClown=false;creatorLastEatAt=-Infinity;creatorTimingLast=null;
         ownPosition=null;disconnectPeers();resetWinterTracking();
         for (const arrow of playerArrows.values()) arrow.remove();
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
@@ -574,14 +574,15 @@
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
             lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
-            recordWinterPositions(now);updateMillTravel(now);observeManual(now);settleMill(now);
+            if(scan&&secretAuthorized)creatorTimingPacket(now,document.hidden);else creatorTimingLast=null;
+            updateMillTravel(now);observeManual(now);settleMill(now);
             creatorClown=!!scan?.clown;
             const finishingFood=creatorPending;
             if(finishingFood&&!finishingFood.manual){if(!scan||creatorClown)creatorCancelFood(true);else if(now>=finishingFood.due)creatorFinishFood(finishingFood);}
             if(!finishingFood)creatorFrame(scan,now);
             holdOneAdvance(now);publishPeerPosition(now);
-            if(nexusPeers.size)renderNexusArrows(now);
-            renderPlayerArrow(); syncUI(); autoMill(); }
+            if(!document.hidden){recordWinterPositions(now);if(nexusPeers.size)renderNexusArrows(now);renderPlayerArrow();syncUI();}
+            autoMill(); }
     }
     window.WebSocket = new Proxy(window.WebSocket, {
         construct(target,args,newTarget) {
@@ -1781,7 +1782,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.37',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.38',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2967,6 +2968,24 @@
     let secretAuthorized=false,secretBusy=false,secretEpoch=0;
     let secretModule=null,secretModuleAttempt=null,secretModuleStatus='Waiting for private module';
     let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null,creatorFoodResult='idle',creatorFoodSerial=0,creatorFoodResultAt=0,creatorFoodServer=null,creatorFoodServerAt=0,creatorClown=false,creatorLastEatAt=-Infinity;
+    const creatorTiming={foreground:{n:0,total:0,maxLate:0,maxGap:0},background:{n:0,total:0,maxLate:0,maxGap:0}};
+    let creatorTimingLast=null;
+    function creatorTimingPacket(now,hidden){
+        const mode=hidden?'background':'foreground',last=creatorTimingLast;
+        if(last&&last.mode===mode&&now>=last.at)creatorTiming[mode].maxGap=Math.max(creatorTiming[mode].maxGap,now-last.at);
+        creatorTimingLast={mode,at:now};
+    }
+    function creatorTimingEat(job,now,hidden){
+        const stat=creatorTiming[hidden||job.hidden?'background':'foreground'];
+        const actual=Math.max(0,now-job.equippedAt);
+        stat.n++;stat.total+=actual;stat.maxLate=Math.max(stat.maxLate,Math.max(0,now-job.due));
+    }
+    function creatorTimingUI(){
+        const el=get('nx-heal-timing');if(!el||document.hidden)return;
+        const line=(name,v)=>name+': '+(v.n?Math.round(v.total/v.n)+' ms avg hold, +'+Math.round(v.maxLate)+' ms max delay ('+v.n+' eats)':'no eats')+' · max packet gap '+Math.round(v.maxGap)+' ms';
+        const content=line('Foreground',creatorTiming.foreground)+'\n'+line('Background',creatorTiming.background);
+        if(el.textContent!==content)el.textContent=content;
+    }
     // Auto healing is network-driven, including in an inactive tab.
     function creatorBlocked(manual=false){
         if(manual)return blocked();
@@ -3024,7 +3043,7 @@
             if(!holdSpinActive&&autoAttacking)send(23,0);
             if(!holdSpinActive&&attacking&&nativeAttackKind===9)send(8,...direction);else send(18);
             send(2,id);
-            const delay=creatorFoodHoldMs();job.due=performance.now()+delay;
+            const delay=creatorFoodHoldMs();job.equippedAt=performance.now();job.hidden=document.hidden;job.due=job.equippedAt+delay;
             job.timer=setTimeout(()=>creatorFinishFood(job),delay);
             return true;
         }catch{creatorCancelFood(true);return false;}
@@ -3062,7 +3081,7 @@
         creatorPending=null;clearTimeout(job.timer);
         try{
             send(19,...(aim||serverAim||job.direction));
-            creatorFood-=job.cost;creatorFoodResult='sent';creatorFoodResultAt=performance.now();creatorLastEatAt=creatorFoodResultAt;
+            creatorFood-=job.cost;creatorFoodResult='sent';creatorFoodResultAt=performance.now();creatorLastEatAt=creatorFoodResultAt;if(!job.manual)creatorTimingEat(job,creatorFoodResultAt,document.hidden);
         }catch{creatorFoodResult='cancelled';creatorFoodResultAt=performance.now();}finally{try{creatorRestoreFood(job);}catch{}}
     }
     function secretToken(){try{return localStorage.getItem(SECRET_STORAGE)||'';}catch{return '';}}
@@ -3089,6 +3108,10 @@
                 select.addEventListener('change',()=>{cfg.creatorHealMode=creatorHealMode(select.value);refresh();save();});
                 refresh();row.append(title,select);
                 const heal=section.querySelector('#nx-private-heal')||section;heal.append(row,desc);
+            }
+            if(!section.querySelector('#nx-heal-timing')){
+                const timing=document.createElement('div');timing.id='nx-heal-timing';timing.style.cssText='font:11px/1.5 system-ui;color:#aab8bf;white-space:pre-line;padding:5px 3px;';
+                (section.querySelector('#nx-private-heal')||section).append(timing);creatorTimingUI();
             }
             if(!section.querySelector('#nx-food-hold-ms')){
                 const row=document.createElement('label');row.className='aio-row';
@@ -3383,6 +3406,7 @@
     setInterval(()=>{applyPreferredServer();renderServerList();refreshServerDirectory();setupHatShop();},500);
     setInterval(peerTick,200);
     setInterval(secretValidate,300000);
+    setInterval(creatorTimingUI,500);
     if(document.readyState==='complete')secretValidate();else window.addEventListener('load',secretValidate,{once:true});
     setInterval(autoBuyHatTick,100);
     if(document.readyState==='complete') initialize(); else window.addEventListener('load',initialize,{once:true});
