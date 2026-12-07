@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.45
+// @version      3.9.46
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -364,7 +364,7 @@
         for (let i = 1; i + 18 < p.length; i += 19) {
             if (p[i] !== 0) continue;
             const id = p[i+2] | (p[i+3] << 8);
-            const pos = { x: p[i+4] | (p[i+5] << 8), y: p[i+6] | (p[i+7] << 8), item: p[i+10], angle: p[i+9], health: p[i+13]*100/255, clown:!!(p[i+8]&128) };
+            const pos = { x: p[i+4] | (p[i+5] << 8), y: p[i+6] | (p[i+7] << 8), item: p[i+10], hat: p[i+11], angle: p[i+9], health: p[i+13]*100/255, clown:!!(p[i+8]&128) };
             if (p[i+8] & 2 || p[i+13] === 0) {
                 if (id === self) own = null;
                 else others.delete(id);
@@ -377,10 +377,10 @@
         const directions = [];
         for (const [id,pos] of others) {
             const dx = pos.x - own.x, dy = pos.y - own.y;
-            directions.push({ id, x:pos.x, y:pos.y, angle: Math.atan2(dy,dx), distance: Math.hypot(dx,dy), item:pos.item });
+            directions.push({ id, x:pos.x, y:pos.y, angle: Math.atan2(dy,dx), distance: Math.hypot(dx,dy), item:pos.item,hat:pos.hat });
         }
         directions.sort((a,b)=>a.distance-b.distance || a.id-b.id);
-        return { count: others.size, directions, item: own.item, angle: own.angle, x:own.x, y:own.y, health:own.health,clown:own.clown };
+        return { count: others.size, directions, item: own.item, hat:own.hat, angle: own.angle, x:own.x, y:own.y, health:own.health,clown:own.clown };
     }
 
     // Match relay peers to visible native players one-to-one. The game ID is
@@ -1802,7 +1802,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.45',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.46',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -3039,7 +3039,7 @@
     function creatorRuntimeRate(scan,now){
         const fallback=creatorRateAllows(scan.health,now,scan.directions);
         const info={health:scan.health,now,hidden:document.hidden,mode:creatorHealMode(),holdMs:creatorFoodHoldMs(),
-            lastEatAt:creatorLastEatAt,players:scan.directions.map(p=>({id:p.id,item:p.item,distance:p.distance}))};
+            lastEatAt:creatorLastEatAt,players:scan.directions.map(p=>({id:p.id,item:p.item,hat:p.hat,distance:p.distance}))};
         const decision=creatorRuntimeCall('allowConsumption',[info,fallback],fallback);
         return typeof decision==='boolean'?decision:fallback;
     }
@@ -3130,8 +3130,8 @@
         if(!secretAuthorized||!secretModule||!alive||!scan||creatorPending||qOneDown)return;
         const frame=snapshot,life=creatorLife,socket=ws;
         const timing=creatorTiming[document.hidden?'background':'foreground'];
-        const detail={life,frame,now,health:scan.health,clown:scan.clown,food:creatorFood,foodResult:creatorFoodResult,foodSerial:creatorFoodSerial,foodResultAt:creatorFoodResultAt,foodServer:creatorFoodServer,foodServerAt:creatorFoodServerAt,runtimeApi:1,holdMs:creatorFoodHoldMs(),hidden:document.hidden,packetGap:timing.recentGap||0,actualHold:timing.recentHold||0,mode:creatorMode||currentMode(),
-            inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,distance:p.distance})),
+        const detail={life,frame,now,health:scan.health,clown:scan.clown,food:creatorFood,foodResult:creatorFoodResult,foodSerial:creatorFoodSerial,foodResultAt:creatorFoodResultAt,foodServer:creatorFoodServer,foodServerAt:creatorFoodServerAt,runtimeApi:1,selfHat:scan.hat,holdMs:creatorFoodHoldMs(),hidden:document.hidden,packetGap:timing.recentGap||0,actualHold:timing.recentHold||0,mode:creatorMode||currentMode(),
+            inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,hat:p.hat,distance:p.distance})),
             useItem:(id,cost)=>creatorRuntimeRate(scan,performance.now())&&creatorUseItem(id,cost,frame,life,socket)};
         try{secretModule.tick(detail);}catch{secretModuleSetStatus('Private module runtime error');secretModule=null;secretModuleRevision=0;}
     }
