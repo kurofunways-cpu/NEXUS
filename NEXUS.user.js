@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.87
+// @version      3.9.88
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -6137,29 +6137,22 @@ function nxMobileInit(){
             nxPadHighlight(root,nodes[nxPadSpatialIndex(rects,index,direction)]);
         }else if(confirm)nxPadActivate(nodes[index]);
     }
-    function nxPadShopKey(){
-        // The current public game's default Hat Store shortcut is T.
-        // Respect a stored native binding when it is available.
-        try{const keys=JSON.parse(localStorage.getItem('keybinds')||'null'),code=keys?.[18];if(typeof code==='string'&&/^(Key[A-Z]|Digit[0-9]|F[1-9][0-2]?)$/.test(code)&&!Object.keys(bindings).some(k=>cfg[k]===code))return code;}catch{}
-        return Object.keys(bindings).some(k=>cfg[k]==='KeyT')?null:'KeyT';
-    }
+    // Gamepad shop is a direct local UI action, never a keyboard shortcut.
     function nxPadToggleShop(){
         const shop=get('hat-menu');
         if(!shop||!alive||document.hidden||visible(get('pop-ui'))||visible(get('homepage'))||visible(get('clan-menu'))||automationBlocked())return false;
         const was=visible(shop);
-        if(!was){stop();cancelMill();}
-        const code=nxPadShopKey();
-        if(code){
-            const key=code.startsWith('Key')?code.slice(3).toLowerCase():code.startsWith('Digit')?code.slice(5):code;
-            for(const type of ['keydown','keyup'])window.dispatchEvent(new KeyboardEvent(type,{code,key,bubbles:true,cancelable:true}));
+        if(!was){
+            stop();cancelMill();
+            shop.style.display='flex';
+            shop.style.pointerEvents='auto';
+            setupHatShop();
+        }else{
+            shop.style.display='none';
+            hideHatHover();
         }
-        if(visible(shop)===was){
-            // UI-only fallback if the browser ignores synthetic keyboard input.
-            // Preserve the actual shop rows and their native action handlers.
-            shop.style.display=was?'none':'flex';
-            if(!was)shop.style.pointerEvents='auto';
-        }
-        nxPadClearNav();if(!was)setupHatShop();return visible(shop)!==was;
+        nxPadClearNav();
+        return visible(shop)!==was;
     }
     function nxPadNavStyle(){
         if(get('nx-pad-nav-style')||!document.documentElement)return;
@@ -6336,7 +6329,7 @@ function nxMobileInit(){
         if(!s.gameArmed){nxPadNotice(s,p,c,false);s.prev=b;if(!neutral){nxPadStatus='Connected — release controls to resume.';nxPadUpdateUI();return;}s.gameArmed=true;}
         if(nxPadNavRoot)nxPadClearNav();
         nxPadNotice(s,p,c,true);
-        if(edge('settings')||edge('menu')||edge('shop')){nxPadStop(s,false);s.prev=b;if(edge('settings'))toggleSettings();else if(edge('shop'))nxPadToggleShop();else toggleMenu();nxPadUpdateUI();return;}
+        if(edge('settings')||edge('menu')||edge('shop')){nxPadStop(s,false);s.prev=b;if(edge('shop'))nxPadToggleShop();else if(edge('settings'))toggleSettings();else toggleMenu();nxPadUpdateUI();return;}
         const mask=nxPadMask(mx,my,b.up,b.down,b.left,b.right);
         if(mask&&(!s.moveOwned||mask!==s.moveOwned||movement!==mask&&now-(s.moveAt||0)>100)){
             if(nxPadSend(ws,6,mask)){s.moveOwned=mask;s.moveAt=now;}
