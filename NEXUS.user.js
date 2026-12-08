@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.96
+// @version      3.9.97
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -18,7 +18,7 @@
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, winterHatSkin: 'original', winterHatForOthers: false, cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:true, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:true, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...stored, collapsed: stored.collapsed || {},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -27,6 +27,7 @@
     if(Object.prototype.hasOwnProperty.call(stored,'nexusPeers'))cfg.nexusDefaultOffered=true;
     if(cfg.nexusPublicConsent!==true)cfg.nexusPeers=false;
     delete cfg.nexusRoom;
+    delete cfg.winterHatForOthers;
     // Retire individual shortcut settings; preserve the rest of the saved configuration.
     for(const key of ['showProfile','showShop','showSkins','showRanking','showQuests'])delete cfg[key];
     // Migrate old localized group keys without changing any saved preferences.
@@ -2866,7 +2867,7 @@
         }
         return null;
     }
-    function skinForWearer(wearer,self,targets,peers,now,ownSkin,applyOthers){
+    function skinForWearer(wearer,self,targets,peers,now,ownSkin){
         if(!wearer)return 'original';
         if(wearer.id===self)return ownSkin;
         // Once the native wearer is identified, use its temporary game ID
@@ -2883,7 +2884,7 @@
             const peer=legacy.get(id);
             return validWinterSkin(peer?.hatSkin)?peer.hatSkin:'original';
         }
-        return applyOthers?ownSkin:'original';
+        return 'original';
     }
     let hatSkinUnmatched=0;
     function winterHatDraw(ctx,img,args){
@@ -2907,7 +2908,7 @@
                 resolveWinterWearer(playerDirections,ownPosition,screenX,screenY,W,H,scale,myId,now,winterPositionHistory,winterRenderTracks);
             if(!wearer){hatSkinUnmatched++;return null;}
             const peers=cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1?nexusPeers:new Map();
-            skinId=skinForWearer(wearer,myId,playerDirections,peers,now,selectedWinterSkin().id,!!cfg.winterHatForOthers);
+            skinId=skinForWearer(wearer,myId,playerDirections,peers,now,selectedWinterSkin().id);
             if(wearer.id===myId){nxCommunitySampleFit(14,ctx,img,args,now);if(nxCommunityDraft?.hat===14)draft=nxCommunityDraft;}
         }
         if(skinId==='original'&&!draft)return null;
@@ -3107,6 +3108,30 @@
         const fine=Number(rotation);
         return (base+(Number.isFinite(fine)?Math.max(-180,Math.min(180,fine)):0))*Math.PI/180;
     }
+    function nxSkinFavoriteKey(hat,id){return String(hat)+':'+id;}
+    function nxSkinFavorites(){
+        const raw=cfg.hatSkinFavorites;
+        return Array.isArray(raw)?[...new Set(raw.filter(v=>typeof v==='string'&&v.length<=160))].slice(0,512):[];
+    }
+    function nxSkinIsFavorite(hat,id){return nxSkinFavorites().includes(nxSkinFavoriteKey(hat,id));}
+    function nxSkinToggleFavorite(hat,id){
+        const key=nxSkinFavoriteKey(hat,id),next=nxSkinFavorites(),i=next.indexOf(key);
+        if(i>=0)next.splice(i,1);
+        else{next.push(key);if(next.length>512)next.shift();}
+        cfg.hatSkinFavorites=next;save();return i<0;
+    }
+    function nxSkinSort(items,hat){
+        const favorites=new Set(nxSkinFavorites());
+        return items.slice().sort((a,b)=>Number(favorites.has(nxSkinFavoriteKey(hat,b.id)))-Number(favorites.has(nxSkinFavoriteKey(hat,a.id))));
+    }
+    function nxSkinFilter(items,source){
+        return items.filter(x=>source==='ai'?!x.community&&x.id!=='original':source==='players'?!!x.community:true);
+    }
+    function nxSkinStar(hat,id,label,changed){
+        const star=document.createElement('button');star.type='button';star.className='nx-skin-star';
+        const paint=()=>{const on=nxSkinIsFavorite(hat,id);star.textContent=on?'★':'☆';star.title=(on?'Remove favorite: ':'Favorite: ')+label;star.setAttribute('aria-label',star.title);star.setAttribute('aria-pressed',String(on));};
+        paint();star.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();nxSkinToggleFavorite(hat,id);paint();changed();});return star;
+    }
     function createCommunityHatStore(onChange){
         const panel=document.createElement('div');panel.className='aio-community-store';panel.hidden=true;
         const make=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text)el.textContent=text;return el;};
@@ -3242,7 +3267,7 @@
             img.onerror=()=>{URL.revokeObjectURL(url);if(token===loading)status.textContent='Could not open image';};img.src=url;
         });
         function render(){
-            const hat=Number(filter.value),items=entries.filter(x=>x.hat===hat),pages=Math.max(1,Math.ceil(items.length/12));
+            const hat=Number(filter.value),items=nxSkinSort(entries.filter(x=>x.hat===hat),hat),pages=Math.max(1,Math.ceil(items.length/12));
             page=Math.max(0,Math.min(pages-1,page));grid.replaceChildren();
             prev.disabled=page===0;next.disabled=page>=pages-1;pageLabel.textContent=(page+1)+' / '+pages;
             for(const meta of items.slice(page*12,page*12+12)){
@@ -3273,7 +3298,8 @@
                     copy.onerror=()=>{if(token===loading)status.textContent='Could not open skin';};
                     copy.src=record.src;
                 });
-                tile.append(img,label,toggle,edit);
+                const star=nxSkinStar(meta.hat,meta.id,meta.label,()=>{page=0;onChange();render();});
+                tile.append(star,img,label,toggle,edit);
                 if(secretAuthorized&&secretToken()){
                     const del=button('Delete from store');
                     del.style.cssText='color:#f0a3a3;border-color:#95666b';
@@ -3342,16 +3368,20 @@
         const tabs=document.createElement('div');tabs.className='aio-skin-tabs';tabs.style.cssText='display:flex;flex-wrap:wrap;gap:6px';
         const status=document.createElement('p');status.className='aio-hat-selected';
         const grid=document.createElement('div');grid.className='aio-skin-grid';
-        let active=1;
+        const sources=document.createElement('div');sources.className='nx-skin-sources';sources.setAttribute('aria-label','Skin source');
+        let source=['all','ai','players'].includes(cfg.hatSkinSource)?cfg.hatSkinSource:'all',active=1;
+        for(const [id,label] of [['all','All'],['ai','AI'],['players','Players']]){const tab=document.createElement('button');tab.type='button';tab.className='aio-skin-tab';tab.dataset.nxSkinSource=id;tab.textContent=label;tab.addEventListener('click',()=>{source=id;cfg.hatSkinSource=id;save();render();});sources.append(tab);}
         const communityButton=document.createElement('button');communityButton.type='button';communityButton.className='aio-skin-tab';communityButton.textContent='Community';
         const community=createCommunityHatStore(()=>render());
-        communityButton.addEventListener('click',()=>{const show=community.hidden;tabs.hidden=status.hidden=grid.hidden=fallback.hidden=show;communityButton.textContent=show?'My skins':'Community';if(show)community.open();else{community.hidden=true;render();}});
+        communityButton.addEventListener('click',()=>{const show=community.hidden;tabs.hidden=status.hidden=grid.hidden=sources.hidden=show;communityButton.textContent=show?'My skins':'Community';if(show)community.open();else{community.hidden=true;render();}});
         function render(){
             syncTabs();
             for(const b of tabs.children)b.setAttribute('aria-pressed',String(Number(b.dataset.hatId)===active));
             grid.replaceChildren();
             const ownCommunity=nxCommunityOwned().filter(x=>x.hat===active).map(meta=>({...meta,community:true,src:nxCommunityLookup(meta.id,meta.hat)?.src}));
-            const skins=[...(active===14?ALL_WINTER_SKINS:[{id:'original',label:'Original'},...(nxHatCatalog.get(active)||[])]),...ownCommunity];
+            const all=[...(active===14?ALL_WINTER_SKINS:[{id:'original',label:'Original'},...(nxHatCatalog.get(active)||[])]),...ownCommunity];
+            const skins=nxSkinSort(nxSkinFilter(all,source),active);
+            for(const b of sources.children)b.setAttribute('aria-pressed',String(b.dataset.nxSkinSource===source));
             const selected=active===14?cfg.winterHatSkin:(cfg.hatSkins?.[active]||'original');
             for(const skin of skins){
                 const tile=document.createElement('div');tile.className='aio-skin-tile';
@@ -3369,11 +3399,14 @@
                     if(active===14){cfg.winterHatSkin=skin.id;if(skin.id!=='original')winterHatImage(skin.id);patchWinterHatUi();publishPeerPosition(performance.now());}
                     else {if(!cfg.hatSkins||typeof cfg.hatSkins!=='object'||Array.isArray(cfg.hatSkins))cfg.hatSkins={};cfg.hatSkins[active]=skin.id;nxHatImage(active);nxHatShopUi();publishPeerPosition(performance.now());}
                     save();render();
-                });tile.append(card,createHatCopyButton(image,skin.label));
-                if(skin.community){const remove=document.createElement('button');remove.type='button';remove.className='aio-skin-copy aio-community-remove';remove.textContent='×';remove.title='Remove from collection';remove.addEventListener('click',e=>{e.stopPropagation();nxCommunitySetOwned(skin,false);render();});tile.append(remove);}
-                grid.append(tile);
+                });
+                const actions=document.createElement('div');actions.className='nx-skin-actions';
+                actions.append(nxSkinStar(active,skin.id,skin.label,render),createHatCopyButton(image,skin.label));
+                if(skin.community){const remove=document.createElement('button');remove.type='button';remove.className='aio-skin-copy aio-community-remove';remove.textContent='×';remove.title='Remove from collection';remove.setAttribute('aria-label',remove.title);remove.addEventListener('click',e=>{e.stopPropagation();nxCommunitySetOwned(skin,false);render();});actions.append(remove);}
+                tile.append(card,actions);grid.append(tile);
             }
-            status.textContent='Selected: '+(skins.find(x=>x.id===selected)?.label||'Original');
+            if(!skins.length){const empty=document.createElement('p');empty.className='aio-hat-selected';empty.textContent=source==='players'?'Add skins from Community.':'No skins in this category';grid.append(empty);}
+            status.textContent='Selected: '+(all.find(x=>x.id===selected)?.label||'Original');
         }
         function syncTabs(){
             const owned=nxCommunityOwned();
@@ -3382,10 +3415,7 @@
             const key=ids.map(([id])=>id).join(',');if(tabs.dataset.hats===key)return;tabs.dataset.hats=key;tabs.replaceChildren();
             for(const [id,name] of ids){const tab=document.createElement('button');tab.type='button';tab.className='aio-skin-tab';tab.dataset.hatId=id;tab.textContent=name;tab.addEventListener('click',()=>{active=id;render();});tabs.append(tab);}
         }
-        const fallback=document.createElement('label');fallback.className='aio-row';
-        const check=document.createElement('input');check.type='checkbox';check.id='aio-winter-hat-others';check.checked=!!cfg.winterHatForOthers;
-        fallback.append(document.createTextNode('Apply my Winter Hat skin to non-NEXUS players'),check);check.addEventListener('change',()=>{cfg.winterHatForOthers=check.checked;save();});
-        section.append(title,communityButton,tabs,status,grid,fallback,community);render();return section;
+        section.append(title,communityButton,sources,tabs,status,grid,community);render();return section;
     }
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',nxHatShopUi,{once:true});else nxHatShopUi();
     if(selectedWinterSkin().id!=='original')winterHatImage(selectedWinterSkin().id);
@@ -5949,21 +5979,37 @@
         setupSlate(panel,content); restoreNative();
     }
     // Compact optional help; the full privacy disclosure stays visible.
+    let nxHelpToast=null,nxHelpToastTimer=0;
     function nxCompactHelp(el,description){
         if(!el||!description||el.dataset.nxHelp)return;
-        el.dataset.nxHelp='1';
-        const wrap=document.createElement('span');wrap.className='nx-help-wrap';
-        const button=document.createElement('button');button.type='button';button.className='nx-help-button';button.textContent='?';button.title=description;
-        button.setAttribute('aria-label','Help: '+description);button.setAttribute('aria-expanded','false');
-        const detail=document.createElement('span');detail.className='nx-help-text';detail.textContent=description;detail.hidden=true;
-        button.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();detail.hidden=!detail.hidden;button.setAttribute('aria-expanded',String(!detail.hidden));});
-        wrap.append(button,detail);el.append(wrap);
+        el.dataset.nxHelp='1';el.title=description;
+        // No extra icons or visible buttons. Desktop uses native hover;
+        // a stationary long press on the text reveals the same help on touch.
+        let timer=0,point=null,suppressUntil=0;
+        const cancel=()=>{clearTimeout(timer);timer=0;point=null;};
+        el.addEventListener('pointerdown',e=>{
+            cancel();if(e.pointerType!=='touch'||e.target.closest('button,input,select,textarea,a'))return;
+            point={x:e.clientX,y:e.clientY};
+            timer=setTimeout(()=>{
+                timer=0;suppressUntil=performance.now()+1200;
+                if(!nxHelpToast?.isConnected){
+                    nxHelpToast=document.createElement('div');nxHelpToast.className='nx-help-toast';nxHelpToast.setAttribute('role','status');
+                    document.body.append(nxHelpToast);
+                }
+                nxHelpToast.textContent=description;nxHelpToast.hidden=false;
+                clearTimeout(nxHelpToastTimer);nxHelpToastTimer=setTimeout(()=>{if(nxHelpToast)nxHelpToast.hidden=true;},4500);
+            },550);
+        },{passive:true});
+        el.addEventListener('pointermove',e=>{if(point&&Math.hypot(e.clientX-point.x,e.clientY-point.y)>10)cancel();},{passive:true});
+        for(const type of ['pointerup','pointercancel','pointerleave'])el.addEventListener(type,cancel,{passive:true});
+        el.addEventListener('click',e=>{if(performance.now()<suppressUntil&&!e.target.closest('button,input,select,textarea,a')){e.preventDefault();e.stopPropagation();suppressUntil=0;}},true);
+        el.addEventListener('contextmenu',e=>{if(performance.now()<suppressUntil||timer){e.preventDefault();}},false);
     }
     function nxCompactSettings(root){
         if(!root||root.dataset.nxCompact)return;
         root.dataset.nxCompact='1';
         const css=document.createElement('style');css.id='nx-compact-settings';
-        css.textContent='#aio-options .nx-help-wrap{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:6px;max-width:100%;vertical-align:middle}#aio-options .nx-help-button{border:1px solid #627783;border-radius:50%;background:#35424a;color:#dce7eb;width:24px;height:24px;min-width:24px;padding:0;font:700 12px system-ui;cursor:help;touch-action:manipulation}#aio-options .nx-help-text{font:12px/1.45 system-ui;color:#c5d5df;max-width:100%;overflow-wrap:anywhere;white-space:normal}#aio-options .nx-help-text[hidden]{display:none!important}#aio-options .aio-appearance-copy small,#aio-options .aio-switch-state{display:none!important}#aio-options .aio-appearance-title{display:flex;align-items:center;flex-wrap:wrap}html.nx-mobile #aio-options .nx-help-button{width:36px;height:36px;min-width:36px}#aio-options .aio-row:has(.nx-help-wrap){flex-wrap:wrap}#aio-options .nx-help-wrap:has(.nx-help-text:not([hidden])){flex-basis:100%}';
+        css.textContent="\n#aio-options .aio-appearance-copy small,#aio-options .aio-switch-state{display:none!important}\n.nx-help-toast{position:fixed;z-index:2147483647;left:50%;bottom:calc(12px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);max-width:min(86vw,560px);box-sizing:border-box;padding:12px 16px;background:#1b2a36;color:#edf3f7;border:1px solid #5387a3;border-radius:10px;font:500 15px/1.45 system-ui;pointer-events:none;overflow-wrap:anywhere}\n.nx-help-toast[hidden]{display:none!important}\nhtml #pop-settings#pop-settings .nx-skin-sources{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 6px;padding:4px;background:#1b2a36;border:1px solid #344b5c;border-radius:10px;width:fit-content;max-width:100%;box-sizing:border-box}\nhtml #pop-settings#pop-settings .nx-skin-sources[hidden]{display:none!important}\nhtml #pop-settings#pop-settings .nx-skin-sources .aio-skin-tab{min-width:64px;background:transparent!important;border-color:transparent!important}\nhtml #pop-settings#pop-settings .nx-skin-sources .aio-skin-tab[aria-pressed=true]{background:#315c73!important;border-color:#83c9e6!important}\nhtml #pop-settings#pop-settings .aio-skin-tile:has(.nx-skin-actions){flex-direction:column;gap:5px}\nhtml #pop-settings#pop-settings .aio-skin-tile:has(.nx-skin-actions)>.aio-skin-card{padding:10px 8px!important;flex:1}\nhtml #pop-settings#pop-settings .nx-skin-actions{display:flex;gap:4px;justify-content:center;flex-wrap:wrap;max-width:100%}\nhtml #pop-settings#pop-settings .nx-skin-actions .aio-skin-copy{position:static!important;inset:auto!important;margin:0!important}\nhtml #pop-settings#pop-settings .nx-skin-star{display:flex;align-items:center;justify-content:center;width:36px;height:36px;min-width:36px;min-height:36px;padding:0!important;box-sizing:border-box;border:1px solid #496171;border-radius:8px;background:#293e4d;color:#b8cbd7;font:700 22px/1 system-ui;cursor:pointer;touch-action:manipulation}\nhtml #pop-settings#pop-settings .nx-skin-star[aria-pressed=true]{color:#ffd27a;border-color:#b08d54;background:#3c3830}\nhtml #pop-settings#pop-settings .aio-community-tile>.nx-skin-star{align-self:flex-end}\nhtml #pop-settings#pop-settings.nx-settings-compact .nx-skin-star{width:44px;height:44px;min-width:44px;min-height:44px}\n";
         (document.head||document.documentElement).append(css);
         for(const desc of root.querySelectorAll('.aio-appearance-desc')){
             const text=desc.textContent.trim(),card=desc.closest('.aio-appearance-card'),title=card?.querySelector('.aio-appearance-title');
