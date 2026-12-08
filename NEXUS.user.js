@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.74
+// @version      3.9.75
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -2762,6 +2762,41 @@
         return button;
     }
 
+    // Local chroma removal. Sample only the image perimeter, then remove
+    // matching connected background; optionally remove enclosed gaps too.
+    // Always work from untouched source pixels, so restore is lossless.
+    function nxRemoveSkinBackground(data,w,h,tolerance,holes=false){
+        const pixels=w*h;
+        if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||pixels>1048576||data.length!==pixels*4)return 0;
+        const bins=new Map(),sample=i=>{
+            const j=i*4;if(data[j+3]<240)return;
+            const r=data[j],g=data[j+1],b=data[j+2],key=(r>>4)*256+(g>>4)*16+(b>>4);
+            let v=bins.get(key);if(!v){v={n:0,r:0,g:0,b:0};bins.set(key,v);}
+            v.n++;v.r+=r;v.g+=g;v.b+=b;
+        };
+        for(let x=0;x<w;x++){sample(x);if(h>1)sample((h-1)*w+x);}
+        for(let y=1;y<h-1;y++){sample(y*w);if(w>1)sample(y*w+w-1);}
+        const total=[...bins.values()].reduce((sum,v)=>sum+v.n,0);
+        const palette=[...bins.values()].sort((a,b)=>b.n-a.n).filter(v=>v.n>=Math.max(1,total*.07)).slice(0,4).map(v=>[v.r/v.n,v.g/v.n,v.b/v.n]);
+        if(!palette.length)return 0;
+        const limit=Math.max(0,Math.min(90,Number(tolerance)||0));
+        const matched=new Uint8Array(pixels),seen=new Uint8Array(pixels),queue=new Int32Array(pixels);
+        for(let i=0;i<pixels;i++){
+            const j=i*4;
+            if(data[j+3]<20||palette.some(([r,g,b])=>Math.max(Math.abs(data[j]-r),Math.abs(data[j+1]-g),Math.abs(data[j+2]-b))<=limit))matched[i]=1;
+        }
+        let head=0,tail=0,removed=0;
+        const push=i=>{if(!seen[i]&&matched[i]){seen[i]=1;queue[tail++]=i;}};
+        for(let x=0;x<w;x++){push(x);push((h-1)*w+x);}
+        for(let y=1;y<h-1;y++){push(y*w);push(y*w+w-1);}
+        while(head<tail){
+            const i=queue[head++],x=i%w,y=Math.floor(i/w);
+            if(x)push(i-1);if(x+1<w)push(i+1);if(y)push(i-w);if(y+1<h)push(i+w);
+        }
+        for(let i=0;i<pixels;i++)if(seen[i]||(holes&&matched[i])){if(data[i*4+3])removed++;data[i*4+3]=0;}
+        return removed;
+    }
+
     function createCommunityHatStore(onChange){
         const panel=document.createElement('div');panel.className='aio-community-store';panel.hidden=true;
         const make=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text)el.textContent=text;return el;};
@@ -2779,7 +2814,34 @@
         const file=make('input','aio-community-input');file.type='file';file.accept='image/png,image/webp';
         const preview=make('canvas','aio-community-preview');preview.width=128;preview.height=128;
         const output=document.createElement('canvas');output.width=128;output.height=128;
-        let inputImage=null,loading=0;
+        let inputImage=null,sourceImage=null,loading=0,backgroundRemoved=false,publishing=false;
+        const processed=document.createElement('canvas');
+        const backgroundTools=make('div','aio-community-toolbar');
+        const removeBg=button('Remove background'),restoreBg=button('Restore background');
+        const holesLabel=make('label','aio-community-slider'),holesCheck=make('input','');holesCheck.type='checkbox';
+        holesLabel.append(make('span','','Include holes'),holesCheck);
+        const toleranceLabel=make('label','aio-community-slider'),tolerance=make('input','');
+        tolerance.type='range';tolerance.min=0;tolerance.max=90;tolerance.value=22;
+        toleranceLabel.append(make('span','','Tolerance'),tolerance);
+        backgroundTools.append(removeBg,restoreBg,holesLabel,toleranceLabel);
+        function updateBackgroundButtons(){
+            removeBg.disabled=!sourceImage||publishing;restoreBg.disabled=!sourceImage||!backgroundRemoved||publishing;
+        }
+        function removeBackground(){
+            if(!sourceImage||publishing)return;
+            const w=sourceImage.naturalWidth,h=sourceImage.naturalHeight,k=Math.min(1,768/Math.max(w,h));
+            processed.width=Math.max(1,Math.round(w*k));processed.height=Math.max(1,Math.round(h*k));
+            const ctx=processed.getContext('2d',{willReadFrequently:true});ctx.clearRect(0,0,processed.width,processed.height);
+            ctx.drawImage(sourceImage,0,0,processed.width,processed.height);
+            const image=ctx.getImageData(0,0,processed.width,processed.height);
+            const count=nxRemoveSkinBackground(image.data,image.width,image.height,Number(tolerance.value),holesCheck.checked);
+            ctx.putImageData(image,0,0);backgroundRemoved=true;inputImage=processed;
+            status.textContent=count?'':'No matching background found';draw();
+        }
+        removeBg.addEventListener('click',removeBackground);
+        restoreBg.addEventListener('click',()=>{if(!sourceImage||publishing)return;inputImage=sourceImage;backgroundRemoved=false;status.textContent='';draw();});
+        tolerance.addEventListener('input',()=>{if(backgroundRemoved)removeBackground();});
+        holesCheck.addEventListener('change',()=>{if(backgroundRemoved)removeBackground();});
         const controls=make('div','aio-community-controls');
         const slider=(label,min,max,value)=>{
             const row=make('label','aio-community-slider'),text=make('span','',label),input=make('input','');input.type='range';input.min=min;input.max=max;input.value=value;
@@ -2789,11 +2851,11 @@
         const publish=button('Publish publicly'),cancel=button('Cancel');
         const notice=make('div','aio-hat-selected','Public upload · use an image you have permission to share.');
         const editButtons=make('div','aio-community-toolbar');editButtons.append(publish,cancel);
-        editor.append(name,file,preview,controls,notice,editButtons);
+        editor.append(name,file,backgroundTools,preview,controls,notice,editButtons);
         function draw(){
             const ctx=output.getContext('2d');ctx.clearRect(0,0,128,128);
             if(inputImage){
-                const w=inputImage.naturalWidth,h=inputImage.naturalHeight,k=128/Math.max(w,h)*Number(scale.value)/100;
+                const w=inputImage.naturalWidth||inputImage.width,h=inputImage.naturalHeight||inputImage.height,k=128/Math.max(w,h)*Number(scale.value)/100;
                 ctx.save();ctx.translate(64+Number(offsetX.value),64+Number(offsetY.value));ctx.rotate(Number(rotation.value)*Math.PI/180);
                 ctx.drawImage(inputImage,-w*k/2,-h*k/2,w*k,h*k);ctx.restore();
             }
@@ -2803,15 +2865,15 @@
             p.strokeStyle='#303638';p.lineWidth=3;p.fillStyle='#8baec8';
             p.beginPath();p.arc(64,64,39,0,Math.PI*2);p.fill();p.stroke();
             p.drawImage(output,0,0);
-            publish.disabled=!inputImage;
+            publish.disabled=!inputImage||publishing;updateBackgroundButtons();
         }
         draw();
         file.addEventListener('change',()=>{
-            const token=++loading,blob=file.files?.[0];inputImage=null;draw();
+            const token=++loading,blob=file.files?.[0];inputImage=null;sourceImage=null;backgroundRemoved=false;draw();
             if(!blob)return;
             if(!['image/png','image/webp'].includes(blob.type)||blob.size>2097152){status.textContent='Use PNG or WEBP up to 2 MB';return;}
             const img=new Image(),url=URL.createObjectURL(blob);
-            img.onload=()=>{URL.revokeObjectURL(url);if(token!==loading)return;if(img.naturalWidth>2048||img.naturalHeight>2048){status.textContent='Maximum input size: 2048px';return;}inputImage=img;status.textContent='';draw();};
+            img.onload=()=>{URL.revokeObjectURL(url);if(token!==loading)return;if(img.naturalWidth>2048||img.naturalHeight>2048){status.textContent='Maximum input size: 2048px';return;}sourceImage=inputImage=img;status.textContent='';draw();};
             img.onerror=()=>{URL.revokeObjectURL(url);if(token===loading)status.textContent='Could not open image';};img.src=url;
         });
         function render(){
@@ -2855,12 +2917,12 @@
             let transparent=0,visible=0;for(let i=3;i<rgba.length;i+=4){if(rgba[i]<20)transparent++;if(rgba[i]>100)visible++;}
             if(transparent<164||visible<164){status.textContent='Use a transparent image with a visible hat';return;}
             const png=output.toDataURL('image/png').split(',')[1];
-            publish.disabled=true;status.textContent='Publishing…';
+            publishing=true;publish.disabled=true;updateBackgroundButtons();status.textContent='Publishing…';
             try{
                 const base=await nxCommunityBase(),result=await nxCommunityFetch(base+'/skins',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label,hat,png})});
                 const meta=nxCommunityMeta(result);if(!meta||meta.hat!==hat)throw Error('Invalid publication');
                 nxCommunityCacheRecord(meta,png);editor.hidden=true;await refresh();status.textContent='Published';
-            }catch(e){status.textContent=e.message;}finally{publish.disabled=!inputImage;}
+            }catch(e){status.textContent=e.message;}finally{publishing=false;publish.disabled=!inputImage;updateBackgroundButtons();}
         });
         panel.append(heading,toolbar,editor,status,grid,pager);
         panel.open=()=>{panel.hidden=false;if(!opened){opened=true;refresh();}else render();};
@@ -3404,7 +3466,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.74',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.75',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
