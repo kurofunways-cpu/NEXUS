@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.92
+// @version      3.9.93
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -2358,11 +2358,66 @@
         const mapped=args.length===4?[x,y,size,size]:[...args.slice(0,4),x+args[0]*size/sourceW,y+args[1]*size/sourceH,args[2]*size/sourceW,args[3]*size/sourceH];
         return layout.reverse?{args:mapped}:nxCommunityWorldTurn(mapped,sourceW,sourceH);
     }
-    function nxCommunitySampleFit(id,args,w,h,now){
-        const old=nxCommunityFitSamples.get(id);if(old&&now-old.at<750)return;
-        const frame=nxCommunityFullFrame(args,w,h);if(!frame)return;
-        const base=Math.max(frame.w,frame.h);if(base<20||base>240)return;
-        nxCommunityFitSamples.set(id,{base,at:now});
+    // Sample the actual local body and native hat drawing geometry. Player
+    // body assets use bodyNN / NNbody names; don't capture enemies or scenery.
+    let nxCommunityBodySample=null,nxCommunityHatSample=null,nxCommunityFrame=0;
+    function nxCommunityBodyAsset(src){
+        return typeof src==='string'&&/(?:^|\/)(?:body[_-]?\d+|\d+[_-]?body)\.(?:png|webp|svg)(?:[?#].*)?$/i.test(src);
+    }
+    function nxCommunityDrawFrame(img,args,m){
+        const w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
+        const actual=args.length===2?[...args,w,h]:args;
+        const f=nxCommunityFullFrame(actual,w,h);
+        if(!f)return null;
+        const scale=Math.sqrt(Math.abs(m.a*m.d-m.b*m.c));
+        if(!Number.isFinite(scale)||scale<.05||scale>20)return null;
+        return {image:img,args:actual.slice(),frame:f,m:{a:m.a,b:m.b,c:m.c,d:m.d,e:m.e,f:m.f},scale,
+            x:m.a*f.cx+m.c*f.cy+m.e,y:m.b*f.cx+m.d*f.cy+m.f};
+    }
+    function nxCommunityRelativeBody(h,b){
+        const m=h.m,n=b.m,det=m.a*m.d-m.b*m.c;
+        if(!Number.isFinite(det)||Math.abs(det)<.00001)return null;
+        // Express the native body draw in the same left-facing coordinates
+        // used by the editor (half-turn from the native hat frame).
+        const ia=m.d/det,ib=-m.b/det,ic=-m.c/det,id=m.a/det;
+        const dx=n.e-h.x,dy=n.f-h.y;
+        const matrix=[-(ia*n.a+ic*n.b),-(ib*n.a+id*n.b),-(ia*n.c+ic*n.d),-(ib*n.c+id*n.d),-(ia*dx+ic*dy),-(ib*dx+id*dy)];
+        return matrix.every(Number.isFinite)?{image:b.image,args:b.args,matrix}:null;
+    }
+    function nxCommunityPairFit(){
+        const h=nxCommunityHatSample,b=nxCommunityBodySample;
+        if(!h||!b||h.life!==b.life||h.frameNo!==b.frameNo||Math.abs(h.at-b.at)>50||
+            Math.hypot(h.x-b.x,h.y-b.y)>Math.max(h.scale,b.scale)*85)return false;
+        const body=nxCommunityRelativeBody(h,b);if(!body)return false;
+        nxCommunityFitSamples.set(h.id,{base:Math.max(h.frame.w,h.frame.h),body,at:h.at,life:h.life});
+        return true;
+    }
+    function nxCommunityCaptureBody(ctx,img,args){
+        if(!alive||!ownPosition||!ownPosition.hat||!img||ctx.canvas?.id!=='game-canvas')return;
+        const now=performance.now(),hat=ownPosition.hat,session=ws&&hatSessions.get(ws),id=hat===(session?.winterId||14)?14:hat;
+        const old=nxCommunityFitSamples.get(id);
+        if(old?.body&&old.life===creatorLife&&now-old.at<600)return;
+        if(nxCommunityBodySample?.frameNo===nxCommunityFrame&&nxCommunityBodySample.life===creatorLife&&now-nxCommunityBodySample.at<50)return;
+        if(!nxCommunityBodyAsset(img.currentSrc||img.src||''))return;
+        const b=nxCommunityDrawFrame(img,args,ctx.getTransform());
+        if(!b||Math.max(b.frame.w,b.frame.h)<40||Math.max(b.frame.w,b.frame.h)>180)return;
+        const dx=b.x-ctx.canvas.width/2,dy=b.y-ctx.canvas.height/2;
+        if(Math.hypot(dx,dy)>b.scale*38)return;
+        // Reject nearby competing avatars rather than displaying another skin.
+        const x=dx/b.scale,y=dy/b.scale,d=Math.hypot(x,y);
+        if(playerDirections.some(p=>Math.hypot(p.x-ownPosition.x-x,p.y-ownPosition.y-y)<d+8))return;
+        nxCommunityBodySample={...b,at:now,frameNo:nxCommunityFrame,life:creatorLife};
+        nxCommunityPairFit();
+    }
+    function nxCommunitySampleFit(id,ctx,img,args,now){
+        const old=nxCommunityFitSamples.get(id);
+        if(old?.body&&old.life===creatorLife&&now-old.at<600)return;
+        const h=nxCommunityDrawFrame(img,args,ctx.getTransform());if(!h)return;
+        const base=Math.max(h.frame.w,h.frame.h);if(base<20||base>240)return;
+        nxCommunityHatSample={...h,id,at:now,frameNo:nxCommunityFrame,life:creatorLife};
+        if(!nxCommunityPairFit()&&(!old||old.life!==creatorLife||!old.body)){
+            nxCommunityFitSamples.set(id,{base,at:now,life:creatorLife});
+        }
     }
     function nxCommunityArtworkBounds(image){
         const w=image.naturalWidth||image.width,h=image.naturalHeight||image.height;
@@ -2550,7 +2605,7 @@
             const peers=cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1?nexusPeers:new Map();
             skinId=nxPeerSkinForWearer(id,wearer,myId,ownPosition,peers,now);
             if(wearer?.id===myId&&ownPosition?.hat===id){
-                nxCommunitySampleFit(id,dest,w,h,now);
+                nxCommunitySampleFit(id,ctx,img,args,now);
                 if(nxCommunityDraft?.hat===id)draft=nxCommunityDraft;
             }
         }
@@ -2754,7 +2809,7 @@
             if(!wearer){hatSkinUnmatched++;return null;}
             const peers=cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1?nexusPeers:new Map();
             skinId=skinForWearer(wearer,myId,playerDirections,peers,now,selectedWinterSkin().id,!!cfg.winterHatForOthers);
-            if(wearer.id===myId){nxCommunitySampleFit(14,dest,w,h,now);if(nxCommunityDraft?.hat===14)draft=nxCommunityDraft;}
+            if(wearer.id===myId){nxCommunitySampleFit(14,ctx,img,args,now);if(nxCommunityDraft?.hat===14)draft=nxCommunityDraft;}
         }
         if(skinId==='original'&&!draft)return null;
         const image=draft?.image||winterHatImage(skinId),iw=image?.naturalWidth||image?.width,ih=image?.naturalHeight||image?.height;
@@ -3052,25 +3107,27 @@
             }
             // Match the native hat's measured footprint when available.
             // Body diameter is a guide; live testing is the exact renderer.
-            const sample=nxCommunityFitSamples.get(Number(filter.value)),base=sample?sample.base:110;
+            const measured=nxCommunityFitSamples.get(Number(filter.value)),sample=measured?.life===creatorLife?measured:null,base=sample?sample.base:110;
             const size=base*layout.size/100,x=layout.x*base/128,y=layout.y*base/128;
             const zoom=Math.min(1.35,76/Math.max(58,Math.abs(x)+size/2,Math.abs(y)+size/2));
             const p=preview.getContext('2d');p.clearRect(0,0,176,176);
             p.fillStyle='#77905a';p.fillRect(0,0,176,176);
             p.save();p.translate(88,88);p.rotate(Number(previewAngle.value)*Math.PI/180);p.scale(zoom,zoom);
             p.strokeStyle='#303638';p.lineWidth=3;p.fillStyle='#8baec8';
-            p.beginPath();p.arc(0,0,35,0,Math.PI*2);p.fill();p.stroke();
+            // Fallback only when a live body sprite has not been identified.
+            if(!sample?.body){p.beginPath();p.arc(0,0,35,0,Math.PI*2);p.fill();p.stroke();}
             p.fillStyle='#ac8055';p.fillRect(-65,23,48,8);p.strokeRect(-65,23,48,8);
             p.fillStyle='#aeb8bf';p.fillRect(-73,12,16,30);p.strokeRect(-73,12,16,30);
             p.fillStyle='#8baec8';
             for(const hy of [-25,25]){p.beginPath();p.arc(-28,hy,9,0,Math.PI*2);p.fill();p.stroke();}
+            if(sample?.body){p.save();p.transform(...sample.body.matrix);p.drawImage(sample.body.image,...sample.body.args);p.restore();}
             p.save();p.translate(layout.reverse?-x:x,layout.reverse?-y:y);
             if(layout.reverse)p.rotate(Math.PI);
             p.drawImage(output,-size/2,-size/2,size,size);p.restore();
             p.fillStyle='#fff';p.strokeStyle='#303638';p.lineWidth=2;
             p.beginPath();p.moveTo(-54,0);p.lineTo(-45,-6);p.lineTo(-45,6);p.closePath();p.fill();p.stroke();
             p.restore();
-            fitInfo.textContent='Size '+layout.size+'% · '+(sample?'Native hat footprint measured':'Estimated preview — test in game for exact fit');
+            fitInfo.textContent='Size '+layout.size+'% · '+(sample?.body?'Live player body and hat measured':sample?'Hat measured; body estimated — equip the hat and return to editor':'Estimated preview — equip the hat in game first');
             if(testing&&inputImage)nxCommunityDraft={hat:Number(filter.value),image:output,layout};
             test.disabled=!inputImage||publishing;publish.disabled=!inputImage||publishing;updateBackgroundButtons();
         }
@@ -3157,7 +3214,7 @@
         }
         filter.addEventListener('change',()=>{stopTest();page=0;render();draw();});
         reload.addEventListener('click',refresh);prev.addEventListener('click',()=>{page--;render();});next.addEventListener('click',()=>{page++;render();});
-        openUpload.addEventListener('click',()=>{editor.hidden=!editor.hidden;});
+        openUpload.addEventListener('click',()=>{editor.hidden=!editor.hidden;if(!editor.hidden)draw();});
         cancel.addEventListener('click',()=>{stopTest();editor.hidden=true;});
         publish.addEventListener('click',async()=>{
             if(publish.disabled||!inputImage)return;
@@ -3176,7 +3233,7 @@
             }catch(e){status.textContent=e.message;}finally{publishing=false;publish.disabled=!inputImage;updateBackgroundButtons();}
         });
         panel.append(heading,toolbar,editor,status,grid,pager);
-        panel.open=()=>{panel.hidden=false;if(!opened){opened=true;refresh();}else render();};
+        panel.open=()=>{panel.hidden=false;if(!opened){opened=true;refresh();}else render();if(!editor.hidden)draw();};
         return panel;
     }
 
@@ -3371,7 +3428,7 @@
             return result;
         };
         if(orig.clearRect)proto.clearRect=function(...args){
-            const c=this.canvas;if(smallSource(c)){
+            const c=this.canvas;if(c?.id==='game-canvas')nxCommunityFrame++;if(smallSource(c)){
                 const [x,y,w,h]=args;
                 if(x<=0&&y<=0&&x+w>=c.width&&y+h>=c.height)spriteRecords.delete(c);else markSprite(this);
             }
@@ -3641,6 +3698,7 @@
                     if(p&&p.height<=this.canvas.height*.16&&ownStealthNameAt(nick,nick,p.x,p.y,this.canvas.width,this.canvas.height))return;
                 }
             }
+            if(this.canvas?.id==='game-canvas')nxCommunityCaptureBody(this,img,args);
             const cosmetic=winterHatDraw(this,img,args)||nxHatDraw(this,img,args);
             if(cosmetic){
                 hatSkinDraws++;

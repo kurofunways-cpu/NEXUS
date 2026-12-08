@@ -98,7 +98,7 @@ async function skinCatalogRequest(req,env,storage){
     const existing=index.find(x=>x.id===id);if(existing)return {status:200,data:existing};
     if(index.length>=MAX_SKINS)return {status:507,data:{error:'Community store full'}};
     let rate=await tx.get('skins:rate');if(!rate||rate.day!==day)rate={day,total:0,actors:{}};
-    if(rate.total>=100||(rate.actors[actor]||0)>=4)return {status:429,data:{error:'Daily upload limit'}};
+    if(rate.total>=100||(rate.actors[actor]||0)>=100)return {status:429,data:{error:'Daily upload limit'}};
     rate.total++;rate.actors[actor]=(rate.actors[actor]||0)+1;
     await tx.put('skin:'+id,{...item,png});
     await tx.put('skins:index',[item,...index]);
