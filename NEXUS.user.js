@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.58
+// @version      3.9.59
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1480,7 +1480,256 @@
             line('M24 111 Q33 88 47 83','#cec5a1',2),true));
         return a;
     }
-    const nxHatCatalog=new Map([[1,nxBushArtwork()],[14,[]]]);
+
+    // Spike Gear: original, separately composed illustrations. The shared
+    // helpers only serialize drawing primitives; each concept has its own art.
+    function nxSpikeArtwork(){
+        const ink='#293039';
+        const p=(d,f,stroke=ink,w=4.5)=>'<path d="'+d+'" fill="'+f+'" stroke="'+stroke+'" stroke-width="'+w+'" stroke-linecap="round" stroke-linejoin="round"/>';
+        const l=(d,c=ink,w=2.8)=>p(d,'none',c,w);
+        const e=(x,y,rx,ry,f,stroke=ink,w=4)=>'<ellipse cx="'+x+'" cy="'+y+'" rx="'+rx+'" ry="'+ry+'" fill="'+f+'" stroke="'+stroke+'" stroke-width="'+w+'"/>';
+        const c=(x,y,r,f,stroke=ink,w=4)=>e(x,y,r,r,f,stroke,w);
+        const g=(body,t)=>'<g transform="'+t+'">'+body+'</g>';
+        const poly=(points,f,stroke=ink,w=4)=>'<polygon points="'+points+'" fill="'+f+'" stroke="'+stroke+'" stroke-width="'+w+'" stroke-linejoin="round"/>';
+        const grad=(id,stops,radial=false)=>'<defs><'+(radial?'radialGradient':'linearGradient')+' id="'+id+'" '+(radial?'cx=".32" cy=".24" r=".88"':'x1="0" y1="0" x2="1" y2="1"')+'>'+stops.map(([o,color])=>'<stop offset="'+o+'" stop-color="'+color+'"/>').join('')+'</'+(radial?'radialGradient':'linearGradient')+'></defs>';
+        const pin=(x,y,fill='#dce5e9')=>c(x,y,3.8,fill,'#39434a',1.6)+c(x-1,y-1,1,'#fff','none',0);
+        const facet=(x,y,h,w,col,light,dark,angle=0)=>g(poly('0 '+(-h)+' '+w+' -9 0 15 '+(-w)+' -9',col)+poly('0 '+(-h)+' 0 15 '+(-w)+' -9',light,'none',0)+poly('0 '+(-h)+' '+w+' -9 0 15',dark,'none',0)+l('M0 '+(-h)+' V15',col,1.8),'translate('+x+' '+y+') rotate('+angle+')');
+        const a=[];
+        const make=(key,label,body,realistic=false)=>{
+            const svg='<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 200 200"><g transform="rotate(-90 100 100)" stroke-linejoin="round" stroke-linecap="round">'+body+'</g></svg>';
+            a.push({id:'spike-'+key,label,src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg),realistic});
+        };
+        // 1. Dragon skull with branching horns and a recessed jaw.
+        make('dragon-skull','Drake Skull',
+            p('M48 77 Q14 53 24 16 Q37 35 66 44 L80 60 M152 77 Q186 53 176 16 Q163 35 134 44 L120 60Z','#bd9872')+
+            p('M56 59 L76 32 L100 43 L124 32 L144 59 L165 86 L150 133 L130 151 L118 178 L82 178 L70 151 L50 133 L35 86Z','#e7d4ac')+
+            p('M44 85 L79 72 L91 100 L75 121 L51 110Z','#4a4442')+p('M156 85 L121 72 L109 100 L125 121 L149 110Z','#4a4442')+
+            p('M100 78 L85 116 L100 128 L115 116Z','#a58669')+p('M74 139 L126 139 L117 163 L108 152 L100 166 L92 152 L83 163Z','#53443c')+
+            l('M74 50 L88 66 M126 50 L112 66 M51 132 L67 143 M149 132 L133 143','#9d8269',3)+
+            c(68,94,5,'#e88954','none',0)+c(132,94,5,'#e88954','none',0));
+        // 2. Open circular saw, alternating bevels and a recessed hub.
+        let saw='';
+        for(let i=0;i<13;i++){const t=i*2*Math.PI/13,r=83;
+            saw+=g(p('M-10 -69 L-13 -87 L14 -72 L7 -59Z',i%2?'#b9c9cf':'#869da9')+l('M-10 -83 L7 -73','#e6f4f4',2),'translate(100 100) rotate('+i*360/13+')');}
+        make('saw','Razor Disc',saw+
+            c(100,100,69,'#8ba0ad')+c(100,100,53,'#344653')+c(100,100,43,'#5d7687')+
+            [0,90,180,270].map(t=>g(p('M-12 -52 L12 -52 L8 -26 L-8 -26Z','#a3bbc4')+pin(0,-39),'translate(100 100) rotate('+t+')')).join('')+
+            c(100,100,17,'#d0e0e2')+c(100,100,7,'#40535b')+l('M52 67 Q76 40 104 42','#e2f1f0',3));
+        // 3. A thorned rose; individually curled petals.
+        make('rose','Crimson Thorn',
+            p('M34 151 Q5 105 27 70 Q59 104 75 119 M166 151 Q195 105 173 70 Q141 104 125 119','#426a4e')+
+            p('M23 110 L9 89 L35 96 M177 110 L191 89 L165 96 M43 136 L22 132 L35 158 M157 136 L178 132 L165 158','#a9bd83')+
+            p('M100 174 Q45 158 54 119 Q14 95 39 61 Q48 35 83 44 Q105 12 135 38 Q169 41 170 76 Q193 112 149 134 Q148 165 100 174Z','#a83c58')+
+            p('M53 72 Q64 43 95 63 Q123 34 150 61 Q168 90 132 108 Q114 142 82 128 Q49 126 53 72Z','#da6177')+
+            p('M70 87 Q80 57 112 72 Q148 75 134 105 Q109 125 89 105 Q72 101 70 87Z','#ed8e98')+
+            p('M89 87 Q110 68 123 90 Q119 113 99 104Z','#84324d')+l('M60 133 Q96 155 140 126','#772d42',3)+l('M76 78 Q86 65 99 68','#ffd2c9',3));
+        // 4. Frost crown with individually faceted icicles.
+        make('frost','Glacier Crown',
+            p('M29 142 L17 103 L50 107 L44 46 L79 72 L100 13 L121 72 L156 46 L150 107 L183 103 L171 142 L156 172 L44 172Z','#4b8aa9')+
+            facet(42,130,67,16,'#7dbcd9','#d9faff','#5796b6',-29)+facet(75,128,100,19,'#95d4e4','#efffff','#5cabc8',-12)+facet(100,130,118,22,'#8bcce5','#f2ffff','#4e97bf')+
+            facet(125,128,100,19,'#95d4e4','#efffff','#5cabc8',12)+facet(158,130,67,16,'#7dbcd9','#d9faff','#5796b6',29)+
+            p('M32 137 Q100 157 168 137 L163 164 Q100 185 37 164Z','#648baf')+
+            p('M100 137 L114 151 L100 165 L86 151Z','#eefbff')+l('M44 152 Q64 157 78 157 M122 157 Q136 157 156 152','#c8ebf3',2));
+        // 5. Sea urchin, radial needles and textured purple shell.
+        let needles='';
+        for(let i=0;i<22;i++){const len=78+(i*13)%14,base=35+i%3*3;
+            needles+=g(p('M-5 '+(-base)+' L0 '+(-len)+' L5 '+(-base+3)+'Z',i%3===0?'#dca4db':i%3===1?'#7357a3':'#9d75c2','#4b3568',1.8),'translate(100 100) rotate('+i*360/22+')');}
+        make('urchin','Abyssal Urchin',needles+c(100,100,51,'#694887')+c(94,94,38,'#9672b6','none',0)+
+            Array.from({length:18},(_,i)=>{const t=i*2.39996,r=Math.sqrt(i/17)*41;return c(100+Math.cos(t)*r,100+Math.sin(t)*r,3+i%3,'#c8a4d5','#684784',1.3);}).join('')+
+            c(100,100,13,'#c0a0ca')+p('M94 92 L106 92 L110 105 L100 112 L90 105Z','#4e365c'));
+        // 6. Scorpion, asymmetrical raised tail and pincers.
+        make('scorpion','Sand Scorpion',
+            p('M118 73 Q164 76 175 43 Q181 24 161 17 L148 29 Q166 32 158 46 Q150 58 122 48Z','#b07b4f')+
+            p('M157 22 L165 8 L183 16 L174 36Z','#8a513c')+
+            [[40,100,19,82],[40,122,15,115],[50,145,26,162],[149,100,179,82],[149,122,184,116],[143,143,171,166]].map(([x,y,u,v])=>l('M'+x+' '+y+' L'+u+' '+v,'#79543f',8)).join('')+
+            e(100,112,54,57,'#ba8a57')+
+            [74,94,114,134].map(y=>p('M53 '+y+' Q100 '+(y+19)+' 147 '+y+' L141 '+(y+17)+' Q100 '+(y+33)+' 59 '+(y+17)+'Z','#d4a36a','#79543f',2.4)).join('')+
+            p('M64 77 Q28 47 17 61 L15 88 L34 100 L48 78 L63 96Z','#d8a16b')+
+            p('M136 77 Q172 47 183 61 L185 88 L166 100 L152 78 L137 96Z','#d8a16b')+
+            c(87,82,5,'#342b29','none',0)+c(113,82,5,'#342b29','none',0));
+        // 7. A single horned rhinoceros beetle.
+        make('rhino-beetle','Titan Beetle',
+            p('M78 64 Q69 37 88 22 L101 9 L114 23 L104 38 L124 63Z','#41484d')+
+            p('M73 56 L52 29 L43 36 L58 74 M127 56 L148 29 L157 36 L142 74','#788277')+
+            [[48,73,18,59],[36,106,11,101],[48,137,19,156],[152,73,182,59],[164,106,189,101],[152,137,181,156]].map(([x,y,u,v])=>l('M'+x+' '+y+' L'+u+' '+v,'#353f3c',9)).join('')+
+            e(100,70,43,33,'#48574f')+e(100,121,63,60,'#2c685c')+
+            p('M100 63 Q39 79 42 129 Q47 164 94 181 L100 110Z','#55917d')+
+            p('M100 63 Q161 79 158 129 Q153 164 106 181 L100 110Z','#3c756b')+
+            l('M100 66 V178','#233d3a',5)+l('M53 104 Q66 78 86 76','#9bcdb1',4)+l('M136 105 Q147 130 134 150','#70a897',2.5));
+        // 8. Volcano with lava fissures, a crater and sparks.
+        make('volcano','Molten Caldera',
+            p('M23 155 L40 123 L48 89 L73 74 L84 43 L115 43 L133 73 L152 90 L164 127 L177 155 Q100 189 23 155Z','#54454a')+
+            e(100,47,24,13,'#ef7842','#714447',3.5)+e(100,47,15,6,'#ffd57b','none',0)+
+            p('M83 47 L73 86 L88 97 L65 126 L69 140 L51 158 L78 145 L80 124 L103 102 L99 81 L112 48Z','#f0a04e','#6b4847',2)+
+            p('M113 53 L116 87 L141 105 L129 121 L147 156 L155 151 L143 119 L153 103 L130 83Z','#dc6144','none',0)+
+            l('M83 57 L81 85 L94 96 L74 124','#ffe294',4)+l('M31 154 L57 161 M93 168 L117 165 M153 158 L168 153','#827077',3)+
+            p('M61 38 L53 15 L70 28Z','#ef9c54','#c46242',2)+p('M121 26 L136 8 L135 31Z','#ffc56b','#d66d43',2)+c(146,46,5,'#faad57','none',0));
+        // 9. Samurai kabuto, crescent crest, articulated neck guard.
+        make('kabuto','Crimson Kabuto',
+            p('M31 86 Q31 34 100 35 Q169 34 169 86 L161 137 L39 137Z','#454650')+
+            p('M100 52 Q65 62 25 26 Q45 71 80 81 L100 75 L120 81 Q155 71 175 26 Q135 62 100 52Z','#e4b259','#785435',3.5)+
+            p('M100 25 L112 46 L100 64 L88 46Z','#f5d384')+
+            [0,1,2].map(i=>p('M29 '+(105+i*19)+' Q100 '+(120+i*19)+' 171 '+(105+i*19)+' L164 '+(124+i*19)+' Q100 '+(143+i*19)+' 36 '+(124+i*19)+'Z',i%2?'#6d3843':'#b14b4f')).join('')+
+            p('M59 96 L141 96 L145 129 L125 153 L75 153 L55 129Z','#313b42')+
+            l('M68 113 L88 116 M112 116 L132 113','#e5b763',4)+l('M88 138 H112','#b6c1bd',4)+pin(100,80,'#ebc16b'));
+        // 10. Cursed lantern with an ornate wrought-iron cage.
+        make('lantern','Witchfire Lantern',
+            p('M75 35 L79 19 Q100 6 121 19 L125 35Z','#55516b')+
+            p('M45 62 L29 37 L65 48 L100 25 L135 48 L171 37 L155 62Z','#645c79')+
+            p('M46 66 L154 66 L165 147 L140 174 L60 174 L35 147Z','#354350')+
+            p('M61 78 L139 78 L150 145 L130 158 L70 158 L50 145Z','#506e60')+
+            p('M100 149 Q63 129 82 102 Q83 124 98 118 Q118 95 105 81 Q145 107 126 137 Q117 151 100 149Z','#95e9b3','#3d8b73',2.5)+
+            p('M100 144 Q86 128 103 110 Q118 126 100 144Z','#f1ffce','none',0)+
+            l('M59 75 L72 162 M141 75 L128 162 M100 70 V166','#322f45',6)+
+            p('M38 151 L65 164 L135 164 L162 151 L151 178 L49 178Z','#69617a')+pin(100,62,'#d3b6ed'));
+        // 11. Barbed thorn vine arranged in an irregular spiral.
+        let vineThorns='';
+        for(const [x,y,t] of [[43,48,-55],[84,29,-5],[141,37,48],[169,80,85],[165,133,130],[123,170,170],[68,164,215],[30,122,260],[37,83,290],[86,122,130],[129,89,55]]){
+            vineThorns+=g(p('M-10 5 Q-11 -7 0 -29 Q12 -10 8 6Z','#b7c58c','#466344',2.5)+l('M0 -22 L1 -2','#e1e4af',1.6),'translate('+x+' '+y+') rotate('+t+')');}
+        make('thorn-vine','Briar Spiral',
+            p('M99 175 C29 182 6 103 35 57 C65 7 147 12 169 65 C195 127 143 163 99 143 C62 128 63 77 104 72 C133 69 147 101 123 116 C107 125 91 113 95 100','none','#344c3b',21)+
+            l('M99 175 C29 182 6 103 35 57 C65 7 147 12 169 65 C195 127 143 163 99 143 C62 128 63 77 104 72 C133 69 147 101 123 116 C107 125 91 113 95 100','#699060',13)+vineThorns+
+            l('M41 63 Q63 35 91 32 M151 124 Q165 106 159 88','#a1b77a',3));
+        // 12. Mechanical spider, eight jointed arms and amber sensor.
+        let legs='';
+        for(const [x,y,ux,uy,vx,vy] of [[63,66,34,41,12,53],[51,88,24,75,8,88],[51,112,24,125,8,112],[63,134,34,159,12,147],[137,66,166,41,188,53],[149,88,176,75,192,88],[149,112,176,125,192,112],[137,134,166,159,188,147]]){
+            legs+=l('M'+x+' '+y+' L'+ux+' '+uy+' L'+vx+' '+vy,'#343c4b',11)+l('M'+x+' '+y+' L'+ux+' '+uy,'#94a9bb',5)+pin(ux,uy,'#e5b968')+
+                poly(vx+','+vy+' '+(vx+(vx<100?13:-13))+','+(vy-8)+' '+(vx+(vx<100?8:-8))+','+(vy+8),'#a6bac6','#343c4b',2);
+        }
+        make('mech-spider','Arachne Unit',legs+
+            p('M100 32 L141 57 L154 105 L135 150 L100 174 L65 150 L46 105 L59 57Z','#627a91')+
+            p('M100 44 L127 64 L138 107 L117 145 L83 145 L62 107 L73 64Z','#3c5267')+
+            p('M68 85 L132 85 L139 106 L126 121 L74 121 L61 106Z','#232f41')+
+            e(100,103,23,11,'#ebaa56','#6b4c3b',2)+e(94,100,10,3.5,'#fff4c4','none',0)+
+            l('M79 55 L91 74 M121 55 L109 74','#bed5df',3)+pin(100,153,'#d8dee8'));
+        // 13. Deep-sea angler fish with lure and triangular teeth.
+        make('angler','Abyss Angler',
+            p('M40 107 L10 82 L13 135 L43 124 M150 80 L177 51 L168 97 M153 125 L182 145 L164 117','#537887')+
+            p('M44 54 Q100 26 148 63 Q184 86 169 138 Q145 180 89 174 Q35 172 28 125 Q12 84 44 54Z','#477181')+
+            p('M45 109 Q81 78 153 94 Q168 129 135 153 Q86 176 45 147Z','#263a49')+
+            [[55,108],[75,99],[96,95],[117,94],[137,98]].map(([x,y])=>p('M'+(x-7)+' '+y+' h14 l-7 18Z','#e8e4c6','#62717a',1.7)).join('')+
+            [[64,148],[87,155],[110,153],[133,143]].map(([x,y])=>p('M'+(x-7)+' '+y+' h14 l-7 -16Z','#e8e4c6','#62717a',1.7)).join('')+
+            l('M93 48 Q74 6 121 13 Q142 16 145 38','#446477',5)+c(145,38,12,'#b1e6b1','#4d8c83',2.5)+c(142,35,5,'#e8ffde','none',0)+
+            c(58,79,15,'#afdbbf')+c(62,81,6,'#273b48','none',0)+l('M130 67 L146 80','#8fb6bd',3));
+        // 14. Celestial comet, streaked asymmetric fire and rock.
+        make('comet','Comet Breaker',
+            p('M42 139 Q12 115 24 77 L8 48 L59 66 L45 14 L92 42 L123 10 L135 44 L179 29 L162 78 Q196 133 156 163 Q97 193 42 139Z','#d16c52')+
+            p('M45 126 Q24 92 59 83 L48 44 L91 70 L117 32 L126 67 L165 52 L145 87 Q177 124 148 151 Q98 179 45 126Z','#f6a253')+
+            p('M62 88 L99 66 L138 86 L157 126 L133 160 L86 169 L48 141 L45 110Z','#65566c')+
+            poly('62,88 99,66 107,114 45,110','#96849a','none',0)+poly('107,114 138,86 157,126 133,160','#4d435b','none',0)+
+            poly('45,110 107,114 86,169 48,141','#79677c','none',0)+
+            l('M100 72 L107 114 L84 139 M107 114 L142 108 L153 126','#f4ac6c',4)+l('M70 91 L90 79','#c7b1b8',3));
+        // 15. A spiked tortoise shell with overlapping polygonal plates.
+        const shellTile=(x,y,t)=>g(poly('0,-24 22,-11 22,11 0,24 -22,11 -22,-11','#658a63','#3c594c',3)+poly('0,-18 9,-3 0,11 -9,-3','#c1cc87','#5b7955',2)+l('M0 -17 L0 10','#e3e1a3',1.4),'translate('+x+' '+y+') rotate('+t+')');
+        make('turtle','Ironback Tortoise',
+            p('M39 54 L24 36 L43 24 L64 52 M161 54 L176 36 L157 24 L136 52 M37 144 L19 164 L39 176 L62 151 M163 144 L181 164 L161 176 L138 151','#687f62')+
+            p('M20 105 L13 77 L40 84 M180 105 L187 77 L160 84 M100 175 L88 191 L112 185Z','#afbd82')+
+            e(100,102,76,73,'#476b55')+
+            [[100,55,0],[61,83,-12],[139,83,12],[100,103,0],[61,130,12],[139,130,-12],[100,151,0]].map(v=>shellTile(...v)).join('')+
+            p('M76 38 Q79 13 100 11 Q121 13 124 38 L113 48 L87 48Z','#85a276')+c(90,28,3.5,ink,'none',0)+c(110,28,3.5,ink,'none',0)+
+            l('M39 113 Q47 151 78 166 M122 166 Q153 151 161 113','#9fae7d',3));
+        // 16. Stained-glass cathedral shards and leaded panes.
+        make('cathedral','Cathedral Glass',
+            p('M21 161 L21 85 L43 54 L59 85 L59 46 L100 10 L141 46 L141 85 L157 54 L179 85 L179 161 L149 181 L51 181Z','#495267')+
+            poly('100,22 132,56 100,81 68,56','#8dc5db','#39485c',3)+poly('68,56 100,81 70,118 62,86','#b77ebb','#39485c',3)+
+            poly('132,56 100,81 130,118 138,86','#e5b16b','#39485c',3)+poly('100,81 130,118 100,153 70,118','#6facc6','#39485c',3)+
+            poly('43,65 57,93 43,133 28,107','#d38d97','#39485c',3)+poly('157,65 143,93 157,133 172,107','#91c9a4','#39485c',3)+
+            poly('43,133 60,114 75,164 52,170','#e1c47b','#39485c',3)+poly('157,133 140,114 125,164 148,170','#b895d3','#39485c',3)+
+            c(100,119,15,'#f3d9a8','#485467',3)+p('M100 108 L103 116 L112 119 L103 122 L100 130 L97 122 L88 119 L97 116Z','#fff1d2','none',0)+l('M100 32 L85 49 M35 105 L42 84','#eff9e8',2.5));
+        // 17. Lightning coil, split arcs and toroidal copper windings.
+        let coil='';
+        for(let i=0;i<12;i++)coil+=g(p('M-8 -64 Q0 -70 8 -64 L8 -42 Q0 -38 -8 -42Z','#c78c66','#644d47',2)+l('M-5 -62 V-45','#f4c18a',2),'translate(100 100) rotate('+i*30+')');
+        make('coil','Storm Reactor',
+            p('M35 104 L13 81 L39 73 L29 39 L65 51 L76 12 L97 40 L125 10 L130 47 L170 31 L156 69 L188 82 L165 104Z','#8fc7e1','#477a9f',2.5)+
+            c(100,100,70,'#4e6074')+coil+c(100,100,39,'#30465c')+
+            p('M107 64 L78 104 L97 104 L89 136 L126 91 L105 91Z','#ecfaff','#79b6dd',3)+
+            l('M29 116 L13 133 L35 140 L25 157 M171 116 L187 133 L165 140 L175 157','#a9eaff',4)+pin(100,169,'#eac88d'));
+        // 18. An armored crab, pincers with uneven teeth.
+        make('crab','Ember Crab',
+            [[46,99,15,81],[41,124,11,126],[55,151,28,172],[154,99,185,81],[159,124,189,126],[145,151,172,172]].map(([x,y,u,v])=>l('M'+x+' '+y+' L'+u+' '+v,'#8b4e45',10)).join('')+
+            p('M61 79 Q26 73 18 42 Q19 21 41 19 L54 43 L41 56 L66 56 L74 74Z','#d78263')+
+            p('M139 79 Q174 73 182 42 Q181 21 159 19 L146 43 L159 56 L134 56 L126 74Z','#d78263')+
+            p('M32 96 Q47 57 100 54 Q153 57 168 96 L174 131 Q159 171 100 179 Q41 171 26 131Z','#b7564e')+
+            p('M43 103 Q67 74 100 75 Q133 74 157 103 L141 147 Q100 162 59 147Z','#e38d69')+
+            [[46,94],[77,78],[123,78],[154,94]].map(([x,y])=>p('M'+(x-8)+' '+y+' L'+x+' '+(y-14)+' L'+(x+8)+' '+y+'Z','#f5c090','#8d5148',2)).join('')+
+            e(82,119,10,13,'#f5d4a0')+e(118,119,10,13,'#f5d4a0')+c(82,120,4,ink,'none',0)+c(118,120,4,ink,'none',0)+l('M89 145 Q100 150 111 145','#6b413b',3));
+        // 19. Black knight, crest and cross-shaped visor.
+        make('knight','Obsidian Paladin',
+            p('M32 82 L20 30 L57 57 L71 36 L100 25 L129 36 L143 57 L180 30 L168 82 L171 131 L143 173 L57 173 L29 131Z','#424754')+
+            p('M100 22 L83 4 L117 4Z','#b85960')+
+            p('M44 84 L100 63 L156 84 L153 140 L131 162 L69 162 L47 140Z','#737c8c')+
+            p('M54 97 L146 97 L141 112 L112 112 L112 149 L88 149 L88 112 L59 112Z','#242b39')+
+            l('M63 103 H137','#b37e88',3)+l('M100 73 V94 M53 133 L69 151 M147 133 L131 151','#bfc9cf',3)+
+            p('M37 78 L62 65 L57 85 L37 95 M163 78 L138 65 L143 85 L163 95','#a9a9b5')+pin(100,157,'#c3a97b'));
+        // 20. Shattered porcelain mask, fragmented outline and gilded repair.
+        make('kintsugi','Shattered Oni',
+            p('M33 78 L24 18 L66 52 L87 42 L100 18 L112 43 L134 51 L176 18 L165 78 L181 112 L162 148 L140 157 L121 180 L101 169 L80 180 L60 157 L38 148 L19 112Z','#efe2cc','#52495a',4.5)+
+            p('M40 95 L80 76 L92 103 L77 119 L47 111Z','#4e3b51')+p('M160 95 L120 76 L108 103 L123 119 L153 111Z','#4e3b51')+
+            l('M49 103 L76 98 M124 98 L151 103','#d45f75',4)+
+            p('M100 86 L86 120 L100 133 L114 120Z','#c9ada4')+
+            p('M67 143 Q100 132 133 143 L121 160 L79 160Z','#554153')+
+            p('M75 143 L84 158 L92 143 M108 143 L116 158 L125 143','#f8edda','#665163',1.8)+
+            l('M33 57 L54 75 L43 92 L59 123 L49 147 M124 47 L117 69 L139 81 L135 122 L151 141 M100 18 L96 55 L111 68','#bf914b',3.4)+l('M65 61 L81 56 M140 62 L126 56','#fff8ec',3));
+        // 21. Material study: steel helmet, forged conical studs, rivets, scratches.
+        const steelStud=(x,y,angle,len)=>g(p('M-10 0 L0 '+(-len)+' L10 0Z','url(#steel)','#4e5864',1.7)+l('M0 '+(-len+4)+' L-5 -2','#e3e9ee',1.1)+e(0,0,12,5,'#87919c','#414b55',1.5),'translate('+x+' '+y+') rotate('+angle+')');
+        let scratches='';
+        for(let i=0;i<35;i++){const x=46+(i*37)%109,y=53+(i*19)%106;scratches+=l('M'+x+' '+y+' l'+(4+i%9)+' '+(-1-i%4),i%2?'#dbe1e3':'#65707b',.65);}
+        make('steel-real','Realistic · Forged Steel Helm',
+            grad('steel',[[0,'#e1e5e8'],[.25,'#a8b0b7'],[.48,'#68747e'],[.64,'#bac2c8'],[1,'#505d68']])+grad('dome',[[0,'#dce1e2'],[.37,'#a4aeb5'],[1,'#4a5661']],true)+
+            steelStud(42,83,-48,42)+steelStud(158,83,48,42)+steelStud(67,50,-23,34)+steelStud(133,50,23,34)+steelStud(100,42,0,35)+
+            p('M27 109 Q27 45 100 39 Q173 45 173 109 L164 151 Q100 185 36 151Z','url(#dome)','#414a54',2.8)+
+            scratches+l('M100 41 V157','#697782',2)+l('M101 43 V156','#c6cfd3',1.2)+
+            p('M29 126 Q100 149 171 126 L166 155 Q100 180 34 155Z','url(#steel)','#404b55',2.1)+
+            [45,68,100,132,155].map((x,i)=>pin(x,148+(i===2?10:4),'#cdd3d5')).join('')+l('M44 80 Q57 57 77 54','#e7ecec',2.2),true);
+        // 22. Natural black obsidian, sharp conchoidal fracture faces.
+        let obsidian='';
+        const stones=[[47,116,76,19,-34],[74,115,98,20,-16],[102,121,113,26,4],[131,127,81,21,24],[155,132,63,16,42]];
+        for(const [x,y,h,w,t] of stones){
+            obsidian+=g(p('M0 '+(-h)+' L'+w+' -18 L'+Math.round(w*.7)+' 21 L-'+Math.round(w*.65)+' 27 L-'+w+' -13Z','url(#obsidian)','#22242b',1.7)+
+                p('M0 '+(-h)+' L-5 -24 L-'+w+' -13 L-'+Math.round(w*.65)+' 27Z','#59616e','none',0)+p('M-5 -24 L'+w+' -18 L'+Math.round(w*.7)+' 21 L0 4Z','#272d39','none',0)+
+                l('M-5 -24 Q4 -12 0 4 Q-4 14 -14 18','#8995a0',1)+l('M0 '+(-h+5)+' L-6 -28','#bac4ca',1.1),'translate('+x+' '+y+') rotate('+t+')');
+        }
+        make('obsidian-real','Realistic · Knapped Obsidian',
+            grad('obsidian',[[0,'#9b9ba4'],[.28,'#4e515d'],[.58,'#292d38'],[1,'#171a22']])+obsidian+
+            p('M36 144 L63 139 L86 149 L118 140 L144 145 L166 137 L159 165 L132 177 L68 173 L42 162Z','#303641','#242833',2.5)+
+            l('M47 151 L70 160 L95 155 M110 158 L139 153 L157 145','#727a86',1.7),true);
+        // 23. Natural horn-and-bone headpiece; fine ivory growth lines.
+        const horn=(flip)=>g(p('M65 79 Q26 74 20 39 Q17 17 35 9 Q30 34 52 47 Q68 51 77 66Z','url(#ivory)','#8a7965',2)+
+            [0,1,2,3,4,5].map(i=>l('M'+(27+i*5)+' '+(26+i*7)+' q9 6 15 1','#ac9678',1.2)).join('')+
+            l('M28 17 Q22 40 42 54','#f4ead1',1.6),flip?'translate(200 0) scale(-1 1)':'translate(0 0)');
+        make('bone-real','Realistic · Carved Horn and Bone',
+            grad('ivory',[[0,'#f5ebd6'],[.35,'#d5c2a1'],[.75,'#ad9878'],[1,'#8e775f']],true)+horn(false)+horn(true)+
+            p('M54 58 L80 43 L120 43 L146 58 L166 93 L156 129 L128 146 L119 174 L81 174 L72 146 L44 129 L34 93Z','url(#ivory)','#89745e',2.3)+
+            p('M48 91 Q68 72 87 90 L85 112 L68 123 L50 111Z','#6e6051','#8a775f',2)+p('M152 91 Q132 72 113 90 L115 112 L132 123 L150 111Z','#6e6051','#8a775f',2)+
+            p('M100 88 L87 124 L100 134 L113 124Z','#ad977a','#8e7a63',1.4)+
+            Array.from({length:7},(_,i)=>p('M'+(78+i*6)+' 145 l4 1 1 17 -6 -1Z','#d5c2a1','#9a8265',1)).join('')+
+            l('M79 49 L75 69 L84 78 M133 57 L124 73 L128 86 M47 123 L66 136 M154 123 L134 136','#aa987c',1.35)+l('M63 68 Q75 58 88 57','#f5e7cc',2),true);
+        // 24. A genuine looking spiny shell; calcium ridges and muted color.
+        let shellSpines='';
+        for(const [t,len] of [[-102,27],[-76,34],[-50,37],[-24,41],[4,43],[31,38],[60,31],[88,28],[118,24],[150,22],[178,20]]){
+            shellSpines+=g(p('M-10 -54 Q-8 '+(-58-len*.5)+' 0 '+(-54-len)+' Q9 '+(-58-len*.45)+' 10 -54Z','url(#shell)','#93785e',1.4)+l('M0 '+(-53-len+6)+' L0 -53','#f3e5c4',1),'translate(100 105) rotate('+t+')');}
+        make('shell-real','Realistic · Thorny Murex Shell',
+            grad('shell',[[0,'#f2dfbe'],[.32,'#d4b28b'],[.65,'#ae8264'],[1,'#886a55']],true)+shellSpines+
+            p('M33 104 Q32 54 82 40 Q135 20 162 67 Q187 115 150 151 L129 184 L89 181 L78 154 Q36 148 33 104Z','url(#shell)','#876c56',2.5)+
+            p('M93 86 Q129 77 147 104 Q155 130 129 147 L112 171 L95 168 L88 142 Q71 125 93 86Z','#96705d','#7d604e',1.8)+
+            p('M99 94 Q127 83 137 107 Q145 126 122 141 L110 164 L103 161 L99 139 Q84 122 99 94Z','#e0bc99','#b0876d',1.4)+
+            Array.from({length:17},(_,i)=>l('M'+(40+i*1.6)+' '+(74+i*4.1)+' Q'+(80+i*1.1)+' '+(38+i*5.2)+' '+(148-i*1.2)+' '+(71+i*4.3),i%2?'#b38b6d':'#efd4ad',.85)).join('')+
+            l('M54 76 Q76 52 104 52','#fff0d4',2.2),true);
+        // 25. Weathered leather spiked cap, embroidered seams and forged studs.
+        const leatherSpike=(x,y,t,h)=>g(p('M-7 0 L0 '+(-h)+' L7 0Z','url(#brass)','#605c55',1.5)+e(0,0,9,3.5,'#a4916d','#564e42',1.4)+l('M0 '+(-h+3)+' L-3 -1','#e6d6ad',1),'translate('+x+' '+y+') rotate('+t+')');
+        let grain='';
+        for(let i=0;i<75;i++){const t=i*2.39996,r=Math.sqrt(i/74)*59,x=100+Math.cos(t)*r,y=99+Math.sin(t)*r*.69;grain+=l('M'+x.toFixed(1)+' '+y.toFixed(1)+' l'+(1+i%3)+' '+(i%2?1.2:-1),'#b6a08b',.55);}
+        make('leather-real','Realistic · Riveted Leather',
+            grad('leather',[[0,'#a38c77'],[.38,'#776151'],[1,'#453b37']],true)+grad('brass',[[0,'#e7d8b3'],[.35,'#b9a376'],[.7,'#75664d'],[1,'#514c40']])+
+            [ [42,80,-53,34],[66,51,-25,38],[100,40,0,39],[134,51,25,38],[158,80,53,34] ].map(v=>leatherSpike(...v)).join('')+
+            p('M28 113 Q30 54 100 39 Q170 54 172 113 L163 155 Q100 184 37 155Z','url(#leather)','#483c34',2.6)+grain+
+            l('M100 42 Q91 90 100 150','#c2ad92',1.5)+l('M103 44 Q96 94 103 149','#4d4036',1.3)+
+            p('M29 123 Q100 147 171 123 L164 155 Q100 178 36 155Z','#54463c','#433830',2)+
+            Array.from({length:17},(_,i)=>{const x=37+i*7.9,y=139+Math.sin(i/16*Math.PI)*15;return l('M'+x+' '+y+' l3 2','#b79d80',1.2);}).join('')+
+            [46,71,100,129,154].map((x,i)=>pin(x,133+(i===2?12:5),'#c8b58c')).join('')+l('M45 84 Q61 60 80 57','#c2a98d',2),true);
+        return a;
+    }
+    const nxHatCatalog=new Map([[1,nxBushArtwork()],[5,nxSpikeArtwork()],[14,[]]]);
     const nxHatImages=new Map(),nxHatBitmapSources=new WeakMap(),nxNativeHatAssets=new Map();
     function nxHatChoice(id){
         const skins=nxHatCatalog.get(id)||[];
@@ -1829,7 +2078,7 @@
         const section=document.createElement('section');section.id='aio-hat-skins';section.dataset.aioGroup='Hat skins';section.className='aio-appearance-section';
         const title=document.createElement('h3');title.className='aio-skin-heading';title.textContent='Hat skins';
         const tabs=document.createElement('div');tabs.className='aio-skin-tabs';tabs.style.cssText='display:flex;flex-wrap:wrap;gap:6px';
-        const desc=document.createElement('p');desc.className='aio-appearance-desc';desc.textContent='Bush Hat: 20 illustrated designs and 5 material studies. Winter Hat: original collection. Unfinished collections are hidden. Bush Hat cosmetics are local; no gameplay stats change.';
+        const desc=document.createElement('p');desc.className='aio-appearance-desc';desc.textContent='Bush Hat and Spike Gear: 20 illustrated designs and 5 material studies each. Winter Hat: original collection. Unfinished collections are hidden. New cosmetics are local; no gameplay stats change.';
         const status=document.createElement('p');status.className='aio-hat-selected';
         const grid=document.createElement('div');grid.className='aio-skin-grid';
         let active=1;
@@ -2351,7 +2600,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.58',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.59',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
