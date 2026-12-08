@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.52
+// @version      3.9.53
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -107,7 +107,51 @@
     let peerRoomTag='', peerSent=0, peerReceived=0, peerAccepted=0, peerRoomCount=null, peerLastAck=0;
     const nexusPeers=new Map(), nexusArrows=new Map();
     const peerPlayerNames=new WeakMap();
-    let peerHatList=null,peerHatListText='';
+    let peerHatList=null,peerHatListText='',peerHatDrag=null;
+    function peerHatClamp(x,y,w,h,vw,vh){
+        const maxX=Math.max(0,vw-w-4),maxY=Math.max(0,vh-h-4);
+        return {x:Math.round(Math.max(0,Math.min(maxX,Number.isFinite(x)?x:6))),y:Math.round(Math.max(0,Math.min(maxY,Number.isFinite(y)?y:30)))};
+    }
+    function positionPeerHatList(){
+        if(!peerHatList||peerHatList.hidden)return;
+        const rect=peerHatList.getBoundingClientRect(),p=peerHatClamp(cfg.peerHatPosition?.x,cfg.peerHatPosition?.y,rect.width,rect.height,window.innerWidth,window.innerHeight);
+        peerHatList.style.left=p.x+'px';peerHatList.style.top=p.y+'px';
+    }
+    function finishPeerHatDrag(){
+        const drag=peerHatDrag;if(!drag)return;
+        peerHatDrag=null;
+        if(peerHatList){
+            peerHatList.style.cursor='grab';
+            try{if(peerHatList.hasPointerCapture(drag.id))peerHatList.releasePointerCapture(drag.id);}catch{}
+        }
+        if(drag.moved)save();
+    }
+    function installPeerHatDrag(el){
+        const swallow=e=>{e.preventDefault();e.stopImmediatePropagation();};
+        el.addEventListener('pointerdown',e=>{
+            if(e.button!==0||peerHatDrag)return;
+            swallow(e);
+            const r=el.getBoundingClientRect();
+            peerHatDrag={id:e.pointerId,dx:e.clientX-r.left,dy:e.clientY-r.top,moved:false};
+            try{el.setPointerCapture(e.pointerId);}catch{}
+            el.style.cursor='grabbing';
+        });
+        el.addEventListener('pointermove',e=>{
+            if(peerHatDrag?.id!==e.pointerId)return;
+            swallow(e);
+            const r=el.getBoundingClientRect(),p=peerHatClamp(e.clientX-peerHatDrag.dx,e.clientY-peerHatDrag.dy,r.width,r.height,window.innerWidth,window.innerHeight);
+            cfg.peerHatPosition=p;peerHatDrag.moved=true;
+            el.style.left=p.x+'px';el.style.top=p.y+'px';
+        });
+        for(const event of ['pointerup','pointercancel','lostpointercapture'])el.addEventListener(event,e=>{
+            if(peerHatDrag?.id!==e.pointerId)return;
+            swallow(e);finishPeerHatDrag();
+        });
+        for(const event of ['mousedown','mouseup','click','contextmenu'])el.addEventListener(event,swallow);
+        el.addEventListener('dblclick',e=>{swallow(e);finishPeerHatDrag();delete cfg.peerHatPosition;save();positionPeerHatList();});
+        window.addEventListener('resize',()=>{if(!peerHatDrag)positionPeerHatList();});
+        window.addEventListener('blur',finishPeerHatDrag);
+    }
     const PEER_HAT_DISTANCE=280;
     function rememberPeerPlayerNames(socket,m){
         if(!isGameSocket(socket)||(m[0]!==32&&m[0]!==33))return;
@@ -145,6 +189,7 @@
             .sort((a,b)=>a.distance-b.distance||a.name.localeCompare(b.name));
     }
     function clearPeerHatList(){
+        finishPeerHatDrag();
         if(peerHatList){peerHatList.hidden=true;peerHatList.textContent='';}
         peerHatListText='';
     }
@@ -154,12 +199,15 @@
         if(!rows.length){clearPeerHatList();return;}
         if(!peerHatList?.isConnected){
             peerHatList=document.createElement('div');peerHatList.id='aio-peer-hat-list';
-            peerHatList.style.cssText='position:fixed;left:6px;top:30px;z-index:10001;pointer-events:none;color:#fff;font:700 13px/1.45 system-ui,Arial,sans-serif;text-shadow:0 1px 2px #17242c,1px 0 #17242c,-1px 0 #17242c;white-space:pre-line;max-width:45vw;overflow:hidden;text-overflow:ellipsis;';
+            peerHatList.style.cssText='position:fixed;left:6px;top:30px;z-index:10001;pointer-events:auto;cursor:grab;touch-action:none;user-select:none;color:#fff;font:700 13px/1.45 system-ui,Arial,sans-serif;text-shadow:0 1px 2px #17242c,1px 0 #17242c,-1px 0 #17242c;white-space:pre-line;max-width:45vw;overflow:hidden;text-overflow:ellipsis;';
+            peerHatList.title='Drag to move · Double-click to reset';
+            installPeerHatDrag(peerHatList);
             document.body.append(peerHatList);peerHatListText='';
         }
         const value=rows.map(r=>r.name+' — '+r.hat).join('\n');
         if(value!==peerHatListText){peerHatList.textContent=value;peerHatListText=value;}
         peerHatList.hidden=false;
+        if(!peerHatDrag)positionPeerHatList();
     }
     const PEER_DIRECTORY='https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/relay/config.json';
     let publishedRelay='', directoryReady=false, directoryBusy=false, directoryNext=0, directoryFailed=false;
@@ -2050,7 +2098,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.52',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.53',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
