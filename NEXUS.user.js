@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.47
+// @version      3.9.48
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -55,6 +55,47 @@
     const stop = () => { keys.clear(); movement = 0; foodKeyDown=false;qOneDown=false; stopHoldOne(); };
     const NativeWebSocket=window.WebSocket;
     const originalSend = WebSocket.prototype.send;
+    const originalClose=WebSocket.prototype.close,originalAlert=window.alert;
+    // Only acknowledge the exact generic notice during a verified normal,
+    // locally initiated server handover. Preserve all native close handlers.
+    const switchSockets=new WeakSet(),switchClose=new WeakMap(),switchNotices=new WeakSet();
+    let switchIntentUntil=-Infinity;
+    const switchStats={cleanSwitchNotices:0,lastClose:null};
+    function isGameSocket(socket){
+        try{const u=new URL(socket.url);return u.protocol==='wss:'&&(u.hostname==='sploop.io'||u.hostname.endsWith('.sploop.io'));}catch{return false;}
+    }
+    function noteServerSwitch(){switchIntentUntil=performance.now()+2000;}
+    function trackSwitchSocket(socket){
+        if(!isGameSocket(socket)||switchSockets.has(socket))return;
+        switchSockets.add(socket);
+        socket.addEventListener('close',event=>{
+            const marked=switchClose.get(socket);switchClose.delete(socket);
+            const expected=!!marked&&performance.now()-marked.at<=10000&&event.wasClean===true&&event.code===1000&&!event.reason;
+            switchStats.lastClose={code:event.code,clean:event.wasClean===true,intentional:expected};
+            if(expected)switchNotices.add(event);
+        });
+        socket.addEventListener('error',()=>switchClose.delete(socket));
+    }
+    WebSocket.prototype.close=function(...args){
+        if(switchSockets.has(this)&&performance.now()<=switchIntentUntil&&this.readyState===1&&(args[0]===undefined||args[0]===1000)&&!args[1]){
+            switchClose.set(this,{at:performance.now()});
+        }
+        try{return originalClose.apply(this,args);}catch(e){switchClose.delete(this);throw e;}
+    };
+    function isGenericDisconnectNotice(message){
+        return typeof message==='string'&&/^Your internet has disconnected, you have been banned or kicked, or an? error has occurred[.!]?$/i.test(message.trim().replace(/\s+/g,' '));
+    }
+    window.alert=function(message){
+        // Chromium exposes the currently dispatched native event. If absent
+        // (including async alerts), leave the original dialog untouched.
+        const event=window.event;
+        if(event&&event.type==='close'&&switchNotices.has(event)&&isGenericDisconnectNotice(message)){
+            switchNotices.delete(event);switchStats.cleanSwitchNotices++;
+            console.info('[NEXUS] Expected normal server-switch close; generic notice acknowledged.');
+            return;
+        }
+        return originalAlert.apply(window,arguments);
+    };
     const bound = new WeakSet();
     const bytes = data => data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer,data.byteOffset,data.byteLength) : null;
     function send(...data) { if (ws?.readyState === 1) originalSend.call(ws, new Uint8Array(data)); }
@@ -329,6 +370,7 @@
     function bind(socket) {
         if (bound.has(socket)) return;
         bound.add(socket);
+        trackSwitchSocket(socket);
         socket.addEventListener('message', e => {
             if (typeof e.data === 'string') {
                 let m; try { m = JSON.parse(e.data); } catch { return; }
@@ -838,7 +880,7 @@
             if(preferredModeAt)return;
             preferredModeAt=now;
             preferredGesture=mode;
-            try{mode.click();}finally{preferredGesture=null;}
+            try{noteServerSwitch();mode.click();}finally{preferredGesture=null;}
             return;
         }
         // Allow the native mode change to finish repopulating its options.
@@ -858,7 +900,7 @@
                 if(wasDisabled)select.disabled=false;
                 select.value=target.value;
                 if(cfg.serverLock){lockedSelect=select;lockedSelection=target.value;}
-                select.dispatchEvent(new Event('change',{bubbles:true}));
+                noteServerSwitch();select.dispatchEvent(new Event('change',{bubbles:true}));
             }finally{
                 preferredGesture=null;
                 if(wasDisabled&&cfg.serverLock)select.disabled=true;
@@ -952,6 +994,7 @@
                 btn.addEventListener('click',()=>{
                     const native=get('server-select');
                     if(cfg.serverLock||!native||native.disabled||!serverListVisible()||native.value===row.value||![...native.options].some(o=>o.value===row.value&&!o.disabled))return;
+                    preferredManual=true;noteServerSwitch();
                     native.value=row.value;
                     native.dispatchEvent(new Event('change',{bubbles:true}));
                 });
@@ -1808,7 +1851,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.47',theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.48',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2528,6 +2571,13 @@
     for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','dblclick','auxclick','touchstart','touchend','wheel','keydown','keyup','input','change']){
         window.addEventListener(type,guardServer,{capture:true,passive:false});
     }
+
+    window.addEventListener('change',e=>{
+        if(e.isTrusted&&!cfg.serverLock&&e.target?.id==='server-select')noteServerSwitch();
+    },true);
+    window.addEventListener('click',e=>{
+        if(e.isTrusted&&!cfg.serverLock&&e.target instanceof Element&&e.target.closest('#change-server,#ffa-mode,#sandbox-mode,#event-mode,#battleroyale-mode'))noteServerSwitch();
+    },true);
 
     // Physical 1: weapon swap. Physical 2: weapon swap plus synchronized spin.
     // Short taps retain the normal primary/secondary selection.
