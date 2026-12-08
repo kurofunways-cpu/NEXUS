@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.57
+// @version      3.9.58
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -102,7 +102,7 @@
 
     // Opt-in server-wide in-game coordinate sharing. No player keys, nicknames
     // or credentials are sent. Participants must use the same relay.
-    let ownPosition=null, ownSpawnNickname='', peerSocket=null, peerKey='', peerEpoch=0, peerConnectPending=false;
+    let ownPosition=null, ownSpawnNickname='', ownNameplateState=null, peerSocket=null, peerKey='', peerEpoch=0, peerConnectPending=false;
     let peerRetryAt=0, peerLastSent=0, peerStatus='Disabled';
     let peerRoomTag='', peerSent=0, peerReceived=0, peerAccepted=0, peerRoomCount=null, peerLastAck=0;
     const nexusPeers=new Map(), nexusArrows=new Map();
@@ -453,7 +453,7 @@
         secretModuleQuietSince=null;
         upgradeReset();
         creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;creatorFoodResult='idle';creatorFoodSerial=0;creatorFoodResultAt=0;creatorFoodServer=null;creatorFoodServerAt=0;creatorClown=false;creatorLastEatAt=-Infinity;creatorTimingLast=null;
-        ownPosition=null;ownSpawnNickname='';disconnectPeers();resetWinterTracking();
+        ownPosition=null;ownSpawnNickname='';ownNameplateState=null;disconnectPeers();resetWinterTracking();
         for (const arrow of playerArrows.values()) arrow.remove();
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
         myId = null; nearby = null; lastPlayerTick = 0; alive = false; power = false;
@@ -720,6 +720,7 @@
             if (now-lastPlayerTick>1000) clearSince=null;
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
+            if(scan)ownNameplateState={hat:scan.hat,globalId:scan.globalId};
             lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y,hat:scan.hat,globalId:scan.globalId}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
             if(scan&&secretAuthorized)creatorTimingPacket(now,document.hidden);else creatorTimingLast=null;
             updateMillTravel(now);observeManual(now);settleMill(now);
@@ -1867,24 +1868,41 @@
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',nxHatShopUi,{once:true});else nxHatShopUi();
     if(selectedWinterSkin().id!=='original')winterHatImage(selectedWinterSkin().id);
 
-    // Conceal only the local avatar's overhead nickname, not the peer HUD,
-    // leaderboard, network nickname, or other players' labels.
-    function ownStealthNickname(now){
-        if(!alive||!ownPosition||now-lastPlayerTick>1000||now<lastPlayerTick||![1,10].includes(ownPosition.hat))return '';
-        return peerPlayerNames.get(ws)?.get(ownPosition.globalId)||ownSpawnNickname;
+    // Hold the last confirmed equipped hat through incomplete snapshots.
+    // Only a new valid self snapshot or a life reset changes concealment.
+    function ownStealthNickname(){
+        if(!alive||!ownNameplateState||![1,10].includes(ownNameplateState.hat))return '';
+        return peerPlayerNames.get(ws)?.get(ownNameplateState.globalId)||ownSpawnNickname;
     }
     function ownStealthNameAt(label,nickname,x,y,w,h){
         if(!nickname||String(label).trim()!==nickname||!Number.isFinite(x)||!Number.isFinite(y)||w<=0||h<=0)return false;
-        // The local avatar is camera-centred. Limit to its nameplate region.
-        const dx=Math.abs(x-w/2),dy=Math.abs(y-h/2);
-        return dx<=h*.042&&dy>=h*.015&&dy<=h*.15;
+        // Allow for camera interpolation, zoom and text alignment. Exclude
+        // edge HUD areas (including the leaderboard and ping).
+        return Math.abs(x-w/2)<=Math.min(w*.22,h*.14)&&Math.abs(y-h/2)<=h*.24;
     }
-    function hideOwnStealthText(ctx,text,x,y){
+    function ownNameplatePoint(matrix,x,y){
+        if(!matrix||![matrix.a,matrix.b,matrix.c,matrix.d,matrix.e,matrix.f,x,y].every(Number.isFinite))return null;
+        return {x:matrix.a*x+matrix.c*y+matrix.e,y:matrix.b*x+matrix.d*y+matrix.f};
+    }
+    function hideOwnStealthText(ctx,text,x,y,maxWidth){
         if(ctx.canvas?.id!=='game-canvas')return false;
-        const nick=ownStealthNickname(performance.now());
+        const nick=ownStealthNickname();
         if(!nick||String(text).trim()!==nick)return false;
-        const b=hudBounds(ctx.getTransform(),x,y,0,0);
-        return !!b&&ownStealthNameAt(text,nick,b.x,b.y,ctx.canvas.width,ctx.canvas.height);
+        let width=ctx.measureText(text).width;
+        if(Number.isFinite(maxWidth)&&maxWidth>0)width=Math.min(width,maxWidth);
+        if(!Number.isFinite(width))width=0;
+        const align=ctx.textAlign,rtl=ctx.direction==='rtl';
+        const offset=align==='left'||align==='start'&&!rtl||align==='end'&&rtl?width/2:align==='right'||align==='end'&&!rtl||align==='start'&&rtl?-width/2:0;
+        const p=ownNameplatePoint(ctx.getTransform(),x+offset,y);
+        return !!p&&ownStealthNameAt(text,nick,p.x,p.y,ctx.canvas.width,ctx.canvas.height);
+    }
+    function ownNameplateSpriteCenter(matrix,args,w,h){
+        const d=args.length===2?[...args,w,h]:args.length===4?args:args.length===8?args.slice(4):null;
+        if(!d||!d.every(Number.isFinite))return null;
+        const [x,y,dw,dh]=d,p=ownNameplatePoint(matrix,x+dw/2,y+dh/2);
+        if(!p)return null;
+        p.height=Math.hypot(matrix.c*dh,matrix.d*dh)+Math.abs(matrix.b*dw);
+        return p;
     }
 
     function setupCanvasTheme(){
@@ -1894,8 +1912,16 @@
         const orig={};
         for(const name of ['clearRect','beginPath','rect','roundRect','moveTo','lineTo','quadraticCurveTo','bezierCurveTo','arcTo','arc','ellipse','closePath','fill','stroke','fillRect','strokeRect','drawImage','fillText','strokeText'])if(typeof proto[name]==='function')orig[name]=proto[name];
         const paths=new WeakMap(), frames=new WeakMap(), assets=new WeakMap(), pathObjects=new WeakMap();
-        const spriteRecords=new WeakMap(), spriteCopies=new WeakMap();
+        const spriteRecords=new WeakMap(), spriteCopies=new WeakMap(), nameplateBitmaps=new WeakMap();
         let spriteSerial=0;
+        const previousBitmap=window.createImageBitmap;
+        if(typeof previousBitmap==='function')window.createImageBitmap=function(source,...args){
+            const result=Reflect.apply(previousBitmap,this,[source,...args]);
+            const rec=spriteRecords.get(source)||nameplateBitmaps.get(source);
+            if(!rec||rec.mixed||!rec.draws.length||rec.draws.some(d=>d.text!==rec.draws[0].text)||args.length>1)return result;
+            const label=rec.draws[0].text;
+            return result.then(bitmap=>{nameplateBitmaps.set(bitmap,{w:bitmap.width,h:bitmap.height,mixed:false,draws:[{text:label}]});return bitmap;});
+        };
         function smallSource(c){return c&&c.id!=='game-canvas'&&c.width>0&&c.height>0&&c.width<=1600&&c.height<=500&&c.width*c.height<=250000;}
         function spriteRecord(ctx){
             const c=ctx.canvas;if(!smallSource(c))return null;
@@ -2240,13 +2266,12 @@
             }catch{info.result=null;return null;}
         }
         if(orig.drawImage)proto.drawImage=function(img,...args){
-            // Native name sprites may be cached on transparent canvases.
+            // Hide both direct and cached nickname draws, regardless of theme.
             if(this.canvas?.id==='game-canvas'&&img){
-                const nick=ownStealthNickname(performance.now()),rec=nick&&spriteRecords.get(img);
+                const nick=ownStealthNickname(),rec=nick&&(spriteRecords.get(img)||nameplateBitmaps.get(img));
                 if(rec&&!rec.mixed&&rec.w===img.width&&rec.h===img.height&&rec.draws.length&&rec.draws.every(d=>String(d.text).trim()===nick)){
-                    const d=args.length===2?[...args,img.width,img.height]:args.length===4?args:null;
-                    const b=d&&box(this,...d);
-                    if(b&&b.h<=this.canvas.height*.09&&ownStealthNameAt(nick,nick,b.x+b.w/2,b.y+b.h/2,this.canvas.width,this.canvas.height))return;
+                    const p=ownNameplateSpriteCenter(this.getTransform(),args,img.width,img.height);
+                    if(p&&p.height<=this.canvas.height*.16&&ownStealthNameAt(nick,nick,p.x,p.y,this.canvas.width,this.canvas.height))return;
                 }
             }
             const cosmetic=winterHatDraw(this,img,args)||nxHatDraw(this,img,args);
@@ -2286,7 +2311,7 @@
         for(const name of ['fillText','strokeText']){
             if(!orig[name])continue;
             proto[name]=function(text,x,y,...rest){
-                if(hideOwnStealthText(this,text,x,y))return;
+                if(hideOwnStealthText(this,text,x,y,rest[0]))return;
                 recordText(this,name,text,x,y,rest);
                 if(active(this)&&(typeof text==='string'||typeof text==='number')&&String(text).length<=120){
                     const b=box(this,x,y,0,0),W=this.canvas.width,H=this.canvas.height;
@@ -2326,7 +2351,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.57',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.58',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
