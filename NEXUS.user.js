@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.63
+// @version      3.9.64
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1765,160 +1765,204 @@
             const svg='<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 200 200"><g transform="rotate(-90 100 100)" stroke-linejoin="round" stroke-linecap="round">'+body+'</g></svg>';
             a.push({id:'crystal-'+key,label,src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg),realistic});
         };
-        // 1. Amethyst geode with a hollow, irregular stone rim.
-        make('geode','Amethyst Geode',
-            p('M17 101 Q12 60 39 36 L70 18 L111 15 L151 31 L177 63 L187 106 L170 153 L135 180 L85 187 L45 166 L20 137Z','#777184')+
-            p('M32 100 L42 58 L73 34 L110 30 L145 49 L166 85 L168 119 L146 150 L113 167 L77 164 L48 142Z','#d4b8db')+
-            p('M45 99 L58 66 L87 49 L121 52 L149 84 L151 116 L129 145 L91 150 L61 129Z','#4a365f')+
-            [[65,83,31,11,-38],[89,65,29,12,-14],[122,75,29,12,32],[140,106,28,12,85],[112,137,28,12,150],[76,133,29,11,205],[54,112,25,11,270]].map(([x,y,h,w,t])=>jewel(x,y,h,w,'#9b69bf','#dcb2ef','#64478d',t+180)).join('')+
-            c(100,103,10,'#b28ad6','#6a4b8e',2)+star(102,100,10,'#f8e9ff')+l('M25 86 L37 58 M51 162 L77 175 M151 40 L169 66','#b2a3c0',3));
-        // 2. Diamond-cut royal tiara with gold scrollwork.
-        make('tiara','Diamond Sovereign',
-            p('M26 126 L16 61 L50 88 L70 47 L100 84 L130 47 L150 88 L184 61 L174 126 L166 160 Q100 182 34 160Z','#d3ac61','#765b3e')+
-            p('M28 119 Q49 91 69 113 Q85 128 100 99 Q115 128 131 113 Q151 91 172 119 L161 145 Q100 161 39 145Z','#8a633e')+
-            jewel(100,97,77,32,'#acdce7','#f2ffff','#729abf')+
-            jewel(47,113,36,17,'#a1cce3','#effbff','#6587aa',-23)+jewel(153,113,36,17,'#a1cce3','#effbff','#6587aa',23)+
-            p('M29 141 Q100 160 171 141 L166 163 Q100 183 34 163Z','#e7c77f','#816242')+
-            [45,72,100,128,155].map((x,i)=>c(x,158+(i===2?9:i%2?5:0),4.3,'#f3e7be','#9c7744',1.5)).join('')+star(86,61,8,'#fff'));
-        // 3. Crystal-winged moth, branching veins and a jewel abdomen.
-        make('moth','Prismatic Luna Moth',
-            p('M95 96 Q58 31 16 24 L22 76 L43 109 L16 139 L46 166 L87 142 L100 174 L113 142 L154 166 L184 139 L157 109 L178 76 L184 24 Q142 31 105 96Z','#8b8ec6')+
-            poly('20,32 72,66 91,108 43,109','#bfdeea')+poly('180,32 128,66 109,108 157,109','#bcace2')+
-            poly('43,109 91,108 64,148 22,139','#8cc8b6')+poly('157,109 109,108 136,148 178,139','#d2a7d6')+
-            l('M25 43 L90 113 L38 140 M175 43 L110 113 L162 140','#536b91',3)+
-            e(100,115,13,49,'#6b779f')+jewel(100,118,45,13,'#c7e2e8','#f0ffff','#7586b8')+
-            l('M95 69 Q65 38 62 18 M105 69 Q135 38 138 18','#53617e',4)+c(62,18,4,'#c8dce9')+c(138,18,4,'#c8dce9')+star(45,76,7,'#fff'));
-        // 4. A floating cube core suspended in a mechanical gyroscope.
-        make('gyro','Arcane Gyroscope',
-            c(100,100,75,'#36475a')+c(100,100,62,'#182c43')+
-            e(100,100,82,35,'none','#d2a86a',9)+g(e(100,100,82,35,'none','#769eaf',8),'rotate(60 100 100)')+g(e(100,100,82,35,'none','#c2b9dc',6),'rotate(-60 100 100)')+
-            poly('100,49 145,77 145,125 100,151 55,125 55,77','#7ac6c9')+
-            poly('100,49 145,77 100,104 55,77','#d0f7e9')+poly('55,77 100,104 100,151 55,125','#87bfdb')+poly('145,77 100,104 100,151 145,125','#4c7a9d')+
-            l('M100 104 V151 M55 77 L100 104 L145 77','#e8fafa',2)+[0,90,180,270].map(t=>g(c(100,21,6,'#e6c982'),'rotate('+t+' 100 100)')).join('')+star(115,75,9,'#fff'));
-        // 5. Lunar crescent cradling a pale moonstone.
-        make('moon','Moonstone Eclipse',
-            p('M159 21 Q194 53 187 107 Q180 163 128 183 Q70 203 32 156 Q1 117 20 68 Q35 33 72 22 Q43 54 51 98 Q59 146 105 151 Q153 153 164 112 Q175 70 159 21Z','#9aabd0')+
-            p('M72 22 Q35 33 20 68 Q1 117 32 156 Q70 203 128 183 Q163 171 177 145 Q141 176 98 174 Q45 161 33 112 Q22 63 72 22Z','#536890','none',0)+
-            grad('moon',[[0,'#fffdf4'],[.46,'#c6e2e3'],[1,'#778bbd']],true)+c(109,92,44,'url(#moon)','#697da1',3)+
-            p('M80 79 Q105 52 133 68 Q147 77 146 96 Q126 72 107 81 Q88 89 79 112Z','#e9f9f3','none',0)+
-            star(71,30,8,'#fff3ce')+star(165,32,8,'#fff3ce')+star(149,139,7,'#fff')+l('M33 95 Q24 137 61 162','#dce7f3',3));
-        // 6. Ruby-red fox mask with gemstone facets rather than a crown.
-        make('fox-mask','Ruby Kitsune',
-            p('M28 73 L21 17 L71 48 L100 39 L129 48 L179 17 L172 73 L183 111 L153 150 L100 184 L47 150 L17 111Z','#bd5870')+
-            poly('28,31 44,76 69,54','#efb7b2')+poly('172,31 156,76 131,54','#efb7b2')+
-            poly('30,86 100,48 86,100 46,124','#e88b8e')+poly('170,86 100,48 114,100 154,124','#9e405e')+
-            poly('46,124 86,100 100,172 55,149','#f2c8bc')+poly('154,124 114,100 100,172 145,149','#d7a4af')+
-            p('M40 104 L79 91 L72 114 L48 120Z','#533044')+p('M160 104 L121 91 L128 114 L152 120Z','#533044')+
-            l('M50 106 L69 103 M150 106 L131 103','#ffedc5',3)+poly('100,136 111,145 100,155 89,145','#624050')+star(97,66,8,'#ffe4cd'));
-        // 7. A treasure chest, open lid and loose faceted gems.
-        make('treasure','Gemkeeper Chest',
-            p('M23 77 Q29 31 61 26 L139 26 Q171 31 177 77 L167 96 L33 96Z','#9b6b4c')+
-            p('M39 69 Q44 43 65 41 H135 Q156 43 161 69Z','#593c46')+
-            [48,86,124,152].map(x=>p('M'+x+' 33 L'+(x+9)+' 33 L'+(x+9)+' 78 L'+x+' 78Z','#d4af69','#72553f',2)).join('')+
-            p('M23 91 L177 91 L166 168 L34 168Z','#a87550')+p('M25 104 L175 104 L171 124 L29 124Z','#e1bf76','#78593d')+
-            jewel(54,91,36,18,'#c75d78','#fbb9b8','#8e4564',-25)+jewel(92,86,48,20,'#69c6b7','#c7f7e4','#438c92')+jewel(134,94,32,19,'#9f91df','#e5dbff','#655bab',25)+
-            p('M88 111 H112 L115 139 L100 150 L85 139Z','#d9af66','#76563d')+c(100,128,5,'#5d4946')+
-            l('M40 140 H79 M121 140 H160 M45 155 H155','#72513f',3)+star(131,61,9,'#fff5cd'));
-        // 8. Ocean nautilus with crystalline spiral chamber walls.
-        make('nautilus','Opal Nautilus',
-            p('M36 145 Q10 115 24 65 Q44 17 102 17 Q164 17 181 72 Q194 124 157 164 Q123 193 82 176 L78 157 Q49 173 36 145Z','#80b8b8')+
-            p('M43 139 C5 70 79 22 137 46 C187 66 174 145 121 151 C79 157 58 116 79 87 C95 64 129 75 134 99 C138 118 115 127 104 112 C98 102 106 94 115 98','none','#38667a',8)+
-            p('M35 81 L75 93 L56 49 M60 39 L91 75 L111 25 M135 37 L123 79 L173 67 M177 100 L137 113 L165 148 M129 165 L119 137 L91 173','#c8e5d8','#537f94',2.4)+
-            p('M48 154 Q28 171 13 154 M64 166 Q45 191 29 180 M77 174 Q61 195 53 187','none','#8ab7ad',8)+star(137,51,7,'#eafff6')+l('M39 74 Q45 48 73 37','#e8f7e7',3));
-        // 9. Clockwork pocketwatch with transparent jewel escapement.
-        let ticks='';
-        for(let i=0;i<12;i++)ticks+=g(l('M100 36 V45','#d1b278',3),'rotate('+i*30+' 100 100)');
-        make('clock','Sapphire Chronometer',
-            p('M79 22 L79 11 Q100 3 121 11 L121 22Z','#bf9b62')+c(100,100,77,'#c6a066','#705b49',4)+c(100,100,65,'#304968')+ticks+
-            [ [76,79,21],[128,113,22],[71,136,15] ].map(([x,y,r])=>c(x,y,r,'#6282a6','#a4bcce',2)+c(x,y,r*.58,'#283d5b','#bec3b8',1.8)+Array.from({length:8},(_,i)=>g(l('M'+x+' '+(y-r+2)+' V'+(y-r-3),'#c2af8d',3),'rotate('+i*45+' '+x+' '+y+')')).join('')).join('')+
-            l('M100 100 L100 56 M100 100 L135 80','#f0d8a2',5)+c(100,100,7,'#e0c58b')+
-            jewel(100,158,17,11,'#89b9e8','#d9f9ff','#5577ac')+l('M39 76 Q47 42 79 31','#f0dba1',3));
-        // 10. Emerald serpent curled around a central gemstone.
-        make('serpent','Jade Serpent',
-            p('M75 175 C17 168 5 99 30 55 C54 11 124 14 160 43 C194 70 181 132 144 150 C117 163 79 151 75 122 C71 96 94 79 115 89 C130 98 127 117 113 122','none','#304e46',26)+
-            p('M75 175 C17 168 5 99 30 55 C54 11 124 14 160 43 C194 70 181 132 144 150 C117 163 79 151 75 122 C71 96 94 79 115 89 C130 98 127 117 113 122','none','#63a58b',18)+
-            [[32,77,54,84],[31,109,48,108],[47,143,58,131],[74,158,81,142],[145,51,133,65],[163,83,146,87],[153,126,139,114]].map(([x,y,u,v])=>l('M'+x+' '+y+' L'+u+' '+v,'#b7d2a0',2)).join('')+
-            p('M89 81 Q104 59 133 69 L149 90 L132 106 L105 102Z','#7cb89a')+c(128,84,5,'#e8c978')+c(129,84,2,'#303a3d','none',0)+
-            jewel(91,119,35,20,'#82c8a9','#d1f6c3','#428b78')+star(85,104,6,'#fff4c9'));
-        // 11. Stained glass lotus, individual petals and metallic seams.
-        make('lotus','Glass Lotus',
-            e(100,151,81,29,'#536c8e')+
-            p('M100 156 Q27 146 12 80 Q50 75 80 114 Q51 47 100 9 Q149 47 120 114 Q150 75 188 80 Q173 146 100 156Z','#8c8dcb')+
-            poly('100,17 78,67 100,130 122,67','#c7bbf0')+poly('17,87 52,94 79,138 46,128','#71b9ca')+poly('183,87 148,94 121,138 154,128','#b0d7b8')+
-            p('M100 161 Q41 141 37 53 Q85 62 100 132 Q115 62 163 53 Q159 141 100 161Z','#ce90ba')+
-            poly('42,62 78,86 100,157 60,120','#f0c4d7')+poly('158,62 122,86 100,157 140,120','#ae77bc')+
-            jewel(100,145,46,19,'#e9c987','#fff0bc','#b38b70')+l('M47 164 Q100 179 153 164','#c7b5d5',3)+star(110,40,6,'#fff'));
-        // 12. Tiny floating castle with angular turquoise towers.
-        make('castle','Crystal Citadel',
-            p('M22 135 L48 115 L49 66 L72 66 L72 109 L86 109 L86 39 L114 39 L114 109 L128 109 L128 66 L151 66 L151 115 L178 135 L159 166 L100 188 L41 166Z','#608caa')+
-            poly('45,66 61,27 77,66','#9fe3ed')+poly('82,39 100,8 118,39','#d6f2f4')+poly('123,66 139,27 155,66','#9fe3ed')+
-            poly('49,66 61,66 61,119 49,115','#b8e4ed','none',0)+poly('86,39 100,39 100,117 86,109','#a8d7e5','none',0)+poly('128,66 139,66 139,119 128,109','#b8e4ed','none',0)+
-            p('M22 135 L100 117 L178 135 L159 166 L100 188 L41 166Z','#7087ad')+poly('22,135 100,117 100,188 41,166','#91c6db','none',0)+
-            p('M82 153 V138 Q100 114 118 138 V153 L100 160Z','#334d70')+l('M55 85 V100 M94 58 V80 M144 85 V100','#e4faff',4)+star(100,27,6,'#fff'));
-        // 13. Rainbow prism and separated colored beams.
-        const beams=['#e48b93','#ecb877','#f0d89a','#9dd2ae','#7bbbdc','#b6a3e6'];
-        make('spectrum','Spectrum Prism',
-            p('M14 77 L83 94 L83 111 L14 128Z','#e1f1ef','#7c9fb5',2.5)+
-            beams.map((col,i)=>poly('110,95 187,'+(24+i*24)+' 187,'+(42+i*24)+' 110,109',col,'none',0)).join('')+
-            poly('91,19 160,142 37,151','#b9dce6','#536c91',4)+poly('91,19 104,107 37,151','#e2f5ef','none',0)+
-            poly('91,19 160,142 104,107','#8aafd1','none',0)+poly('37,151 104,107 160,142 105,180','#8c87bf','#536c91',3)+
-            l('M91 19 L104 107 L105 180 M37 151 L104 107 L160 142','#f2ffff',2.2)+star(75,77,9,'#fff'));
-        // 14. A raven made from dark glass and iridescent layered feathers.
-        make('raven','Onyx Raven',
-            p('M100 24 L117 39 L147 30 L163 63 L185 79 L165 116 L176 147 L140 172 L100 185 L60 172 L24 147 L35 116 L15 79 L37 63 L53 30 L83 39Z','#3c4259')+
-            [[30,78,56,95,41,131],[45,101,70,113,53,152],[57,124,84,134,74,166],[170,78,144,95,159,131],[155,101,130,113,147,152],[143,124,116,134,126,166]].map(([x,y,u,v,z,q],i)=>poly(x+','+y+' '+u+','+v+' '+z+','+q,['#676f93','#505f7e','#6e83a0'][i%3])).join('')+
-            p('M62 64 L100 39 L138 64 L145 103 L100 143 L55 103Z','#596580')+
-            poly('62,64 100,39 100,96 55,103','#8a96ad','none',0)+poly('138,64 100,39 100,96 145,103','#434e69','none',0)+
-            p('M67 83 L89 91 L79 105 L62 99Z','#9ce4d1')+p('M133 83 L111 91 L121 105 L138 99Z','#9ce4d1')+
-            poly('100,102 121,125 100,158 79,125','#bba8c9')+l('M100 102 V158','#7880a0',2)+star(72,92,5,'#fff'));
-        // 15. Alchemist flask with suspended shards and stopper.
-        make('flask','Elixir of Aether',
-            p('M73 30 H127 L125 62 L169 112 Q185 154 148 176 Q100 195 52 176 Q15 154 31 112 L75 62Z','#a8d2dc','#4e718c')+
-            p('M68 29 H132 L129 48 H71Z','#c6d6d5')+
-            p('M77 12 Q100 4 123 12 L123 29 H77Z','#a37d64','#715646')+
-            p('M43 117 Q69 103 100 117 Q128 132 157 117 L170 145 Q169 170 140 178 Q100 189 60 178 Q31 170 30 145Z','#706cae','#586c9b',2.2)+
-            jewel(75,147,25,11,'#8dc6dd','#e3ffff','#5b8cae',-30)+jewel(124,155,32,13,'#cc9cd6','#f4ddff','#8666b1',27)+
-            [ [63,125,5],[141,134,4],[101,137,5],[88,90,4],[110,74,3] ].map(([x,y,r])=>c(x,y,r,'#d7eff0','#83a9bf',1.3)).join('')+
-            l('M78 53 L52 115 Q38 145 56 160','#f3ffff',4)+star(125,110,7,'#e9f8ff'));
-        // 16. A floating eye surrounded by broken prism fragments.
-        make('oracle','Oracle Shards',
-            [[34,49,39,13,-50],[80,40,31,14,-15],[127,39,34,14,20],[166,57,38,12,52],[172,136,29,13,105],[131,167,25,12,155],[67,164,29,13,202],[30,132,34,12,255]].map(([x,y,h,w,t],i)=>jewel(x,y,h,w,['#78b3dc','#a18bd0','#8fc7c8'][i%3], '#d9f7f5','#5b72a9',t)).join('')+
-            p('M30 101 Q62 51 100 51 Q138 51 170 101 Q138 151 100 151 Q62 151 30 101Z','#d5e0ee')+
-            c(100,101,35,'#9f8bd4','#615c9a')+c(100,101,23,'#556ba5')+p('M100 73 Q119 101 100 129 Q81 101 100 73Z','#273b56')+
-            c(88,88,7,'#e7f8fb','none',0)+l('M38 99 Q66 61 100 61 Q134 61 162 99','#f7f8f2',3)+star(155,76,5,'#fff'));
-        // 17. Ancient scarab set with lapis and gold inlay.
-        make('scarab','Lapis Scarab',
-            p('M52 62 L32 28 L63 39 L82 19 L100 36 L118 19 L137 39 L168 28 L148 62Z','#d5ae6a','#785f42')+
-            [[48,76,17,63],[38,102,12,102],[47,134,18,153],[152,76,183,63],[162,102,188,102],[153,134,182,153]].map(([x,y,u,v])=>l('M'+x+' '+y+' L'+u+' '+v,'#a88a57',8)).join('')+
-            e(100,68,43,33,'#40658f','#bfa36b',4)+e(100,120,65,59,'#365a89','#bfa36b',5)+
-            p('M100 66 Q40 82 42 131 Q48 160 94 176 L100 110Z','#577eb5','#d0b77e',2)+p('M100 66 Q160 82 158 131 Q152 160 106 176 L100 110Z','#3d6399','#d0b77e',2)+
-            jewel(100,92,36,20,'#91c7d7','#dcf6ec','#547cab')+c(100,156,7,'#e7c87d','#806744',2)+
-            l('M52 119 L75 139 M148 119 L125 139','#c7a96d',2.5)+star(85,71,7,'#fff1c5'));
-        // 18. Astral ringed planet with faceted terrain.
-        make('saturn','Astral Saturn',
-            grad('planet',[[0,'#e6cbe8'],[.48,'#a994cf'],[1,'#626da9']],true)+
-            g(e(100,105,90,30,'none','#7688b3',14),'rotate(-23 100 105)')+
-            c(100,97,58,'url(#planet)','#596e9d',3.5)+
-            poly('48,83 77,46 113,43 92,88','#cfbce6','none',0)+poly('92,88 113,43 145,62 156,101','#a997cf','none',0)+poly('48,83 92,88 75,142 45,113','#9fa7d7','none',0)+poly('92,88 156,101 130,145 75,142','#827eb8','none',0)+
-            g(p('M12 105 Q100 152 188 105','none','#c3d7e2',15),'rotate(-23 100 105)')+g(l('M13 105 Q100 151 187 105','#fff1db',2.4),'rotate(-23 100 105)')+
-            star(29,35,10,'#e4f5ff')+star(169,39,7,'#ffe9c9')+c(165,155,10,'#e5c4ba','#8b81a8',2)+star(70,62,7,'#fff'));
-        // 19. Frozen phoenix with broad wings, clear separate feather shapes.
-        make('phoenix','Aurora Phoenix',
-            p('M100 161 L75 178 L70 152 L43 150 L20 112 L31 86 L8 26 L51 46 L75 81 L100 52 L125 81 L149 46 L192 26 L169 86 L180 112 L157 150 L130 152 L125 178Z','#6a9dc8')+
-            [[16,31,57,64,76,115],[27,72,69,96,79,133],[37,112,65,130,91,151],[184,31,143,64,124,115],[173,72,131,96,121,133],[163,112,135,130,109,151]].map(([x,y,u,v,z,q],i)=>poly(x+','+y+' '+u+','+v+' '+z+','+q,['#b7dfe9','#8dc7d7','#d6c6ee'][i%3])).join('')+
-            p('M82 79 L90 32 L100 12 L110 32 L118 79 L136 119 L100 171 L64 119Z','#a9d7e6')+
-            poly('100,18 100,117 75,117 88,68','#e8fcff','none',0)+poly('100,18 100,117 125,117 112,68','#78abd5','none',0)+
-            p('M89 82 L111 82 L100 105Z','#e7bf86')+jewel(100,141,31,17,'#b9a3df','#f1e8ff','#7c79b6')+star(100,37,8,'#fff'));
-        // 20. Mechanical crystal diver, domed glass and a luminous core.
-        make('diver','Quartz Automaton',
-            p('M25 79 L13 66 L13 129 L29 141 L43 125 M175 79 L187 66 L187 129 L171 141 L157 125','#a7b5bd')+
-            p('M32 56 Q100 10 168 56 L180 116 L161 161 L100 183 L39 161 L20 116Z','#8294a8')+
-            p('M44 70 Q100 39 156 70 L166 115 L148 145 L100 160 L52 145 L34 115Z','#354d67')+
-            grad('window',[[0,'#b5e3eb'],[.5,'#699bb8'],[1,'#344e75']],true)+
-            p('M51 79 Q100 52 149 79 L154 113 L139 134 L100 145 L61 134 L46 113Z','url(#window)','#b9d0d7',2.5)+
-            jewel(100,114,42,25,'#79d3c7','#dbfff0','#4c8f9e')+
-            [ [48,61],[152,61],[36,119],[164,119],[64,153],[136,153] ].map(([x,y])=>c(x,y,4.2,'#dae5e5','#536477',1.6)).join('')+
-            l('M54 83 Q77 65 94 67','#e9ffff',3)+l('M77 169 H123','#dce4e5',3));
+        // Crystal Gear's function is damage reduction: the following twenty
+        // compositions represent defense, absorption or impact mitigation.
+        const rivet=(x,y)=>c(x,y,3.8,'#e1e4dc','#465266',1.5);
+        // 1. Medieval tournament helmet, reinforced brow and narrow visor.
+        make('def-greathelm','Iron Bastion',
+            p('M35 42 Q100 15 165 42 L176 89 L164 159 L100 184 L36 159 L24 89Z','#8a9ba8')+
+            p('M36 50 Q100 29 164 50 L162 75 L38 75Z','#c6d3d5')+
+            p('M39 85 L161 85 L157 106 L43 106Z','#283747')+
+            l('M49 91 H151','#81919d',2)+
+            p('M49 117 L151 117 L147 153 L100 172 L53 153Z','#aab8bc')+
+            p('M100 36 L112 42 L112 78 L105 85 L105 108 L116 118 L112 159 L100 176 L88 159 L84 118 L95 108 L95 85 L88 78 L88 42Z','#6b7b8a')+
+            [45,155].map(x=>rivet(x,63)+rivet(x,135)).join('')+
+            [65,77,123,135].map(x=>l('M'+x+' 127 v16','#536575',4)).join('')+l('M48 54 Q67 45 84 44','#f4f3e7',3));
+        // 2. Interlocking shield plates, overlapping rather than sharp weapons.
+        make('def-pavise','Pavise Guard',
+            p('M18 45 L77 20 L93 64 L80 150 L30 172 L15 117Z','#657f88')+
+            p('M182 45 L123 20 L107 64 L120 150 L170 172 L185 117Z','#657f88')+
+            p('M25 51 L70 33 L79 67 L68 140 L36 155 L28 115Z','#96b6b5')+
+            p('M175 51 L130 33 L121 67 L132 140 L164 155 L172 115Z','#96b6b5')+
+            p('M100 13 L151 39 L157 99 Q151 158 100 188 Q49 158 43 99 L49 39Z','#42596c')+
+            p('M100 28 L138 48 L143 99 Q139 145 100 170 Q61 145 57 99 L62 48Z','#86a2b1')+
+            p('M100 45 L121 67 L100 139 L79 67Z','#d4e5e2')+
+            l('M100 45 V139','#617f91',2)+[ [66,55],[134,55],[63,108],[137,108],[100,160] ].map(v=>rivet(...v)).join(''));
+        // 3. Energy barrier projected by four distinct emitter pods.
+        make('def-barrier','Aegis Field',
+            grad('field',[[0,'#e9fff7'],[.46,'#92ded8'],[1,'#5589b7']],true)+
+            c(100,100,77,'url(#field)','#5e9db5',4)+c(100,100,64,'none','#d8f8ef',2)+
+            poly('100,39 153,70 153,130 100,161 47,130 47,70','none','#f1fff5',2.5)+
+            l('M47 70 L100 100 L153 70 M47 130 L100 100 L153 130 M100 39 V161','#cbf8ec',2.2)+
+            [0,90,180,270].map(t=>g(p('M80 14 L120 14 L128 33 L119 48 L81 48 L72 33Z','#526c83')+p('M85 22 H115 L119 33 L114 39 H86 L81 33Z','#a9f5e1')+rivet(100,18),'rotate('+t+' 100 100)')).join('')+
+            c(100,100,24,'#427c9a','#e4ffef',3)+p('M100 82 L116 89 L113 109 L100 120 L87 109 L84 89Z','#dcfff4','none',0));
+        // 4. Armadillo, layered curved bands form a compact natural helmet.
+        make('def-armadillo','Armadillo Shell',
+            p('M31 82 Q19 32 71 20 Q129 4 169 50 Q190 80 178 130 Q155 179 99 180 Q47 179 22 141 L11 121Z','#927c63')+
+            p('M26 100 L12 121 L31 143 L65 139 L75 121 L56 96Z','#c0a789')+
+            p('M36 105 L24 76 L42 79 L57 99 M54 103 L61 79 L76 86 L71 115','#b6a086')+
+            c(40,123,4,'#423c3a','none',0)+c(19,122,4.2,'#514744')+
+            [ [62,39,125,34,170,76],[58,57,132,51,180,95],[60,78,139,70,181,114],[67,100,145,90,169,135],[80,124,138,113,151,154] ].map(([x,y,u,v,z,q],i)=>p('M'+x+' '+y+' Q'+u+' '+v+' '+z+' '+q+' Q'+(z-6)+' '+(q+12)+' '+(z-17)+' '+(q+15)+' Q'+(u-9)+' '+(v+15)+' '+(x+2)+' '+(y+17)+'Z',i%2?'#b8a183':'#d0b998','#6b6055',2.7)).join('')+
+            p('M77 145 Q108 167 144 153 Q125 177 98 180 L77 167Z','#9b826b')+l('M68 45 Q100 31 130 43','#ead5b4',3));
+        // 5. Industrial impact helmet, shock-absorbing yellow bumpers.
+        make('def-impact','Impact Dampener',
+            p('M39 35 L61 21 L139 21 L161 35 L180 77 L180 134 L155 164 L45 164 L20 134 L20 77Z','#52616c')+
+            p('M36 69 L53 42 L147 42 L164 69 L160 119 L40 119Z','#d3ac58')+
+            p('M47 73 L62 53 L138 53 L153 73 L148 110 L52 110Z','#768a94')+
+            p('M57 77 L143 77 L139 99 L61 99Z','#344a58')+
+            p('M18 74 L35 62 L42 123 L34 142 L17 131Z','#b7c5c6')+
+            p('M182 74 L165 62 L158 123 L166 142 L183 131Z','#b7c5c6')+
+            p('M34 126 L166 126 L154 169 L46 169Z','#414e58')+
+            [57,80,103,126,149].map(x=>p('M'+(x-10)+' 130 h12 l-9 24 h-12Z','#e7c475','none',0)).join('')+
+            rivet(27,113)+rivet(173,113)+l('M61 35 H139','#b7c6ca',3));
+        // 6. Roman legionary helm, cheek protection and broad neck guard.
+        make('def-legion','Legionary',
+            p('M27 107 Q17 45 59 28 Q100 12 141 28 Q183 45 173 107 L164 142 L36 142Z','#ae8d65','#675745')+
+            p('M81 33 Q80 15 87 8 L113 8 Q120 15 119 33 L113 53 H87Z','#994e55')+
+            p('M40 77 Q100 49 160 77 L158 96 Q100 76 42 96Z','#d4b481','#796449')+
+            p('M48 98 L77 88 L79 122 L64 160 L38 151Z','#b89b72')+
+            p('M152 98 L123 88 L121 122 L136 160 L162 151Z','#b89b72')+
+            p('M41 145 Q100 160 159 145 L177 163 Q100 187 23 163Z','#c5a677','#77644c')+
+            p('M79 91 L121 91 L118 115 L82 115Z','#3b4146')+
+            l('M49 66 Q74 42 95 43 M151 66 Q126 42 105 43','#efd2a1',3)+rivet(57,111)+rivet(143,111));
+        // 7. Padded head protector with deep cushioning and wide ear pads.
+        make('def-padded','Shockfoam',
+            p('M30 56 Q100 11 170 56 L180 104 L162 155 L100 181 L38 155 L20 104Z','#334d5a')+
+            p('M45 61 Q64 31 100 32 Q136 31 155 61 L143 91 L57 91Z','#6a969f')+
+            p('M39 65 L57 92 L51 143 L34 152 L18 121 L18 87Z','#85aeb3')+
+            p('M161 65 L143 92 L149 143 L166 152 L182 121 L182 87Z','#85aeb3')+
+            p('M57 93 Q100 80 143 93 L149 143 L100 165 L51 143Z','#486575')+
+            p('M64 101 Q100 92 136 101 L139 126 L61 126Z','#263a46')+
+            l('M50 47 L59 60 M74 32 L82 52 M126 32 L118 52 M150 47 L141 60','#c4dad5',2.5)+
+            e(33,111,12,22,'#446774','#2b4955',2)+e(167,111,12,22,'#446774','#2b4955',2)+p('M75 143 H125 L120 156 H80Z','#b2c7c3'));
+        // 8. Ceramic composite helmet: contrasting armored tiles and seams.
+        make('def-ceramic','Ceramic Composite',
+            p('M100 17 L148 32 L176 70 L184 119 L155 166 L100 187 L45 166 L16 119 L24 70 L52 32Z','#4a5766')+
+            poly('100,26 145,40 156,75 100,90 44,75 55,40','#e4e6d9','#596b70',3)+
+            poly('27,76 44,81 89,98 89,134 41,148 25,116','#c6cec6','#596b70',3)+
+            poly('173,76 156,81 111,98 111,134 159,148 175,116','#c6cec6','#596b70',3)+
+            poly('100,99 111,135 100,175 89,135','#adbcc0','#596b70',3)+
+            poly('41,154 89,140 100,175 59,166','#dfe1d2','#596b70',3)+poly('159,154 111,140 100,175 141,166','#dfe1d2','#596b70',3)+
+            l('M70 53 L81 43 M132 46 L141 59 M34 93 L43 97 M157 97 L166 93','#faffee',2.5)+c(100,73,9,'#778d92','#485a64',2));
+        // 9. Honeycomb dome, reinforced perimeter and translucent cells.
+        let cells='';
+        for(const [x,y] of [[100,51],[60,75],[140,75],[100,99],[60,123],[140,123],[100,147]]){
+            cells+=g(poly('0,-24 21,-12 21,12 0,24 -21,12 -21,-12','#98b9b2','#3f6b72',3)+poly('0,-19 16,-10 0,0 -16,-10','#d5e7cc','none',0)+l('M0 0 L16 10 M0 0 L-16 10','#719b9b',2),'translate('+x+' '+y+')');
+        }
+        make('def-honeycomb','Honeycomb Armor',
+            p('M100 15 L174 55 L185 112 L148 171 L100 188 L52 171 L15 112 L26 55Z','#45646c')+
+            p('M100 29 L163 63 L170 112 L140 157 L100 173 L60 157 L30 112 L37 63Z','#688e91')+cells+
+            l('M37 63 L100 29 L163 63 M60 157 L100 173 L140 157','#b7d1b3',3));
+        // 10. Arctic rescue helmet with an inflatable protection collar.
+        make('def-rescue','Rescue Airbag',
+            e(100,120,86,61,'#b67b49','#6c5244',4)+
+            p('M24 111 Q28 83 63 77 L78 99 L70 152 L44 165 Q15 145 24 111Z','#efb676','#9c6a49',3)+
+            p('M176 111 Q172 83 137 77 L122 99 L130 152 L156 165 Q185 145 176 111Z','#efb676','#9c6a49',3)+
+            p('M44 76 Q44 29 100 20 Q156 29 156 76 L147 118 L53 118Z','#e5e7dc')+
+            p('M49 65 Q100 43 151 65 L149 89 L51 89Z','#ae6850')+
+            p('M59 93 H141 L132 112 H68Z','#526671')+
+            p('M82 34 H118 V50 H82Z','#b2c4c0','#6b8184',2)+
+            l('M33 115 Q27 138 43 150 M167 115 Q173 138 157 150','#f9d59c',3)+
+            p('M77 142 H123 L129 167 Q100 182 71 167Z','#d59a61','#936247',3)+l('M100 147 V169','#f2ca89',2));
+        // 11. Defensive fortress crenellations, ringed walls and gate.
+        make('def-fort','Citadel Bulwark',
+            p('M25 49 H48 V30 H70 V49 H88 V24 H112 V49 H130 V30 H152 V49 H175 L169 151 L100 185 L31 151Z','#87969a')+
+            p('M28 66 Q100 80 172 66 L167 85 Q100 101 33 85Z','#c6ceca')+
+            [ [36,94,66,23],[102,94,62,23],[40,122,43,22],[87,122,70,22] ].map(([x,y,w,h],i)=>p('M'+x+' '+y+' h'+w+' v'+h+' h-'+w+'Z',i%2?'#aab5b4':'#9ca8aa','#687d83',2)).join('')+
+            p('M76 160 V126 Q76 106 100 106 Q124 106 124 126 V160 L100 174Z','#384c58')+
+            p('M84 160 V128 Q100 109 116 128 V160 L100 168Z','#a78b66')+l('M100 122 V167 M90 126 V160 M110 126 V160','#675e53',2)+l('M38 56 H162','#e2e5d8',3));
+        // 12. Flexible chainmail coif with face opening and metal links.
+        let mesh='';
+        for(let y=42;y<=157;y+=10)for(let x=38;x<=162;x+=10){
+            if(((x-100)/65)**2+((y-100)/78)**2>1||x>65&&x<135&&y>=78&&y<=125)continue;
+            mesh+=e(x+(y%20?3:0),y,6,4.2,'none',((x+y)%3?'#aab9bc':'#dde0d8'),1.8);
+        }
+        make('def-chainmail','Mail Coif',
+            p('M100 19 Q158 20 174 72 L169 132 L183 157 L150 176 L100 185 L50 176 L17 157 L31 132 L26 72 Q42 20 100 19Z','#647782')+
+            mesh+p('M56 77 Q100 49 144 77 L137 123 L100 144 L63 123Z','#384c59')+
+            p('M60 81 Q100 58 140 81 L135 91 Q100 73 65 91Z','#c6d0cc')+
+            p('M65 122 L100 140 L135 122 L130 142 L100 159 L70 142Z','#98a9af')+
+            l('M48 51 Q64 31 85 29','#e3e5d8',2.5));
+        // 13. Braced wooden riot shield, metal bands and visible impact dent.
+        make('def-wood','Oak Ward',
+            p('M100 18 L155 35 L177 72 L171 124 Q152 169 100 188 Q48 169 29 124 L23 72 L45 35Z','#5d524b')+
+            p('M100 30 L148 44 L165 76 L159 120 Q142 157 100 174 Q58 157 41 120 L35 76 L52 44Z','#b78e65')+
+            l('M65 44 L58 139 M88 34 L85 167 M112 34 L115 167 M135 44 L142 139','#7d604e',3)+
+            l('M49 77 Q56 65 51 50 M121 57 Q115 82 125 110 M95 133 Q102 146 99 158','#d9af80',2)+
+            p('M38 68 Q100 82 162 68 L163 85 Q100 100 37 85Z','#929fa2')+
+            p('M42 117 Q100 139 158 117 L151 139 Q100 157 49 139Z','#929fa2')+
+            c(100,103,25,'#71818a')+c(100,103,17,'#b2c0c0')+p('M89 101 L101 91 L113 102 L104 114 L93 111Z','#677a82','none',0)+
+            [ [49,80],[151,80],[57,132],[143,132] ].map(v=>rivet(...v)).join(''));
+        // 14. Laminated glass dome with a crack arrested by inner layers.
+        make('def-laminate','Laminated Visor',
+            p('M24 75 Q25 31 100 17 Q175 31 176 75 L181 122 L153 163 L100 183 L47 163 L19 122Z','#516f86')+
+            p('M34 77 Q38 43 100 30 Q162 43 166 77 L169 117 L143 150 L100 166 L57 150 L31 117Z','#9cced5')+
+            p('M44 78 Q49 51 100 41 Q151 51 156 78 L158 111 L135 139 L100 153 L65 139 L42 111Z','#c3e3df','#679cad',2)+
+            p('M55 86 L81 64 L99 83 L127 55 L149 83 L144 118 L112 134 L87 122 L62 139 L48 114Z','#8fc6ce','none',0)+
+            l('M126 68 L113 83 L129 97 L116 112 L131 123 M113 83 L92 77 M129 97 L148 88 M116 112 L96 117','#e9fff5',2.3)+
+            l('M52 72 Q75 50 99 47','#fffdf0',3)+
+            p('M27 118 L50 130 L65 158 L100 172 L135 158 L150 130 L173 118 L164 148 L100 185 L36 148Z','#6b8595')+
+            rivet(45,137)+rivet(155,137)+rivet(100,175));
+        // 15. Reinforced sandbag emplacement, staggered layers.
+        make('def-sandbag','Trench Defender',
+            p('M25 54 L54 27 L146 27 L175 54 L184 135 L158 173 L42 173 L16 135Z','#7c7361')+
+            [[56,52,30,18,-20],[100,41,31,18,0],[144,52,30,18,20],[31,86,21,30,-12],[169,86,21,30,12],[51,129,33,23,20],[149,129,33,23,-20],[100,155,37,23,0]].map(([x,y,rx,ry,t],i)=>g(e(0,0,rx,ry,i%2?'#b6ad89':'#cec4a0','#766f5c',2.6)+l('M'+(-rx+8)+' 0 Q0 '+(-ry+6)+' '+(rx-8)+' 0','#e4d8b6',1.7)+l('M'+(-rx+10)+' '+(ry-6)+' Q0 '+(ry+1)+' '+(rx-10)+' '+(ry-6),'#968c70',1.6),'translate('+x+' '+y+') rotate('+t+')')).join('')+
+            p('M65 73 Q100 63 135 73 L143 107 L100 130 L57 107Z','#53665e')+p('M77 84 H123 L129 102 L100 117 L71 102Z','#7a8a74')+l('M87 95 H113','#c7ceb1',3));
+        // 16. Space suit pressure helmet with protective bumper cage.
+        make('def-pressure','Orbital Safety',
+            c(100,100,79,'#abb6c1')+
+            p('M25 83 Q32 35 100 26 Q168 35 175 83 L164 128 L36 128Z','#dde0db')+
+            p('M44 66 Q100 35 156 66 L165 105 L143 137 L57 137 L35 105Z','#4f677e')+
+            grad('spacevisor',[[0,'#cee5e1'],[.48,'#81a8be'],[1,'#394d72']],true)+p('M52 73 Q100 48 148 73 L154 102 L137 124 H63 L46 102Z','url(#spacevisor)','#7998a8',2)+
+            p('M31 94 L18 106 L24 148 L47 167 L59 148 L48 126Z','#84939e')+
+            p('M169 94 L182 106 L176 148 L153 167 L141 148 L152 126Z','#84939e')+
+            p('M45 145 Q100 159 155 145 L147 173 Q100 185 53 173Z','#d5d9d5')+
+            l('M59 79 Q76 66 93 66','#f0ffff',3)+[69,84,100,116,131].map(x=>l('M'+x+' 157 v10','#8496a3',3)).join('')+rivet(31,130)+rivet(169,130));
+        // 17. Natural beetle carapace with overlapping hard wing covers.
+        make('def-carapace','Carapace Guard',
+            p('M100 19 Q145 19 164 57 Q183 96 162 144 Q142 178 100 185 Q58 178 38 144 Q17 96 36 57 Q55 19 100 19Z','#364d50')+
+            p('M100 25 Q61 27 48 68 L54 85 Q79 77 100 69 Q121 77 146 85 L152 68 Q139 27 100 25Z','#8baf9c')+
+            p('M96 76 Q48 71 38 110 Q40 153 94 179Z','#5e8a7e')+
+            p('M104 76 Q152 71 162 110 Q160 153 106 179Z','#729b89')+
+            l('M100 75 V177','#2c4445',5)+l('M52 107 Q67 84 85 84 M148 107 Q133 84 115 84','#c2d6ae',3)+
+            [ [53,121,73,138],[58,143,80,158],[147,121,127,138],[142,143,120,158] ].map(([x,y,u,v])=>l('M'+x+' '+y+' L'+u+' '+v,'#a1bea2',2)).join('')+
+            p('M78 52 L100 40 L122 52 L116 66 H84Z','#426b62')+l('M82 49 L99 45','#cde1b9',2));
+        // 18. Impact-spreading segmented hydraulic armor.
+        make('def-hydraulic','Hydraulic Guard',
+            p('M49 24 L151 24 L174 50 L182 104 L164 163 L100 184 L36 163 L18 104 L26 50Z','#495c6a')+
+            p('M60 39 H140 L153 65 L146 121 L100 146 L54 121 L47 65Z','#94a6aa')+
+            p('M73 53 H127 L137 71 L130 111 L100 128 L70 111 L63 71Z','#6d8993')+
+            [ [34,67,48,128],[166,67,152,128] ].map(([x,y,u,v])=>l('M'+x+' '+y+' L'+u+' '+v,'#303e4d',18)+l('M'+x+' '+y+' L'+u+' '+v,'#c7d6d3',10)+l('M'+x+' '+y+' L'+(x+(u-x)*.55)+' '+(y+(v-y)*.55),'#60788b',15)+rivet(x,y)+rivet(u,v)).join('')+
+            p('M48 142 L100 155 L152 142 L146 165 L100 179 L54 165Z','#788f98')+
+            p('M85 72 H115 L122 90 L100 112 L78 90Z','#b4c9bd')+l('M100 78 V101','#526d77',3)+rivet(100,167));
+        // 19. Woven bamboo protective helmet with lacquered rim.
+        let weave='';
+        for(let i=0;i<9;i++){
+            const x=44+i*14;
+            weave+=l('M'+x+' 47 Q'+(x-8)+' 99 '+x+' 149','#765e4b',9)+l('M'+x+' 47 Q'+(x-8)+' 99 '+x+' 149','#cfb486',6);
+        }
+        for(let i=0;i<7;i++){
+            const y=55+i*14;
+            weave+=l('M39 '+y+' Q100 '+(y+12)+' 161 '+y,'#8a6c4e',6)+l('M39 '+y+' Q100 '+(y+12)+' 161 '+y,'#e1c99b',3);
+        }
+        make('def-bamboo','Bamboo Lamellar',
+            p('M100 18 Q170 25 176 97 L165 150 Q100 186 35 150 L24 97 Q30 25 100 18Z','#a68d66')+
+            p('M100 30 Q155 36 164 95 L156 142 Q100 171 44 142 L36 95 Q45 36 100 30Z','#c2a678')+weave+
+            p('M28 130 Q100 155 172 130 L165 155 Q100 181 35 155Z','#586b5c','#46584e',3)+
+            p('M89 28 H111 L117 133 L100 150 L83 133Z','#6b806b','#46584e',3)+
+            l('M100 37 V135','#b0be9b',3)+[47,72,100,128,153].map((x,i)=>c(x,148+(i===2?10:4),4,'#d7c291','#625e4f',1.6)).join(''));
+        // 20. Heavy defensive golem, thick rounded masonry protecting a core.
+        make('def-golem','Stone Sentinel',
+            p('M24 56 L57 27 L88 32 L112 32 L143 27 L176 56 L184 116 L158 163 L100 183 L42 163 L16 116Z','#67777c')+
+            p('M28 62 L61 39 L83 52 L74 93 L36 104 L23 87Z','#a4aeaa')+
+            p('M172 62 L139 39 L117 52 L126 93 L164 104 L177 87Z','#a4aeaa')+
+            p('M24 119 L67 106 L82 140 L64 168 L40 156Z','#84938f')+
+            p('M176 119 L133 106 L118 140 L136 168 L160 156Z','#84938f')+
+            p('M85 38 L115 38 L137 79 L124 121 L100 149 L76 121 L63 79Z','#506b76')+
+            p('M100 55 L119 77 L112 113 L100 129 L88 113 L81 77Z','#9bd7c9')+
+            p('M100 55 V129 L88 113 L81 77Z','#c6f0dc','none',0)+
+            p('M77 149 L100 160 L123 149 L131 171 L100 185 L69 171Z','#9ba8a0')+
+            l('M37 74 L54 56 M146 56 L163 74 M39 131 L51 148 M161 131 L149 148','#d5d9c8',2.8));
         // 21. Mineral illustration: natural amethyst quartz points,
         // irregular rock matrix, translucent zoning and fracture detail.
         let amethyst='';
@@ -2870,7 +2914,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.63',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.64',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
