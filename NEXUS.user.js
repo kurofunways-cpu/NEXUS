@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.75
+// @version      3.9.76
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -2797,6 +2797,14 @@
         return removed;
     }
 
+    // Game hat textures use a left-facing source frame. Normalize only
+    // newly exported community artwork; never rotate already published IDs.
+    function nxCommunityFacingAngle(facing,rotation=0){
+        const angles={left:0,up:-90,right:180,down:90};
+        const base=Object.prototype.hasOwnProperty.call(angles,facing)?angles[facing]:0;
+        const fine=Number(rotation);
+        return (base+(Number.isFinite(fine)?Math.max(-180,Math.min(180,fine)):0))*Math.PI/180;
+    }
     function createCommunityHatStore(onChange){
         const panel=document.createElement('div');panel.className='aio-community-store';panel.hidden=true;
         const make=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text)el.textContent=text;return el;};
@@ -2812,7 +2820,7 @@
         const editor=make('div','aio-community-editor');editor.hidden=true;
         const name=make('input','aio-community-input');name.type='text';name.placeholder='Skin name';name.maxLength=32;
         const file=make('input','aio-community-input');file.type='file';file.accept='image/png,image/webp';
-        const preview=make('canvas','aio-community-preview');preview.width=128;preview.height=128;
+        const preview=make('canvas','aio-community-preview');preview.width=176;preview.height=176;preview.style.width='176px';preview.style.height='176px';
         const output=document.createElement('canvas');output.width=128;output.height=128;
         let inputImage=null,sourceImage=null,loading=0,backgroundRemoved=false,publishing=false;
         const processed=document.createElement('canvas');
@@ -2847,24 +2855,49 @@
             const row=make('label','aio-community-slider'),text=make('span','',label),input=make('input','');input.type='range';input.min=min;input.max=max;input.value=value;
             row.append(text,input);controls.append(row);input.addEventListener('input',draw);return input;
         };
-        const scale=slider('Size',50,150,100),offsetX=slider('X',-40,40,0),offsetY=slider('Y',-40,40,0),rotation=slider('Rotation',-180,180,0);
+        const scale=slider('Size',50,150,100),offsetX=slider('X',-40,40,0),offsetY=slider('Y',-40,40,0),rotation=slider('Fine rotation',-180,180,0);
+        const facingRow=make('label','aio-community-slider'),facing=make('select','aio-community-input');
+        for(const [value,label] of [['up','Up'],['right','Right'],['down','Down'],['left','Left']]){
+            const opt=make('option','',label);opt.value=value;facing.append(opt);
+        }
+        facing.value='up';facingRow.append(make('span','','Image currently faces'),facing);facing.addEventListener('change',draw);
+        const flipRow=make('label','aio-community-slider'),flip=make('input','');flip.type='checkbox';
+        flipRow.append(make('span','','Mirror artwork'),flip);flip.addEventListener('change',draw);
+        controls.prepend(facingRow,flipRow);
+        const previewAngle=slider('Preview aim (not saved)',-180,180,0);
+        const guide=make('div','aio-hat-selected','Match the face of your skin to the arrow and weapon. The game rotates the finished texture automatically.');
+        const reset=button('Reset alignment');
+        function resetAlignment(direction='up'){
+            facing.value=direction;flip.checked=false;scale.value=100;offsetX.value=0;offsetY.value=0;rotation.value=0;previewAngle.value=0;draw();
+        }
+        reset.addEventListener('click',()=>resetAlignment());
         const publish=button('Publish publicly'),cancel=button('Cancel');
         const notice=make('div','aio-hat-selected','Public upload · use an image you have permission to share.');
         const editButtons=make('div','aio-community-toolbar');editButtons.append(publish,cancel);
-        editor.append(name,file,backgroundTools,preview,controls,notice,editButtons);
+        editor.append(name,file,backgroundTools,guide,preview,controls,reset,notice,editButtons);
         function draw(){
             const ctx=output.getContext('2d');ctx.clearRect(0,0,128,128);
             if(inputImage){
                 const w=inputImage.naturalWidth||inputImage.width,h=inputImage.naturalHeight||inputImage.height,k=128/Math.max(w,h)*Number(scale.value)/100;
-                ctx.save();ctx.translate(64+Number(offsetX.value),64+Number(offsetY.value));ctx.rotate(Number(rotation.value)*Math.PI/180);
-                ctx.drawImage(inputImage,-w*k/2,-h*k/2,w*k,h*k);ctx.restore();
+                ctx.save();ctx.translate(64+Number(offsetX.value),64+Number(offsetY.value));ctx.rotate(nxCommunityFacingAngle(facing.value,rotation.value));
+                ctx.scale(1,flip.checked?-1:1);ctx.drawImage(inputImage,-w*k/2,-h*k/2,w*k,h*k);ctx.restore();
             }
-            const p=preview.getContext('2d');p.clearRect(0,0,128,128);
-            // Approximate silhouette only: the exported PNG contains no avatar.
-            p.fillStyle='#77905a';p.fillRect(0,0,128,128);
+            const p=preview.getContext('2d');p.clearRect(0,0,176,176);
+            // Approximate avatar only. The entire preview rotates, but the
+            // exported 128px texture stays in the game's left-facing frame.
+            p.fillStyle='#77905a';p.fillRect(0,0,176,176);
+            p.save();p.translate(88,88);p.rotate(Number(previewAngle.value)*Math.PI/180);
             p.strokeStyle='#303638';p.lineWidth=3;p.fillStyle='#8baec8';
-            p.beginPath();p.arc(64,64,39,0,Math.PI*2);p.fill();p.stroke();
-            p.drawImage(output,0,0);
+            p.beginPath();p.arc(0,0,39,0,Math.PI*2);p.fill();p.stroke();
+            // Weapon and hands are guides; none of them enters the PNG.
+            p.fillStyle='#ac8055';p.fillRect(-65,23,48,8);p.strokeRect(-65,23,48,8);
+            p.fillStyle='#aeb8bf';p.fillRect(-73,12,16,30);p.strokeRect(-73,12,16,30);
+            p.fillStyle='#8baec8';
+            for(const y of [-27,27]){p.beginPath();p.arc(-30,y,10,0,Math.PI*2);p.fill();p.stroke();}
+            p.drawImage(output,-64,-64);
+            p.fillStyle='#fff';p.strokeStyle='#303638';p.lineWidth=2;
+            p.beginPath();p.moveTo(-82,0);p.lineTo(-69,-7);p.lineTo(-69,7);p.closePath();p.fill();p.stroke();
+            p.restore();
             publish.disabled=!inputImage||publishing;updateBackgroundButtons();
         }
         draw();
@@ -2873,7 +2906,7 @@
             if(!blob)return;
             if(!['image/png','image/webp'].includes(blob.type)||blob.size>2097152){status.textContent='Use PNG or WEBP up to 2 MB';return;}
             const img=new Image(),url=URL.createObjectURL(blob);
-            img.onload=()=>{URL.revokeObjectURL(url);if(token!==loading)return;if(img.naturalWidth>2048||img.naturalHeight>2048){status.textContent='Maximum input size: 2048px';return;}sourceImage=inputImage=img;status.textContent='';draw();};
+            img.onload=()=>{URL.revokeObjectURL(url);if(token!==loading)return;if(img.naturalWidth>2048||img.naturalHeight>2048){status.textContent='Maximum input size: 2048px';return;}sourceImage=inputImage=img;status.textContent='';resetAlignment('up');};
             img.onerror=()=>{URL.revokeObjectURL(url);if(token===loading)status.textContent='Could not open image';};img.src=url;
         });
         function render(){
@@ -2890,7 +2923,23 @@
                         nxCommunitySetOwned(meta,add);onChange();render();
                     }catch(e){status.textContent=e.message;}
                 });
-                tile.append(img,label,toggle);grid.append(tile);
+                const edit=button('Edit copy');
+                edit.addEventListener('click',async()=>{
+                    if(publishing)return;
+                    const record=await nxCommunityLoad(meta.id);
+                    if(!record||record.hat!==meta.hat){status.textContent='Skin unavailable';return;}
+                    const token=++loading,copy=new Image();
+                    copy.onload=()=>{
+                        if(token!==loading||publishing)return;
+                        sourceImage=inputImage=copy;backgroundRemoved=false;file.value='';
+                        name.value=meta.label;filter.value=String(meta.hat);editor.hidden=false;
+                        resetAlignment('left');status.textContent='Adjust the direction, then publish a new copy.';
+                        editor.scrollIntoView({block:'nearest'});
+                    };
+                    copy.onerror=()=>{if(token===loading)status.textContent='Could not open skin';};
+                    copy.src=record.src;
+                });
+                tile.append(img,label,toggle,edit);grid.append(tile);
                 nxCommunityLoad(meta.id).then(record=>{if(img.isConnected&&record?.hat===meta.hat)img.src=record.src;});
             }
             if(loaded&&!items.length)grid.append(make('span','aio-hat-selected','No community skins yet'));
@@ -3466,7 +3515,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.75',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.76',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
