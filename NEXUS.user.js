@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.68
+// @version      3.9.69
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1969,7 +1969,259 @@
             l('M50 15 V45',3),true);
         return a;
     }
-    const nxHatCatalog=new Map([[1,nxBushArtwork()],[4,nxCrystalArtwork()],[5,nxSpikeArtwork()],[14,[]]]);
+
+    // Redraw only the unapproved concepts; approved art keeps its exact
+    // original bytes and saved cosmetic IDs. Independent compositions
+    // share only the primitive serializers and the native facing angle.
+    function nxRefreshHatArtwork(collection,original){
+        const ink='#303639';
+        const p=(d,f,w=3.7)=>'<path d="'+d+'" fill="'+f+'" stroke="'+ink+'" stroke-width="'+w+'" stroke-linecap="round" stroke-linejoin="round"/>';
+        const flat=(d,f)=>'<path d="'+d+'" fill="'+f+'"/>';
+        const e=(x,y,rx,ry,f,w=3.3)=>'<ellipse cx="'+x+'" cy="'+y+'" rx="'+rx+'" ry="'+ry+'" fill="'+f+'" stroke="'+ink+'" stroke-width="'+w+'"/>';
+        const c=(x,y,r,f,w=3.3)=>e(x,y,r,r,f,w);
+        const line=(d,col=ink,w=2.7)=>'<path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="'+w+'" stroke-linecap="round" stroke-linejoin="round"/>';
+        const dot=(x,y,r,f)=>c(x,y,r,f,0);
+        const eye=(x,y,r=4.8)=>dot(x,y,r,'#293337')+dot(x-1.3,y-1.5,1.35,'#f8f2dc');
+        const g=(v,t)=>'<g transform="'+t+'">'+v+'</g>';
+        const rim=(f='#967451')=>p('M16 73 Q50 84 84 73 L82 84 Q50 94 18 84Z',f,3.3)+line('M25 81 Q50 87 75 81',ink,2.1);
+        const petals=(n,body)=>Array.from({length:n},(_,i)=>g(body,'rotate('+(i*360/n)+' 50 49)')).join('');
+        const replacement=new Map();
+        const make=(key,body)=>{
+            const svg='<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 200 200"><g transform="rotate(-90 100 100) scale(2)" stroke-linejoin="round" stroke-linecap="round">'+body+'</g></svg>';
+            replacement.set(collection+'-'+key,'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg));
+        };
+        if(collection==='bush'){
+            // 1. A floppy mushroom cap with a sleepy cream-colored face.
+            make('toadstool',
+                p('M11 45 Q8 25 29 15 Q45 2 65 12 Q90 19 90 43 L78 54 Q50 63 22 54Z','#bc5d55')+
+                e(28,27,9,7,'#ede0ba',2.4)+e(61,20,11,7,'#ede0ba',2.4)+e(77,39,7,5,'#ede0ba',2.4)+
+                p('M26 50 Q50 61 74 50 L76 76 Q50 92 24 76Z','#d4b895')+eye(38,66)+eye(62,66)+line('M45 75 Q50 78 55 75')+
+                p('M19 48 Q50 59 81 48 L78 56 Q50 68 22 56Z','#8e5148',3));
+            // 2. Cactus creature, irregular arms and a tiny flower.
+            make('cactus',
+                p('M23 51 Q7 53 7 36 L7 23 Q7 16 15 16 Q22 17 22 25 V36 H30 M77 53 Q93 53 93 37 V28 Q93 20 85 20 Q78 20 78 28 V38 H70','#759a68')+
+                p('M26 35 Q26 12 50 12 Q74 12 74 35 L80 72 Q50 87 20 72Z','#8eb07b')+
+                line('M37 18 Q32 35 33 63 M63 18 Q68 35 67 63','#587d56',2.8)+
+                eye(38,47)+eye(62,47)+line('M45 57 Q50 60 55 57')+
+                p('M46 15 Q31 4 41 2 Q50 0 52 9 Q58 0 66 8 Q71 17 54 19Z','#cc7a86',2.8)+dot(51,11,4,'#e0c274')+rim('#a87c55'));
+            // 3. Sunny blossom with a recognizable little face.
+            make('sunflower',
+                petals(10,p('M40 23 Q31 9 50 5 Q69 9 60 23 L50 31Z','#d9b75e',3))+
+                c(50,49,32,'#96734b')+c(50,49,25,'#b38b58',2.8)+
+                eye(39,44,5.3)+eye(61,44,5.3)+line('M43 57 Q50 63 57 57','#594537',3)+
+                p('M25 73 Q12 59 10 70 Q14 88 34 85 M75 73 Q88 59 90 70 Q86 88 66 85','#718d62',3.3)+rim('#89694c'));
+            // 4. Reed frog with broad lily-pad body and round cheeks.
+            make('frog',
+                e(28,24,16,16,'#7f9d65')+e(72,24,16,16,'#7f9d65')+
+                p('M14 43 Q19 21 50 21 Q81 21 86 43 L87 69 Q50 87 13 69Z','#87a56d')+
+                e(28,27,10,9,'#e4d8a1',3)+e(72,27,10,9,'#e4d8a1',3)+eye(28,28,5.5)+eye(72,28,5.5)+
+                p('M19 52 Q50 39 81 52 L80 65 Q50 79 20 65Z','#c6ce91',3)+line('M35 55 Q50 62 65 55','#53684b',2.8)+dot(24,56,4.2,'#d7a47d')+dot(76,56,4.2,'#d7a47d')+rim('#708b59'));
+            // 5. Hedgehog tucked inside a short fan of leaves.
+            make('hedgehog',
+                p('M9 49 L18 37 L11 25 L28 25 L28 11 L43 20 L50 6 L57 20 L72 11 L72 25 L89 25 L82 37 L91 49 L83 72 L69 87 H31 L17 72Z','#88705b')+
+                p('M25 41 Q50 23 75 41 L79 60 Q68 81 50 85 Q32 81 21 60Z','#d7b892')+
+                p('M21 27 L33 37 L22 43 M79 27 L67 37 L78 43','#a98b6a',2.8)+eye(37,48)+eye(63,48)+p('M43 64 Q50 59 57 64 L50 70Z','#514037',2.5)+line('M50 70 V74')+rim('#79604d'));
+            // 6. Emerald beetle, chunky wings and visible feelers.
+            make('beetle',
+                line('M36 21 Q25 6 15 14 M64 21 Q75 6 85 14',ink,4)+dot(15,14,4,'#566c53')+dot(85,14,4,'#566c53')+
+                p('M20 32 L9 26 L10 43 L20 50 M80 32 L91 26 L90 43 L80 50 M21 63 L8 67 L16 83 L31 77 M79 63 L92 67 L84 83 L69 77','#67836b',3.3)+
+                p('M50 12 Q79 13 84 43 L85 64 Q73 88 50 90 Q27 88 15 64 L16 43 Q21 13 50 12Z','#6d9678')+
+                p('M50 34 Q26 28 21 54 Q23 76 50 86Z','#91b28a',3)+p('M50 34 Q74 28 79 54 Q77 76 50 86Z','#769b75',3)+
+                p('M29 24 Q50 12 71 24 L74 38 Q50 48 26 38Z','#416758',3)+eye(38,31,4)+eye(62,31,4));
+            // 7. A lotus blossom with five broad petals, not a jeweled helmet.
+            make('lotus',
+                p('M50 82 Q13 90 7 55 Q22 51 35 62 Q13 31 16 21 Q38 22 44 42 Q37 18 50 7 Q63 18 56 42 Q62 22 84 21 Q87 31 65 62 Q78 51 93 55 Q87 90 50 82Z','#d18fa6')+
+                p('M50 78 Q23 66 29 35 Q43 39 50 54 Q57 39 71 35 Q77 66 50 78Z','#e7b4bd',3.3)+
+                p('M50 82 Q31 77 40 56 L50 45 L60 56 Q69 77 50 82Z','#c97794',3)+
+                p('M13 68 Q29 83 50 80 Q71 83 87 68 L78 85 Q50 95 22 85Z','#73966c',3.5)+line('M31 53 L44 67 M69 53 L56 67','#b9688a',2.5));
+            // 8. Acorn pixie with a textured cap in only four broad bands.
+            make('acorn',
+                p('M15 38 Q15 18 36 14 L46 10 L48 4 L57 6 L58 12 Q83 16 85 38 L80 49 H20Z','#8f7759')+
+                p('M19 43 Q50 28 81 43 L76 67 Q68 86 50 89 Q32 86 24 67Z','#c79b6a')+
+                line('M26 24 Q50 17 74 24 M20 34 Q50 25 80 34','#635646',3)+line('M38 17 L35 35 M62 17 L65 35','#635646',2.8)+
+                eye(37,54)+eye(63,54)+line('M44 67 Q50 72 56 67','#6e523f',2.8)+rim('#987551'));
+            // 9. A little honey bee sheltering behind its own wax cap.
+            make('honey',
+                p('M30 33 Q6 27 9 13 Q24 6 39 22 M70 33 Q94 27 91 13 Q76 6 61 22','#dedccd',3.2)+
+                line('M39 21 Q35 5 27 8 M61 21 Q65 5 73 8',ink,3.6)+
+                p('M50 14 Q83 14 87 45 L84 72 Q50 91 16 72 L13 45 Q17 14 50 14Z','#d8b15c')+
+                p('M16 42 Q50 35 84 42 L86 53 Q50 47 14 53Z','#665647',3)+
+                p('M17 64 Q50 57 83 64 L79 77 Q50 86 21 77Z','#665647',3)+
+                e(50,31,20,13,'#e2c47f',3)+eye(42,31,4)+eye(58,31,4)+
+                line('M46 39 Q50 41 54 39','#6a5540',2.3));
+            // 10. Bonsai pot with three cloudlike foliage clusters.
+            make('bonsai',
+                p('M44 66 Q52 46 43 29 L52 23 Q62 43 58 66Z','#94714e',3.5)+
+                p('M44 45 L24 33 L28 25 L50 37 M55 42 L76 30 L81 38 L60 51','#94714e',3)+
+                p('M8 32 Q4 19 19 16 Q23 4 39 12 Q49 9 54 22 L49 35 Q29 45 8 32Z','#789d6c')+
+                p('M46 21 Q45 9 58 6 Q72 2 80 14 Q95 12 94 29 Q90 40 71 40 Q52 39 46 21Z','#90b17a')+
+                p('M27 58 H73 L80 70 L72 85 H28 L20 70Z','#ba8064')+
+                p('M20 59 Q50 66 80 59 L80 69 Q50 76 20 69Z','#d4a080',3)+eye(39,77,3.6)+eye(61,77,3.6));
+            // 11. Bamboo panda: a rounded face framed with tall leaves.
+            make('bamboo',
+                p('M14 69 L13 12 L23 10 L27 71 M86 69 L87 12 L77 10 L73 71','#8ca66d',3.5)+
+                p('M22 30 Q5 24 7 9 Q26 12 28 27 M78 30 Q95 24 93 9 Q74 12 72 27','#668f61',3)+
+                e(25,27,12,12,'#41494a')+e(75,27,12,12,'#41494a')+
+                p('M14 49 Q15 22 50 21 Q85 22 86 49 L80 73 Q50 88 20 73Z','#dedcc9')+
+                e(34,46,10,12,'#49504e',2.8)+e(66,46,10,12,'#49504e',2.8)+eye(34,46,3.8)+eye(66,46,3.8)+
+                p('M43 59 H57 L50 66Z','#394040',2.3)+rim('#71895d'));
+            // 12. Tiny forest golem with a leafy fringe.
+            make('golem',
+                p('M14 29 L31 15 L69 15 L86 29 L89 66 L76 83 H24 L11 66Z','#90978c')+
+                p('M17 27 Q20 9 37 15 Q45 5 56 15 Q73 8 82 24 L76 36 L60 31 L48 38 L32 30 L22 37Z','#769660')+
+                p('M23 42 L42 39 L45 52 L26 57Z','#464f48',3)+p('M77 42 L58 39 L55 52 L74 57Z','#464f48',3)+
+                flat('M29 44 L39 43 L39 49 L30 51Z','#d6d99b')+flat('M71 44 L61 43 L61 49 L70 51Z','#d6d99b')+
+                p('M34 66 L50 58 L66 66 L64 75 H36Z','#b9beb0',3)+line('M43 69 H57')+rim('#737e6c'));
+            // 13. Venus flytrap as a friendly face peeking through its jaws.
+            make('flytrap',
+                p('M14 44 Q3 17 30 9 Q51 6 50 35 Q49 6 70 9 Q97 17 86 44 L69 53 H31Z','#8ba66e')+
+                p('M21 25 Q39 14 44 35 L37 44 L24 39Z','#bc7b82',3)+p('M79 25 Q61 14 56 35 L63 44 L76 39Z','#bc7b82',3)+
+                p('M22 34 L27 43 L31 36 M37 34 L40 43 L44 35 M78 34 L73 43 L69 36 M63 34 L60 43 L56 35','#e3d6af',2.3)+
+                p('M20 55 Q50 38 80 55 L83 74 Q50 91 17 74Z','#69905e')+
+                e(50,60,21,13,'#b4c58a',3)+eye(40,59)+eye(60,59)+rim('#947750'));
+            // 14. Monarch butterfly, four big wings and a small friendly body.
+            make('butterfly',
+                p('M43 45 Q18 6 7 16 Q1 36 28 52 Q4 55 13 76 Q30 86 44 63Z','#c98e58')+
+                p('M57 45 Q82 6 93 16 Q99 36 72 52 Q96 55 87 76 Q70 86 56 63Z','#c98e58')+
+                p('M14 24 L28 30 L40 48 L23 42Z','#e4bc81',3)+p('M86 24 L72 30 L60 48 L77 42Z','#e4bc81',3)+
+                p('M16 63 L36 57 L30 73Z','#e8c68e',3)+p('M84 63 L64 57 L70 73Z','#e8c68e',3)+
+                e(50,55,12,25,'#655749')+e(50,34,11,11,'#81705b',3)+eye(46,34,3)+eye(54,34,3)+
+                line('M45 25 L38 12 M55 25 L62 12',ink,3.2));
+            // 15. Snail curling into a garden cap, head tilted to the side.
+            make('snail',
+                p('M14 69 Q11 47 29 43 L45 51 L81 51 Q91 55 91 69 L85 81 Q50 95 14 81Z','#9eb47d')+
+                c(58,42,31,'#b89a73')+c(58,42,23,'#d2b88e',3)+
+                p('M59 23 Q80 24 78 45 Q75 63 58 61 Q42 60 42 46 Q42 34 55 33 Q67 33 67 44 Q65 51 59 48','none',3.1)+
+                line('M20 52 L15 35 M32 48 L33 31',ink,3.2)+c(15,34,6,'#a8bd87',2.8)+c(33,30,6,'#a8bd87',2.8)+eye(15,34,2.8)+eye(33,30,2.8)+line('M21 63 Q26 67 31 63','#536747',2.6));
+            // 16. Daisies woven around an open green crown.
+            make('daisies',
+                p('M16 43 Q19 13 50 13 Q81 13 84 43 L85 72 Q50 87 15 72Z','#799a65')+
+                p('M20 44 Q50 21 80 44 L78 60 Q50 71 22 60Z','#a0b581',3)+
+                [[24,35],[50,19],[76,35]].map(([x,y])=>g(p('M0 -12 Q8 -16 8 -6 Q18 -6 12 2 Q15 10 5 9 Q0 18 -5 9 Q-15 10 -12 2 Q-18 -6 -8 -6 Q-8 -16 0 -12Z','#eae5cb',2.5)+c(0,0,5,'#d4b55f',2),'translate('+x+' '+y+')')).join('')+
+                eye(38,55)+eye(62,55)+line('M45 63 Q50 66 55 63')+rim('#8b7250'));
+            // Five material-inspired variants retain the same labels and IDs.
+            make('fern-real',
+                p('M18 72 Q9 46 21 24 Q25 44 41 45 Q33 14 50 7 Q67 14 59 45 Q75 44 79 24 Q91 46 82 72Z','#6f925d')+
+                [0,1,2].map(i=>p('M50 '+(21+i*16)+' Q34 '+(12+i*16)+' 29 '+(23+i*16)+' Q38 '+(31+i*16)+' 50 '+(32+i*16)+' Q62 '+(31+i*16)+' 71 '+(23+i*16)+' Q66 '+(12+i*16)+' 50 '+(21+i*16)+'Z','#91b37a',2.4)).join('')+
+                line('M50 12 V72','#4c7049',3)+rim('#a08357'));
+            make('straw-real',
+                p('M9 56 Q4 44 16 36 Q20 11 50 10 Q80 11 84 36 Q96 44 91 56 L85 72 Q50 87 15 72Z','#bc9e67')+
+                p('M22 37 Q50 24 78 37 L80 48 Q50 59 20 48Z','#98794e',3)+
+                line('M28 18 Q50 11 72 18 M23 29 Q50 20 77 29 M16 57 Q50 74 84 57','#91754c',2.6)+line('M37 14 L34 34 M63 14 L66 34','#e2c88d',2.5));
+            make('moss-real',
+                p('M17 30 L33 12 L66 12 L83 27 L90 55 L80 79 L50 90 L20 79 L10 55Z','#91968a')+
+                p('M16 29 Q18 12 36 16 Q46 6 58 14 Q76 6 84 29 L75 40 L61 34 L47 43 L31 34 L21 43Z','#74975f')+
+                line('M24 49 L38 46 L45 63 M68 47 L59 64 L70 75','#69766a',3)+flat('M21 53 L31 48 L35 56 L24 63Z','#b4b8a5')+rim('#777e6b'));
+            make('pinecone-real',
+                p('M50 8 Q69 15 80 36 L86 63 Q75 85 50 91 Q25 85 14 63 L20 36 Q31 15 50 8Z','#947355')+
+                [ [50,23],[32,36],[68,36],[50,49],[29,60],[71,60],[50,73] ].map(([x,y])=>g(p('M-13 -6 Q0 -15 13 -6 L10 5 L0 13 L-10 5Z','#b69a72',2.6)+line('M-6 -4 L0 5 L6 -4','#806348',2),'translate('+x+' '+y+')')).join(''));
+            make('boonie-real',
+                p('M7 56 Q3 40 19 36 Q25 11 50 10 Q75 11 81 36 Q97 40 93 56 L87 71 Q50 89 13 71Z','#858e66')+
+                p('M22 36 Q50 25 78 36 L80 48 Q50 59 20 48Z','#5d7054',3.2)+
+                flat('M27 27 L38 17 L47 22 L44 35 L27 36Z','#a7aa78')+flat('M54 15 L68 19 L74 32 L61 35Z','#657b59')+
+                line('M13 58 Q50 73 87 58','#657554',3)+line('M20 65 Q50 78 80 65','#a2a57a',2.2));
+        }else if(collection==='spike'){
+            // A rounded thorned cap with a broad face instead of a generic disc.
+            make('saw',
+                p('M50 7 L58 17 L72 10 L74 24 L88 24 L83 38 L94 47 L84 57 L91 70 L77 73 L74 87 L59 80 L50 93 L41 80 L26 87 L23 73 L9 70 L16 57 L6 47 L17 38 L12 24 L26 24 L28 10 L42 17Z','#98a9af')+
+                e(50,49,30,29,'#536a76')+p('M27 38 Q50 24 73 38 L72 58 Q50 69 28 58Z','#708b95',3)+
+                line('M34 44 L44 48 M66 44 L56 48','#e2d5a5',3.7)+p('M43 58 H57 L54 64 H46Z','#3c535e',2.7));
+            make('frost',
+                p('M13 51 L8 29 L28 38 L29 13 L43 24 L50 5 L57 24 L71 13 L72 38 L92 29 L87 51 L80 79 Q50 94 20 79Z','#9cc7d3')+
+                p('M26 41 L50 19 L74 41 L69 70 Q50 84 31 70Z','#c1dfe0',3)+
+                flat('M50 19 L50 74 L31 70 L26 41Z','#dfeddf')+
+                p('M32 46 L44 43 L43 53 L34 55Z','#50778d',2.6)+p('M68 46 L56 43 L57 53 L66 55Z','#50778d',2.6)+rim('#6a8c9f'));
+            make('urchin',
+                p('M50 5 L59 19 L72 9 L74 26 L88 21 L84 38 L96 46 L85 57 L94 70 L78 73 L78 89 L63 82 L50 95 L37 82 L22 89 L22 73 L6 70 L15 57 L4 46 L16 38 L12 21 L26 26 L28 9 L41 19Z','#87769c')+
+                c(50,50,31,'#a18bb0')+e(50,51,22,18,'#c6aec4',3)+
+                eye(41,49,5.5)+eye(59,49,5.5)+p('M43 62 Q50 57 57 62 L50 67Z','#665372',2.6)+
+                [ [33,28],[66,28],[26,68],[74,68] ].map(([x,y])=>dot(x,y,3,'#d6b7cd')).join(''));
+            make('scorpion',
+                p('M62 30 Q86 23 81 12 L75 9 L82 3 L93 10 Q99 33 77 43Z','#b88b69')+
+                p('M18 44 Q4 39 5 23 L17 15 L26 25 L17 33 L31 37 L32 50Z','#d09b75')+
+                p('M82 44 Q96 39 95 23 L83 15 L74 25 L83 33 L69 37 L68 50Z','#d09b75')+
+                p('M16 46 L8 57 L21 64 L11 75 L27 80 M84 46 L92 57 L79 64 L89 75 L73 80','#a77359',3.3)+
+                p('M25 35 Q50 19 75 35 L81 68 Q50 92 19 68Z','#b98361')+
+                p('M29 42 Q50 31 71 42 L71 52 Q50 62 29 52Z','#d6a77c',3)+
+                eye(38,43,4.5)+eye(62,43,4.5)+line('M29 64 Q50 76 71 64','#805c49',3)+line('M34 76 Q50 83 66 76','#805c49',2.6));
+            make('rhino-beetle',
+                p('M35 29 Q35 14 46 10 L50 3 L57 12 L53 20 L65 29Z','#66847b')+
+                p('M21 35 L8 27 L8 43 L19 49 M79 35 L92 27 L92 43 L81 49 M19 62 L8 68 L15 82 L28 77 M81 62 L92 68 L85 82 L72 77','#647d75',3.3)+
+                p('M50 19 Q80 19 86 48 L83 70 Q50 94 17 70 L14 48 Q20 19 50 19Z','#548776')+
+                p('M50 40 Q27 33 21 56 Q23 76 50 87Z','#82a896',3)+p('M50 40 Q73 33 79 56 Q77 76 50 87Z','#699180',3)+
+                p('M29 27 Q50 17 71 27 L73 40 Q50 49 27 40Z','#41675d',3)+eye(39,32,4.5)+eye(61,32,4.5));
+            make('lantern',
+                p('M39 19 V8 Q50 0 61 8 V19Z','#79718e')+
+                p('M14 30 L26 16 L50 23 L74 16 L86 30 L78 40 H22Z','#756b89')+
+                p('M23 38 H77 L84 69 L72 88 H28 L16 69Z','#53665e')+
+                p('M32 44 H68 L73 68 L63 79 H37 L27 68Z','#94b992',3)+
+                p('M50 72 Q34 60 46 49 Q45 60 51 56 Q58 51 55 45 Q70 62 60 72Z','#e0e0a0',2.7)+
+                line('M32 40 L38 81 M68 40 L62 81',ink,3.4)+p('M18 73 L30 83 H70 L82 73 L76 91 H24Z','#766d89',3));
+            make('thorn-vine',
+                p('M11 47 L6 24 L25 31 L28 11 L43 23 L51 7 L61 23 L77 11 L77 33 L94 25 L89 51 L82 77 Q50 93 18 77Z','#7f9b6f')+
+                p('M20 49 Q50 27 80 49 L77 67 Q50 80 23 67Z','#a5b77d',3)+
+                p('M14 41 L4 38 L10 58 M87 42 L96 38 L90 58 M35 18 L28 5 L23 18 M65 18 L72 5 L77 18','#d0ca99',2.9)+
+                eye(38,49)+eye(62,49)+line('M44 60 Q50 64 56 60')+rim('#68825e'));
+            make('mech-spider',
+                p('M28 34 L14 15 L5 26 L19 47 M72 34 L86 15 L95 26 L81 47 M24 47 L6 48 L7 64 L23 61 M76 47 L94 48 L93 64 L77 61 M29 63 L15 83 L27 90 L40 72 M71 63 L85 83 L73 90 L60 72','#82949f')+
+                p('M50 17 L76 29 L84 53 L73 77 L50 87 L27 77 L16 53 L24 29Z','#647b8a')+
+                p('M29 38 H71 L76 53 L65 65 H35 L24 53Z','#354951',3.4)+
+                e(40,51,7,5,'#d7a86b',2.4)+e(60,51,7,5,'#d7a86b',2.4)+dot(38,50,2,'#f0dfb5')+dot(58,50,2,'#f0dfb5')+
+                p('M39 70 H61 L58 79 H42Z','#a6b0b3',3));
+            make('angler',
+                p('M23 37 L6 23 L8 56 L20 65 M76 37 L94 22 L88 59 L79 67','#6c939a')+
+                p('M50 26 Q75 22 87 47 L83 73 Q50 96 17 73 L13 47 Q25 22 50 26Z','#6b939c')+
+                p('M23 51 Q50 39 77 51 L76 72 Q50 88 24 72Z','#384d57',3)+
+                p('M29 53 L34 64 L40 49 M60 49 L66 64 L71 53 M42 76 L47 65 L52 77 M56 76 L61 66 L66 73','#dddcca',2.3)+
+                e(32,40,9,9,'#d5deb2',3)+e(68,40,9,9,'#d5deb2',3)+eye(32,41,4.7)+eye(68,41,4.7)+
+                line('M50 26 Q42 7 60 8 Q71 8 72 18','#486873',4)+c(72,18,8,'#b6d6a7',3)+dot(70,16,2.7,'#f4eed0'));
+            make('comet',
+                p('M15 62 L7 33 L32 39 L23 9 L48 26 L65 6 L71 29 L92 18 L83 46 Q96 75 67 89 Q38 99 15 62Z','#c57358')+
+                p('M22 58 L17 44 L38 48 L34 26 L51 40 L64 23 L68 44 L83 34 L75 54 Q84 77 60 84 Q35 87 22 58Z','#dfa36a',3)+
+                p('M30 46 L49 34 L71 43 L81 64 L64 85 L38 84 L19 66Z','#746b7d')+
+                flat('M30 46 L49 34 L53 56 L19 66Z','#a091a1')+p('M30 58 L43 54 L44 64 L32 66Z','#3e414d',2.5)+p('M70 58 L57 54 L56 64 L68 66Z','#3e414d',2.5)+
+                line('M41 76 H59','#e2b275',3));
+            make('turtle',
+                p('M37 23 L50 6 L63 23 M22 36 L7 24 L7 46 L20 52 M78 36 L93 24 L93 46 L80 52 M22 68 L9 82 L29 87 M78 68 L91 82 L71 87','#c1c58c',3.3)+
+                p('M50 17 Q79 17 85 44 L86 69 Q71 90 50 90 Q29 90 14 69 L15 44 Q21 17 50 17Z','#698761')+
+                p('M50 30 L70 43 L67 63 L50 77 L33 63 L30 43Z','#9eb17a',3)+p('M50 29 L60 46 L50 60 L40 46Z','#d2d49b',3)+
+                line('M30 43 L16 37 M70 43 L84 37 M33 63 L18 75 M67 63 L82 75 M50 77 V89',ink,2.7));
+            make('cathedral',
+                p('M13 76 V36 L26 13 L38 32 L50 5 L62 32 L74 13 L87 36 V76 Q50 93 13 76Z','#747c8e')+
+                p('M50 17 L65 40 L50 55 L35 40Z','#b9d1da',3)+p('M26 24 L35 45 L26 64 L17 45Z','#c9909d',3)+p('M74 24 L65 45 L74 64 L83 45Z','#9cbeb0',3)+
+                p('M34 58 L50 45 L66 58 L60 77 H40Z','#d9b781',3)+
+                line('M40 61 L46 65 M60 61 L54 65','#5b6273',3)+rim('#565e71'));
+            make('coil',
+                p('M14 43 L7 25 L26 27 L25 11 L42 21 L50 5 L58 21 L75 11 L74 27 L93 25 L86 43 L89 67 L74 85 H26 L11 67Z','#83a9bb')+
+                c(50,49,31,'#626f86')+c(50,49,23,'#a9c5cb',3)+
+                p('M53 29 L35 51 H48 L44 70 L65 44 H52Z','#e3d38e',3)+
+                [ [21,40],[79,40],[26,70],[74,70] ].map(([x,y])=>c(x,y,4.5,'#c6a579',2.2)).join('')+rim('#536875'));
+            // Preserve the approved dragon skull, rose, volcano, kabuto,
+            // oni, knight, crab and bone study exactly as delivered.
+            make('steel-real',
+                p('M16 29 L10 9 L32 20 L50 6 L68 20 L90 9 L84 29 L88 56 L79 79 Q50 94 21 79 L12 56Z','#8d9ba4')+
+                p('M21 34 Q50 18 79 34 L78 44 Q50 34 22 44Z','#bac4c6',3)+
+                p('M18 53 Q50 44 82 53 L79 64 Q50 55 21 64Z','#697e8b',3)+
+                line('M50 10 V45',ink,3)+[25,50,75].map(x=>c(x,57,3.4,'#cdd4ce',2)).join('')+rim('#536771'));
+            make('obsidian-real',
+                p('M11 49 L9 24 L30 32 L37 9 L51 27 L68 6 L77 32 L93 25 L88 60 L76 83 L50 90 L24 83Z','#555b6a')+
+                p('M37 9 L51 27 L50 55 L30 32Z','#787f8a',3)+p('M68 6 L77 32 L70 59 L50 55Z','#646f7e',3)+
+                p('M23 49 L50 55 L77 49 L73 75 L50 86 L27 75Z','#434b57',3)+
+                line('M32 55 L43 59 M68 55 L57 59','#a9b9be',3.5));
+            make('shell-real',
+                p('M50 6 L60 20 L78 12 L78 28 L93 37 L85 49 L93 65 L75 72 L74 90 L54 81 L38 92 L27 77 L8 74 L17 56 L7 43 L23 31 L24 13 L41 20Z','#c2a184')+
+                p('M29 34 Q50 19 70 35 Q88 50 70 69 Q57 83 39 70 Q25 59 39 45 Q51 36 61 48 Q66 59 55 62 Q48 62 47 54','none',4)+
+                line('M28 28 L23 42 M77 30 L83 44 M29 77 L39 83','#e5cbaa',3.1)+
+                flat('M50 9 L58 23 L48 29 L39 20Z','#e2c7a6'));
+            make('leather-real',
+                p('M17 33 L11 13 L32 23 L50 7 L68 23 L89 13 L83 33 L86 64 L75 84 H25 L14 64Z','#876e5d')+
+                p('M23 34 Q50 17 77 34 L76 46 Q50 33 24 46Z','#aa8c70',3)+
+                p('M15 55 Q50 45 85 55 L82 69 Q50 59 18 69Z','#605046',3.4)+
+                [26,42,58,74].map((x,i)=>c(x,57+(i===1||i===2?3:0),3.7,'#c9b48d',2)).join('')+rim('#70594a'));
+        }
+        return original.map(skin=>replacement.has(skin.id)?{...skin,src:replacement.get(skin.id)}:skin);
+    }
+    const nxHatCatalog=new Map([[1,nxRefreshHatArtwork('bush',nxBushArtwork())],[4,nxCrystalArtwork()],[5,nxRefreshHatArtwork('spike',nxSpikeArtwork())],[14,[]]]);
     const nxHatImages=new Map(),nxHatBitmapSources=new WeakMap(),nxNativeHatAssets=new Map();
     function nxHatChoice(id){
         const skins=nxHatCatalog.get(id)||[];
@@ -2909,7 +3161,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.68',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.69',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -3182,23 +3434,36 @@
     // Retired Pumpkin's Curse stays in the game's internal DOM/state but
     // is never presented as a purchasable/equippable item in our shop.
     function retiredHatName(name){
-        const normalized=String(name||'').trim().toLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g,' ');
-        return ["pumpkin's curse","pumpkins curse","pumpkin curse","pumpkin hat","pumpkin","chapéu de abóbora","chapeu de abobora"].includes(normalized);
+        const normalized=String(name||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase().replace(/[’‘`´]/g,"'").replace(/\s+/g,' ');
+        return /^(?:pumpkin(?:\s*\x27?s)?\s+curse|pumpkin hat|pumpkin|chapeu de abobora)(?:\s*[:\-–—].*)?$/.test(normalized);
     }
     let retiredHatObserver=null,retiredHatContent=null;
     function observeRetiredHatShop(content){
         if(retiredHatContent===content)return;
         retiredHatObserver?.disconnect();retiredHatContent=content;
         retiredHatObserver=new MutationObserver(()=>hideRetiredHatRows(content));
-        retiredHatObserver.observe(content,{childList:true,subtree:true,characterData:true});
+        retiredHatObserver.observe(content,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','data-aio-retired-hat']});
     }
     function hideRetiredHatRows(content){
         if(!content)return;
         for(const row of content.querySelectorAll('.menu-item')){
-            const retired=retiredHatName(row.querySelector('.header')?.textContent);
+            const retired=retiredHatName(row.querySelector('.header')?.textContent||row.querySelector('img')?.alt);
             if(retired){
-                if(!row.hasAttribute('data-aio-retired-hat'))row.setAttribute('data-aio-retired-hat','');
-            }else if(row.hasAttribute('data-aio-retired-hat'))row.removeAttribute('data-aio-retired-hat');
+                if(!row.hasAttribute('data-aio-retired-hat')){
+                    row.setAttribute('data-aio-retired-hat','');
+                    row.dataset.aioPreviousDisplay=row.style.getPropertyValue('display');
+                    row.dataset.aioPreviousPriority=row.style.getPropertyPriority('display');
+                }
+                // Inline !important wins even against native and compact-mode
+                // display:flex!important. Preserve the underlying native node.
+                if(row.style.getPropertyValue('display')!=='none'||row.style.getPropertyPriority('display')!=='important')row.style.setProperty('display','none','important');
+                if(!row.hidden)row.hidden=true;
+            }else if(row.hasAttribute('data-aio-retired-hat')){
+                row.removeAttribute('data-aio-retired-hat');row.hidden=false;
+                const prev=row.dataset.aioPreviousDisplay,priority=row.dataset.aioPreviousPriority;
+                if(prev)row.style.setProperty('display',prev,priority||'');else row.style.removeProperty('display');
+                delete row.dataset.aioPreviousDisplay;delete row.dataset.aioPreviousPriority;
+            }
         }
     }
     function setupHatShop(){
@@ -3208,7 +3473,7 @@
         if(!get('aio-hat-shop-style')){
             const style=document.createElement('style');style.id='aio-hat-shop-style';
             style.textContent=`
-                html #hat-menu#hat-menu#hat-menu .menu-item[data-aio-retired-hat]{display:none!important;pointer-events:none!important;}
+                html #hat-menu#hat-menu#hat-menu#hat-menu .menu-item[data-aio-retired-hat],html #hat-menu#hat-menu#hat-menu.aio-hat-transparent .menu-item[data-aio-retired-hat]{display:none!important;pointer-events:none!important;}
                 html #hat-menu#hat-menu.aio-hat-large {
                     position:fixed!important; left:50%!important; top:50%!important;
                     right:auto!important; bottom:auto!important; margin:0!important;
