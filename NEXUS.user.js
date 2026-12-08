@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.78
+// @version      3.9.79.1
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -2787,7 +2787,7 @@
                 await Promise.all([navigator.clipboard.write([new ClipboardItem({'image/png':png})]),png]);
                 button.textContent='✓';button.title='Copied';button.setAttribute('aria-label','Image copied');
             }catch{
-                button.textContent='!';button.title='Could not copy image — check browser clipboard permission';button.setAttribute('aria-label',button.title);
+                if(nxMobileIsTouch()){try{await nxMobileDownloadPng(image,label);button.textContent='↓';button.title='Save PNG';button.setAttribute('aria-label',button.title);}catch{button.textContent='!';button.title='Could not save image';button.setAttribute('aria-label',button.title);}}else{button.textContent='!';button.title='Could not copy image — check browser clipboard permission';button.setAttribute('aria-label',button.title);}
             }finally{
                 copying=false;
                 timer=setTimeout(()=>{button.innerHTML=icon;button.title=title;button.setAttribute('aria-label',title);},1600);
@@ -2853,7 +2853,7 @@
         let entries=[],page=0,loaded=false,request=0,opened=false;
         const editor=make('div','aio-community-editor');editor.hidden=true;
         const name=make('input','aio-community-input');name.type='text';name.placeholder='Skin name';name.maxLength=32;
-        const file=make('input','aio-community-input');file.type='file';file.accept='image/png,image/webp';
+        const file=make('input','aio-community-input');file.type='file';file.accept=nxMobileIsTouch()?'image/png,image/webp,image/jpeg,.png,.webp,.jpg,.jpeg':'image/png,image/webp';
         const preview=make('canvas','aio-community-preview');preview.width=176;preview.height=176;preview.style.width='176px';preview.style.height='176px';
         const output=document.createElement('canvas');output.width=128;output.height=128;
         let inputImage=null,sourceImage=null,loading=0,backgroundRemoved=false,publishing=false;
@@ -2938,9 +2938,10 @@
         file.addEventListener('change',()=>{
             const token=++loading,blob=file.files?.[0];inputImage=null;sourceImage=null;backgroundRemoved=false;draw();
             if(!blob)return;
-            if(!['image/png','image/webp'].includes(blob.type)||blob.size>2097152){status.textContent='Use PNG or WEBP up to 2 MB';return;}
+            const mobile=nxMobileIsTouch(), allowed=mobile?['image/png','image/webp','image/jpeg']:['image/png','image/webp'];
+            if((!allowed.includes(blob.type)&&!(mobile&&!blob.type&&/\.(?:png|webp|jpe?g)$/i.test(blob.name)))||blob.size>(mobile?12582912:2097152)){status.textContent=mobile?'Use PNG, WEBP or JPEG up to 12 MB':'Use PNG or WEBP up to 2 MB';return;}
             const img=new Image(),url=URL.createObjectURL(blob);
-            img.onload=()=>{URL.revokeObjectURL(url);if(token!==loading)return;if(img.naturalWidth>2048||img.naturalHeight>2048){status.textContent='Maximum input size: 2048px';return;}sourceImage=inputImage=img;status.textContent='';resetAlignment('up');};
+            img.onload=()=>{URL.revokeObjectURL(url);if(token!==loading)return;const ready=im=>{sourceImage=inputImage=im;status.textContent='';resetAlignment('up');};if(mobile){nxMobileLoadArtwork(img,token,t=>t===loading,ready,msg=>{status.textContent=msg;});return;}if(img.naturalWidth>2048||img.naturalHeight>2048){status.textContent='Maximum input size: 2048px';return;}ready(img);};
             img.onerror=()=>{URL.revokeObjectURL(url);if(token===loading)status.textContent='Could not open image';};img.src=url;
         });
         function render(){
@@ -5553,6 +5554,269 @@
             observer.observe(document.documentElement,{childList:true,subtree:true});
         }
     }
+/* NEXUS 3.9.78 -> 3.9.79.1 mobile preview. Inject inside the original IIFE. */
+function nxMobileIsTouch(){
+    return !!(window.matchMedia('(pointer: coarse)').matches ||
+        (navigator.maxTouchPoints>0 && window.matchMedia('(hover: none)').matches));
+}
+function nxMobileDownloadPng(image,label){
+    return (async()=>{
+        const src=image.currentSrc||image.getAttribute('src');
+        if(!src)throw Error('Image unavailable');
+        const blob=await hatSkinPng(src), url=URL.createObjectURL(blob);
+        const d=document.createElement('dialog');d.className='nx-mobile-dialog';
+        const title=document.createElement('strong');title.textContent='Save skin image';
+        const p=document.createElement('p');p.textContent='Clipboard unavailable. Save or share the PNG instead.';
+        const a=document.createElement('a');a.textContent='Download PNG';a.href=url;
+        a.download=(String(label).replace(/[^a-z0-9_-]+/gi,'-').slice(0,64)||'nexus-skin')+'.png';
+        const img=document.createElement('img');img.src=url;img.alt=label;
+        const close=document.createElement('button');close.type='button';close.textContent='Close';
+        close.onclick=()=>d.close();
+        d.append(title,p,img,a);
+        if(typeof File==='function'&&navigator.share&&navigator.canShare){
+            const f=new File([blob],a.download,{type:'image/png'});
+            let can=false;try{can=navigator.canShare({files:[f]});}catch{}
+            if(can){const b=document.createElement('button');b.type='button';b.textContent='Share PNG';b.onclick=async()=>{try{await navigator.share({files:[f]});}catch{}};d.append(b);}
+        }
+        d.append(close);d.addEventListener('close',()=>{URL.revokeObjectURL(url);d.remove();},{once:true});
+        document.body.append(d);
+        try{d.showModal();}catch(e){URL.revokeObjectURL(url);d.remove();throw e;}
+    })();
+}
+function nxMobileLoadArtwork(img, token, active, success, failure){
+    // Decode at most 16MP; reduce large phone photos before editing. The editor
+    // still exports its original 128x128 PNG and never uploads the source file.
+    const w=img.naturalWidth,h=img.naturalHeight;
+    if(!w||!h||w*h>16000000||Math.max(w,h)>8192){failure('Maximum input: 16 megapixels / 8192px');return;}
+    if(Math.max(w,h)<=2048){success(img);return;}
+    const c=document.createElement('canvas'),s=2048/Math.max(w,h);
+    c.width=Math.max(1,Math.round(w*s));c.height=Math.max(1,Math.round(h*s));
+    try{
+        const ctx=c.getContext('2d');if(!ctx)throw Error('Canvas unavailable');
+        ctx.drawImage(img,0,0,c.width,c.height);
+        c.toBlob(blob=>{
+            c.width=c.height=1;
+            if(!active(token))return;
+            if(!blob){failure('Could not resize image');return;}
+            const resized=new Image(),url=URL.createObjectURL(blob);
+            resized.onload=()=>{URL.revokeObjectURL(url);if(active(token))success(resized);};
+            resized.onerror=()=>{URL.revokeObjectURL(url);if(active(token))failure('Could not resize image');};
+            resized.src=url;
+        },'image/png');
+    }catch{c.width=c.height=1;failure('Could not resize image');}
+}
+function nxMobileInit(){
+    const root=document.documentElement;
+    if(!root){document.addEventListener('DOMContentLoaded',nxMobileInit,{once:true});return;}
+    if(get('nx-mobile-style'))return;
+    const style=document.createElement('style');style.id='nx-mobile-style';
+    style.textContent=`
+    html.nx-mobile {--nx-vw:100vw;--nx-vh:100vh;--nx-vx:0px;--nx-vy:0px;--nx-pad:6px;--nx-bg:#29333b;--nx-fg:#e3e9ec;}
+    html.nx-mobile #pop-settings.aio-slate-panel {box-sizing:border-box!important;min-width:0!important;min-height:0!important;width:min(760px,calc(var(--nx-vw) - 16px))!important;max-width:calc(var(--nx-vw) - 16px)!important;max-height:calc(var(--nx-vh) - 16px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))!important;overflow:hidden!important;}
+    html.nx-mobile #pop-settings .aio-slate-content,html.nx-mobile #pop-settings.aio-slate-content {width:100%!important;min-width:0!important;min-height:0!important;max-height:calc(var(--nx-vh) - 20px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))!important;overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior:contain;touch-action:pan-y;box-sizing:border-box!important;padding:0 10px 12px!important;font:14px/1.45 system-ui,sans-serif!important;}
+    html.nx-mobile #pop-settings.aio-slate-content {overflow-y:auto!important;}
+    html.nx-mobile #pop-settings #aio-slate-top {position:sticky!important;top:0!important;left:auto!important;right:auto!important;z-index:12;min-height:48px;box-sizing:border-box;background:var(--nx-bg);padding:2px 0;}
+    html.nx-mobile #pop-settings #aio-slate-nav {position:sticky!important;top:48px!important;left:auto!important;right:auto!important;width:100%!important;max-width:100%;display:flex!important;flex-direction:row!important;overflow:auto hidden;overscroll-behavior-x:contain;touch-action:pan-x;gap:4px;padding:4px 0 7px!important;border:0!important;border-bottom:1px solid #53616b!important;background:var(--nx-bg);z-index:11;box-sizing:border-box;scrollbar-width:thin;}
+    html.nx-mobile #pop-settings #aio-slate-nav button {flex:0 0 auto;white-space:nowrap!important;padding:7px 12px!important;}
+    html.nx-mobile #pop-settings :is(button,select,.aio-bind,.aio-skin-tab),html.nx-mobile #aio-secret-dialog :is(button,input),html.nx-mobile .nx-mobile-dialog :is(button,a,select) {min-height:44px;box-sizing:border-box;touch-action:manipulation;}
+    html.nx-mobile #pop-settings :is(input[type=text],input[type=password],input[type=number],input[type=file],select,textarea),html.nx-mobile #aio-secret-dialog input,html.nx-mobile .nx-mobile-dialog select {font-size:16px!important;max-width:100%;min-width:0;}
+    html.nx-mobile #pop-settings .aio-row {min-height:44px;gap:8px;box-sizing:border-box;overflow-wrap:anywhere;}
+    html.nx-mobile #pop-settings .aio-row label {min-width:0;}
+    html.nx-mobile #pop-settings #aio-options input[type=checkbox] {width:44px!important;min-width:44px!important;height:28px!important;}
+    html.nx-mobile #pop-settings #aio-options input[type=checkbox]:after {width:18px;height:18px;top:4px;left:4px;}
+    html.nx-mobile #pop-settings #aio-options input[type=checkbox]:checked:after {left:20px;}
+    html.nx-mobile #pop-settings .aio-skin-tabs {flex-wrap:wrap;}
+    html.nx-mobile #pop-settings .aio-skin-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,124px),1fr))!important;max-height:none!important;overflow:visible!important;gap:8px!important;}
+    html.nx-mobile #pop-settings .aio-skin-card {min-height:118px!important;overflow-wrap:anywhere;}
+    html.nx-mobile #pop-settings .aio-skin-tile>.aio-skin-card {padding-top:48px!important;}
+    html.nx-mobile #pop-settings .aio-skin-copy {width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important;}
+    html.nx-mobile #pop-settings .aio-community-editor {min-width:0;grid-template-columns:minmax(0,1fr);}
+    html.nx-mobile #pop-settings .aio-community-preview {max-width:100%;height:auto!important;aspect-ratio:1;}
+    html.nx-mobile #pop-settings .aio-community-controls {grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))!important;gap:8px;}
+    html.nx-mobile #pop-settings .aio-community-slider {font-size:13px;gap:5px;}
+    html.nx-mobile #pop-settings input[type=range] {height:44px;touch-action:pan-y;}
+    html.nx-mobile #pop-settings .aio-community-toolbar {gap:8px;}
+    html.nx-mobile #pop-settings .aio-community-toolbar select {max-width:100%;}
+    html.nx-mobile #pop-settings .aio-community-tile :is(button,a) {max-width:100%;white-space:normal;overflow-wrap:anywhere;}
+    html.nx-mobile #pop-settings .aio-appearance-copy small {display:block!important;}
+    html.nx-mobile #pop-settings .aio-appearance-copy {overflow-wrap:anywhere;}
+    html.nx-mobile #pop-settings .aio-appearance-card {min-width:0;}
+    /* A single scroll owner avoids the clipped second row in short landscape.
+       Do not override display, native close, visibility or purchase handlers. */
+    html.nx-mobile #hat-menu#hat-menu#hat-menu.aio-hat-large {position:fixed!important;left:calc(var(--nx-vx) + var(--nx-vw)/2)!important;top:calc(var(--nx-vy) + 6px + env(safe-area-inset-top,0px))!important;transform:translateX(-50%)!important;width:min(760px,calc(var(--nx-vw) - 16px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)))!important;max-width:calc(var(--nx-vw) - 16px)!important;max-height:calc(var(--nx-vh) - 12px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))!important;min-height:0!important;height:auto!important;overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior:contain;touch-action:pan-y;box-sizing:border-box!important;padding:8px!important;}
+    html.nx-mobile #hat-menu#hat-menu#hat-menu.aio-hat-large #hat_menu_content {height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;flex:0 0 auto!important;touch-action:pan-y;}
+    html.nx-mobile #hat-menu#hat-menu#hat-menu.aio-hat-large .aio-hat-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,110px),1fr))!important;gap:8px!important;align-items:stretch!important;}
+    html.nx-mobile #hat-menu#hat-menu#hat-menu.aio-hat-large .menu-item:not([data-aio-retired-hat]) {flex-direction:column!important;flex-wrap:nowrap!important;align-items:center!important;justify-content:center!important;gap:4px!important;min-width:0!important;min-height:0!important;padding:6px!important;}
+    html.nx-mobile #hat-menu#hat-menu#hat-menu.aio-hat-transparent .menu-item:not([data-aio-retired-hat]) .column-flex-extra:has(.header) {display:flex!important;flex-direction:column!important;}
+    html.nx-mobile #hat-menu#hat-menu#hat-menu.aio-hat-transparent .menu-item:not([data-aio-retired-hat]) .header {display:block!important;white-space:normal!important;text-align:center!important;font-size:12px!important;line-height:1.2!important;overflow-wrap:anywhere!important;}
+    html.nx-mobile #hat-menu#hat-menu#hat-menu.aio-hat-large .menu-item:not([data-aio-retired-hat]) .hat_action_button {min-height:44px!important;min-width:64px!important;max-width:100%!important;width:auto!important;font-size:13px!important;padding:7px 10px!important;touch-action:manipulation;}
+    html.nx-mobile #hat-menu#hat-menu#hat-menu #aio-hat-transparent {min-height:44px!important;height:auto!important;touch-action:manipulation;}
+    html.nx-mobile #aio-native-hat-hover {display:none!important;}
+    html.nx-mobile #aio-live-servers {max-width:calc(var(--nx-vw) - 16px)!important;max-height:calc(var(--nx-vh) - 24px)!important;overflow:auto!important;overscroll-behavior:contain;touch-action:pan-y;}
+    html.nx-mobile:not(.nx-mobile-servers-open) #aio-live-servers {display:none!important;}
+    html.nx-mobile.nx-mobile-servers-open #aio-live-servers:not([hidden]) {left:calc(var(--nx-vx) + var(--nx-vw)/2)!important;top:calc(var(--nx-vy) + 8px)!important;transform:translateX(-50%);z-index:2147483639!important;}
+    html.nx-mobile #aio-live-servers .aio-server-rows {max-height:calc(var(--nx-vh) - 110px)!important;touch-action:pan-y;overscroll-behavior:contain;}
+    html.nx-mobile #aio-live-servers .aio-server-row {min-height:44px;}
+    html.nx-mobile #homepage :is(#nickname,#server-select) {font-size:16px!important;max-width:100%;}
+    html.nx-mobile #homepage :is(#play,.game-mode,#ffa-mode,#sandbox-mode,#event-mode) {min-height:44px;touch-action:manipulation;}
+    html.nx-mobile #aio-server-lock-home {touch-action:manipulation;}
+    html.nx-mobile #aio-peer-hat-list {max-width:min(220px,calc(var(--nx-vw) - 16px));max-height:calc(var(--nx-vh) - 16px);overflow:hidden;overflow-wrap:anywhere;}
+    html.nx-mobile #nx-mobile-dock {position:fixed;z-index:2147483644;display:flex;flex-direction:column;gap:5px;max-width:calc(var(--nx-vw) - 12px);max-height:calc(var(--nx-vh) - 12px);font:600 12px/1.2 system-ui,sans-serif;color:var(--nx-fg);pointer-events:auto;user-select:none;-webkit-user-select:none;}
+    #nx-mobile-dock[hidden],#nx-mobile-dock [hidden],html:not(.nx-mobile) #nx-mobile-dock {display:none!important;}
+    html.nx-mobile #nx-mobile-dock button {min-width:44px;min-height:44px;border:1px solid #8199a6;border-radius:8px;background:#29333bec;color:#e3e9ec;font:600 12px/1.2 system-ui,sans-serif;padding:6px 9px;box-sizing:border-box;touch-action:manipulation;cursor:pointer;}
+    html.nx-mobile #nx-mobile-dock button[aria-pressed=true] {background:#47616c;border-color:#c3dce8;}
+    html.nx-mobile #nx-mobile-dock button:disabled {opacity:.5;}
+    html.nx-mobile #nx-mobile-dock [data-nx-action=toggle],html.nx-mobile #nx-mobile-dock [data-nx-hold] {touch-action:none;}
+    html.nx-mobile #nx-mobile-actions {display:flex;flex-wrap:wrap;gap:5px;max-width:min(210px,calc(var(--nx-vw) - 12px));max-height:calc(var(--nx-vh) - 62px);overflow:auto;touch-action:pan-y;overscroll-behavior:contain;}
+    html.nx-mobile :is(#aio-secret-dialog,.nx-mobile-dialog) {box-sizing:border-box;max-width:calc(var(--nx-vw) - 18px)!important;max-height:calc(var(--nx-vh) - 18px)!important;overflow:auto!important;overscroll-behavior:contain;touch-action:pan-y;color:#e3e9ec;background:#29333b;border:1px solid #71838e;border-radius:10px;padding:14px;font:14px/1.4 system-ui,sans-serif;}
+    html.nx-mobile .nx-mobile-dialog {width:min(360px,calc(var(--nx-vw) - 18px));}
+    html.nx-mobile .nx-mobile-dialog :is(button,a,select) {display:block;width:100%;margin:8px 0;padding:10px;border:1px solid #71838e;border-radius:6px;background:#40545c;color:#fff;text-align:center;text-decoration:none;}
+    html.nx-mobile .nx-mobile-dialog img {display:block;max-width:100%;max-height:160px;object-fit:contain;margin:8px auto;}
+    @media(prefers-reduced-motion:reduce){html.nx-mobile #nx-mobile-dock *{transition:none!important;}}
+    `;
+    (document.head||root).append(style);
+    let dock=null,actionsBox=null,expanded=false,servers=false,drag=null,hold=null,raf=0,timer=0,suppressClickUntil=0;
+    const buttons=new Map();
+    const viewport=()=>{const v=window.visualViewport;return {x:v?.offsetLeft||0,y:v?.offsetTop||0,w:v?.width||innerWidth,h:v?.height||innerHeight};};
+    const clamp=(n,min,max)=>Math.max(min,Math.min(Math.max(min,max),n));
+    function position(){
+        if(!dock||dock.hidden||drag)return;
+        const v=viewport(),r=dock.getBoundingClientRect();
+        const p=cfg.nxMobileDockPosition;
+        const x=clamp(v.x+(p?.x??0)*Math.max(0,v.w-r.width-12)+6,v.x+6,v.x+v.w-r.width-6);
+        const y=clamp(v.y+(p?.y??.43)*Math.max(0,v.h-r.height-12)+6,v.y+6,v.y+v.h-r.height-6);
+        dock.style.left=x+'px';dock.style.top=y+'px';
+    }
+    function cancelHold(){
+        if(!hold)return;
+        const h=hold;hold=null;clearTimeout(h.timer);h.button.setAttribute('aria-pressed','false');
+        if(h.started&&holdOneCode===h.code)stopHoldOne();
+        try{if(h.button.hasPointerCapture(h.id))h.button.releasePointerCapture(h.id);}catch{}
+    }
+    function startHold(e,b){
+        if(hold||holdOneDown||!alive||blocked())return;
+        const code=b.dataset.nxHold;
+        if(Object.keys(bindings).some(k=>cfg[k]===code))return;
+        const h={id:e.pointerId,code,button:b,started:false,timer:0};hold=h;
+        try{b.setPointerCapture(h.id);}catch{}
+        h.timer=setTimeout(()=>{
+            if(hold!==h||holdOneDown||!alive||blocked()||capture||ws?.readyState!==1||ws.bufferedAmount>=2048||Object.keys(bindings).some(k=>cfg[k]===code))return cancelHold();
+            const slot=holdOneWeaponSlot(heldItem);
+            if(slot<0)return cancelHold();
+            // Long press begins from the actual current weapon. Do not send
+            // a fake keydown or change native last-weapon state on short taps.
+            holdOneDown=true;holdOneCode=code;holdOneSocket=ws;
+            holdOneStarted=performance.now()-HOLD_ONE_THRESHOLD;holdOneSlot=slot;
+            holdOneLastSent=performance.now();holdOneWeaponIds[slot]=heldItem;
+            holdSpinMouse=null;h.started=true;b.setAttribute('aria-pressed','true');
+            holdOneTimer=setTimeout(holdOneTick,HOLD_ONE_INTERVAL);
+        },HOLD_ONE_THRESHOLD);
+    }
+    function makeDock(){
+        if(dock||!document.body)return;
+        dock=document.createElement('div');dock.id='nx-mobile-dock';dock.hidden=true;dock.setAttribute('aria-label','NEXUS mobile controls');
+        const add=(parent,id,label,desc,held)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.title=desc||label;b.setAttribute('aria-label',desc||label);if(held){b.dataset.nxHold=held;b.setAttribute('aria-pressed','false');}else b.dataset.nxAction=id;parent.append(b);buttons.set(id,b);return b;};
+        const toggle=add(dock,'toggle','NX','Open NEXUS controls; drag to move');toggle.setAttribute('aria-expanded','false');
+        actionsBox=document.createElement('div');actionsBox.id='nx-mobile-actions';actionsBox.hidden=true;dock.append(actionsBox);
+        add(actionsBox,'settings','Settings','Open NEXUS settings');add(actionsBox,'menu','Menu','Toggle main menu');
+        add(actionsBox,'mill','Mill','Toggle Auto PowerMill');add(actionsBox,'heal','Heal','Use food once');
+        add(actionsBox,'hold1','Hold 1','Hold to swap weapons; tap native slot for normal selection','Digit1');
+        add(actionsBox,'hold2','Hold 2','Hold for swap and spin; tap native slot for normal selection','Digit2');
+        add(actionsBox,'servers','Servers','Show or hide live server list');
+        add(actionsBox,'reset','Reset','Reset NEXUS dock and peer panel position');
+        document.body.append(dock);
+    }
+    function setExpanded(value){expanded=value;actionsBox.hidden=!expanded;buttons.get('toggle').setAttribute('aria-expanded',String(expanded));if(!expanded)cancelHold();position();}
+    function toggleServers(){servers=!servers;root.classList.toggle('nx-mobile-servers-open',servers);refresh();}
+    function act(id){
+        if(id==='toggle'){setExpanded(!expanded);return;}
+        if(id==='settings'){setExpanded(false);toggleSettings();}
+        else if(id==='menu'&&alive){setExpanded(false);toggleMenu();}
+        else if(id==='mill'&&alive&&!blocked())toggleMill();
+        else if(id==='heal'&&alive&&!blocked())manualHealOnce();
+        else if(id==='servers')toggleServers();
+        else if(id==='reset'){delete cfg.nxMobileDockPosition;delete cfg.peerHatPosition;save();positionPeerHatList();position();}
+        refresh();
+    }
+    function openKeyPicker(field){
+        if(!Object.prototype.hasOwnProperty.call(bindings,field)||get('nx-mobile-key-dialog'))return;
+        capture=null;stop();syncUI();
+        const d=document.createElement('dialog');d.id='nx-mobile-key-dialog';d.className='nx-mobile-dialog';
+        const title=document.createElement('strong');title.textContent='Keyboard shortcut: '+bindings[field];
+        const help=document.createElement('p');help.textContent='Optional physical keyboard. Touch buttons work independently.';
+        const select=document.createElement('select');select.setAttribute('aria-label','Keyboard shortcut');
+        const choices=new Set([cfg[field],'Escape','Space','Enter','Backspace',...Array.from({length:26},(_,i)=>'Key'+String.fromCharCode(65+i)),...Array.from({length:10},(_,i)=>'Digit'+i),...Array.from({length:12},(_,i)=>'F'+(i+1))]);
+        for(const code of choices){const o=document.createElement('option');o.value=code;o.textContent=keyLabel(code);o.disabled=moveKeys.has(code)||Object.keys(bindings).some(k=>k!==field&&cfg[k]===code);select.append(o);}
+        select.value=cfg[field];
+        const ok=document.createElement('button');ok.type='button';ok.textContent='Save';ok.onclick=()=>{const c=select.value;if(c&&!moveKeys.has(c)&&!Object.keys(bindings).some(k=>k!==field&&cfg[k]===c)){cfg[field]=c;save();syncUI();}d.close();};
+        const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';cancel.onclick=()=>d.close();
+        d.append(title,help,select,ok,cancel);document.body.append(d);d.addEventListener('close',()=>d.remove(),{once:true});d.showModal();
+    }
+    function refresh(){
+        if(!root.classList.contains('nx-mobile')||!dock)return;
+        const home=visible(get('homepage')),overlay=['pop-ui','hat-menu','clan-menu','pop-progress-loss','pop-disconnected','pop-kick','pop-error','pop-death','chat-wrapper'].some(id=>visible(get(id)))||!!document.querySelector('dialog[open]');
+        const hide=document.hidden||overlay||(!home&&!alive);
+        if(hide){cancelHold();if(expanded)setExpanded(false);}
+        dock.hidden=hide;
+        if(!home||overlay){servers=false;root.classList.remove('nx-mobile-servers-open');}
+        for(const id of ['menu','mill','heal','hold1','hold2'])buttons.get(id).hidden=!alive;
+        for(const id of ['mill','heal','hold1','hold2'])buttons.get(id).disabled=!alive||home||blocked();
+        buttons.get('servers').hidden=!home||!cfg.liveServers;
+        buttons.get('servers').setAttribute('aria-pressed',String(servers));
+        buttons.get('mill').setAttribute('aria-pressed',String(!!cfg.autoPowerMill));
+        if(hold&&(!alive||blocked()||(hold.started&&!holdOneDown)))cancelHold();
+        position();
+    }
+    function update(){
+        raf=0;const on=nxMobileIsTouch();root.classList.toggle('nx-mobile',on);
+        if(!on){cancelHold();if(dock)dock.hidden=true;if(timer){clearInterval(timer);timer=0;}root.classList.remove('nx-mobile-servers-open');return;}
+        const v=viewport();for(const [k,n] of Object.entries({vw:v.w,vh:v.h,vx:v.x,vy:v.y}))root.style.setProperty('--nx-'+k,n+'px');
+        makeDock();refresh();if(!timer)timer=setInterval(()=>{makeDock();refresh();},250);
+    }
+    function schedule(){if(!raf)raf=requestAnimationFrame(update);}
+    const inside=e=>dock&&!dock.hidden&&e.target instanceof Element&&dock.contains(e.target);
+    const block=e=>{e.stopImmediatePropagation();};
+    // Early capture only for the NEXUS dock, never the game canvas or native UI.
+    window.addEventListener('pointerdown',e=>{
+        if(e.isTrusted)suppressClickUntil=0;
+        if(!inside(e)||!e.isTrusted)return;block(e);const b=e.target.closest('button');if(!b||b.disabled)return;
+        if(b.dataset.nxHold){if(e.cancelable)e.preventDefault();startHold(e,b);return;}
+        if(b.dataset.nxAction==='toggle'&&e.button===0&&!drag){const r=dock.getBoundingClientRect();drag={id:e.pointerId,x:e.clientX,y:e.clientY,dx:e.clientX-r.left,dy:e.clientY-r.top,moved:false,button:b};try{b.setPointerCapture(e.pointerId);}catch{}if(e.cancelable)e.preventDefault();}
+    },true);
+    window.addEventListener('pointermove',e=>{
+        if(!inside(e)&&drag?.id!==e.pointerId&&hold?.id!==e.pointerId)return;block(e);
+        if(drag?.id!==e.pointerId)return;
+        if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>7)drag.moved=true;
+        if(!drag.moved)return;
+        const v=viewport(),r=dock.getBoundingClientRect();dock.style.left=clamp(e.clientX-drag.dx,v.x+6,v.x+v.w-r.width-6)+'px';dock.style.top=clamp(e.clientY-drag.dy,v.y+6,v.y+v.h-r.height-6)+'px';
+    },true);
+    function end(e){
+        if(!inside(e)&&drag?.id!==e.pointerId&&hold?.id!==e.pointerId)return;block(e);
+        if(e.type==='pointerup'&&(hold?.id===e.pointerId||drag?.id===e.pointerId))suppressClickUntil=performance.now()+500;
+        if(hold?.id===e.pointerId)cancelHold();
+        if(drag?.id===e.pointerId){const d=drag;drag=null;try{if(d.button.hasPointerCapture(d.id))d.button.releasePointerCapture(d.id);}catch{}
+            if(d.moved){const v=viewport(),r=dock.getBoundingClientRect();cfg.nxMobileDockPosition={x:clamp((r.left-v.x-6)/Math.max(1,v.w-r.width-12),0,1),y:clamp((r.top-v.y-6)/Math.max(1,v.h-r.height-12),0,1)};save();}
+            else if(e.type==='pointerup')act('toggle');position();
+        }
+    }
+    for(const t of ['pointerup','pointercancel','lostpointercapture'])window.addEventListener(t,end,true);
+    for(const t of ['mousedown','mouseup','mousemove','touchstart','touchend','touchmove','touchcancel','contextmenu','dblclick'])window.addEventListener(t,e=>{if(inside(e)){block(e);if(t==='contextmenu'&&e.cancelable)e.preventDefault();}},{capture:true,passive:t!=='contextmenu'});
+    window.addEventListener('click',e=>{
+        if(!root.classList.contains('nx-mobile')||!e.isTrusted||!(e.target instanceof Element))return;
+        if(performance.now()<suppressClickUntil&&inside(e)){suppressClickUntil=0;block(e);e.preventDefault();return;}
+        if(inside(e)){block(e);e.preventDefault();const b=e.target.closest('button');if(!b||b.disabled)return;const id=b.dataset.nxAction;if(id&&(id!=='toggle'||e.detail===0))act(id);return;}
+        const b=e.target.closest('#pop-settings [data-aio-bind]');if(b){block(e);e.preventDefault();openKeyPicker(b.dataset.aioBind);}
+    },true);
+    function clear(){cancelHold();drag=null;if(expanded&&actionsBox)setExpanded(false);servers=false;root.classList.remove('nx-mobile-servers-open');}
+    window.addEventListener('blur',clear);document.addEventListener('visibilitychange',()=>{if(document.hidden)clear();schedule();});
+    window.addEventListener('resize',schedule);window.addEventListener('orientationchange',()=>{clear();schedule();});
+    window.visualViewport?.addEventListener('resize',schedule);window.visualViewport?.addEventListener('scroll',schedule);
+    for(const q of ['(pointer: coarse)','(hover: none)']){const m=window.matchMedia(q);if(m.addEventListener)m.addEventListener('change',schedule);else m.addListener?.(schedule);}
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',schedule,{once:true});
+    update();
+}
+
+    nxMobileInit();
     setupCanvasTheme();
     installLocalSpinRenderer();
     // Refresh only the visual overlay between packets; placement remains tick-driven.
