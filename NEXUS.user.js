@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.73
+// @version      3.9.74
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -340,7 +340,7 @@
     }
     function publishPeerPosition(now){
         if(!peerConfig()||peerSocket?.readyState!==1||now-peerLastSent<500||peerSocket.bufferedAmount>=4096)return;
-        try{originalSend.call(peerSocket,JSON.stringify({t:'position',x:ownPosition.x,y:ownPosition.y,...(validGamePlayerId(myId)?{gameId:myId}:{}),hatSkin:selectedWinterSkin().id,...(peerRelayGear?{gear:ownPeerGear()}: {})}));peerLastSent=now;peerSent++;}catch{}
+        try{originalSend.call(peerSocket,JSON.stringify({t:'position',x:ownPosition.x,y:ownPosition.y,...(validGamePlayerId(myId)?{gameId:myId}:{}),hatSkin:validWinterSkin(selectedWinterSkin().id)?selectedWinterSkin().id:'original',...(peerRelayGear?{gear:ownPeerGear()}: {})}));peerLastSent=now;peerSent++;}catch{}
     }
     function peerTick(){
         const now=performance.now();
@@ -2223,17 +2223,123 @@
     }
     const nxHatCatalog=new Map([[1,nxRefreshHatArtwork('bush',nxBushArtwork())],[4,nxCrystalArtwork()],[5,nxRefreshHatArtwork('spike',nxSpikeArtwork())],[14,[]]]);
     const nxHatImages=new Map(),nxHatBitmapSources=new WeakMap(),nxNativeHatAssets=new Map();
+    // The global community catalog is independent of the local collection.
+    // Saved entries are IDs, while remote appearances are fetched on demand.
+    const nxCommunityCache=new Map(),nxCommunityJobs=new Map(),nxCommunityRetry=new Map(),nxCommunityQueue=[];
+    let nxCommunityActive=0,nxCommunityBasePromise=null;
+    const nxCommunityId=id=>typeof id==='string'&&/^u-[a-f0-9]{32}$/.test(id);
+    const nxCommunityHat=id=>Number.isInteger(id)&&((id>=1&&id<=11)||id===14);
+    function nxCommunityMeta(data){
+        if(!data||!nxCommunityId(data.id)||!nxCommunityHat(data.hat)||typeof data.label!=='string'||data.label.length<1||data.label.length>32||/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(data.label))return null;
+        return {id:data.id,hat:data.hat,label:data.label};
+    }
+    async function nxCommunityBase(){
+        if(publishedRelay){const u=new URL(publishedRelay);u.protocol='https:';return u.href.replace(/\/+$/,'');}
+        if(!nxCommunityBasePromise){
+            nxCommunityBasePromise=(async()=>{
+                const result=await nxCommunityFetch(PEER_DIRECTORY);
+                const base=result?.version===1&&validRelay(result.relay);
+                if(!base)throw Error('Community store unavailable');
+                const u=new URL(base);u.protocol='https:';return u.href.replace(/\/+$/,'');
+            })();
+        }
+        try{return await nxCommunityBasePromise;}catch(e){nxCommunityBasePromise=null;throw e;}
+    }
+    async function nxCommunityFetch(url,options={}){
+        const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),9000);
+        try{
+            const response=await fetch(url,{...options,credentials:'omit',cache:'no-store',signal:controller.signal});
+            if(!response.ok){let detail;try{detail=(await response.json()).error;}catch{}throw Error(typeof detail==='string'?detail:'Community store unavailable');}
+            const raw=await response.text();
+            if(raw.length>100000)throw Error('Invalid response');
+            return JSON.parse(raw);
+        }finally{clearTimeout(timer);}
+    }
+    function nxCommunityOwned(){
+        const saved=cfg.communitySkins;
+        return Array.isArray(saved)?saved.map(nxCommunityMeta).filter(Boolean).slice(0,40):[];
+    }
+    function nxCommunityInstalled(id,hat){return nxCommunityOwned().some(x=>x.id===id&&x.hat===hat);}
+    function nxCommunitySetOwned(meta,on){
+        let saved=nxCommunityOwned().filter(x=>x.id!==meta.id);
+        if(on){if(saved.length>=40)throw Error('Collection full (40 community skins)');saved.push(meta);}
+        else{
+            if(cfg.hatSkins?.[meta.hat]===meta.id)cfg.hatSkins[meta.hat]='original';
+            if(meta.hat===14&&cfg.winterHatSkin===meta.id)cfg.winterHatSkin='original';
+        }
+        cfg.communitySkins=saved;save();
+        if(!on){nxHatShopUi();patchWinterHatUi();publishPeerPosition(performance.now());}
+    }
+    function nxCommunityCacheRecord(meta,png){
+        if(typeof png!=='string'||png.length>90000||!/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(png))throw Error('Invalid PNG');
+        const record={...meta,src:'data:image/png;base64,'+png,community:true,expires:Date.now()+600000};
+        nxCommunityCache.delete(meta.id);nxCommunityCache.set(meta.id,record);
+        while(nxCommunityCache.size>100){
+            const id=nxCommunityCache.keys().next().value;
+            nxCommunityCache.delete(id);nxHatImages.delete(id);winterHatImages.delete(id);
+        }
+        return record;
+    }
+    function nxCommunityDrain(){
+        while(nxCommunityActive<4&&nxCommunityQueue.length){
+            const job=nxCommunityQueue.shift();nxCommunityActive++;
+            (async()=>{
+                try{
+                    const base=await nxCommunityBase(),data=await nxCommunityFetch(base+'/skins/'+job.id);
+                    const meta=nxCommunityMeta(data);
+                    if(!meta||meta.id!==job.id)throw Error('Invalid skin');
+                    const record=nxCommunityCacheRecord(meta,data.png);
+                    nxCommunityRetry.delete(job.id);job.resolve(record);
+                    if(cfg.hatSkins?.[record.hat]===record.id||record.hat===14&&cfg.winterHatSkin===record.id){nxHatShopUi();patchWinterHatUi();}
+                }catch{
+                    nxCommunityRetry.set(job.id,Date.now()+30000);
+                    while(nxCommunityRetry.size>150)nxCommunityRetry.delete(nxCommunityRetry.keys().next().value);
+                    job.resolve(null);
+                }finally{nxCommunityJobs.delete(job.id);nxCommunityActive--;nxCommunityDrain();}
+            })();
+        }
+    }
+    function nxCommunityLoad(id){
+        if(!nxCommunityId(id))return Promise.resolve(null);
+        const old=nxCommunityCache.get(id);
+        if(old&&old.expires>Date.now())return Promise.resolve(old);
+        if(nxCommunityJobs.has(id))return nxCommunityJobs.get(id);
+        if((nxCommunityRetry.get(id)||0)>Date.now()||nxCommunityQueue.length>=64)return Promise.resolve(null);
+        let resolve;const promise=new Promise(r=>resolve=r);
+        nxCommunityJobs.set(id,promise);nxCommunityQueue.push({id,resolve});nxCommunityDrain();return promise;
+    }
+    function nxCommunityLookup(id,hat){
+        if(!nxCommunityId(id)||!nxCommunityHat(hat))return null;
+        const old=nxCommunityCache.get(id);
+        if(old&&old.expires>Date.now())return old.hat===hat?old:null;
+        nxCommunityLoad(id);return null;
+    }
+    function nxCommunityPeerId(wearer,hat,self,peers,now){
+        if(!wearer||wearer.id===self)return null;
+        const exact=[...peers.values()].filter(p=>validGamePlayerId(p.gameId)&&p.gameId===wearer.id&&now>=p.at&&now-p.at<=3500);
+        if(exact.length!==1)return null;
+        const gear=exact[0].gear;
+        if(!Array.isArray(gear)||gear[0]!==hat||!nxCommunityId(gear[1]))return null;
+        return nxCommunityLookup(gear[1],hat)?.id||null;
+    }
     function nxHatChoice(id){
+        const selected=cfg.hatSkins?.[id];
+        if(nxCommunityId(selected))return nxCommunityInstalled(selected,id)?nxCommunityLookup(selected,id):null;
         const skins=nxHatCatalog.get(id)||[];
-        return skins.find(x=>x.id===cfg.hatSkins?.[id])||null;
+        return skins.find(x=>x.id===selected)||null;
     }
     function validatedPeerGear(value){
-        if(!Array.isArray(value)||value.length!==2||!Number.isInteger(value[0])||value[0]<1||value[0]>11||typeof value[1]!=='string')return null;
+        if(!Array.isArray(value)||value.length!==2||!nxCommunityHat(value[0])||typeof value[1]!=='string')return null;
+        if(nxCommunityId(value[1]))return [value[0],value[1]];
+        if(value[0]===14)return null;
         const skin=nxHatCatalog.get(value[0])?.find(s=>s.id===value[1]);
         return skin?[value[0],skin.id]:null;
     }
     function ownPeerGear(){
-        const id=ownPosition?.hat,skin=nxHatChoice(id);
+        const id=ownPosition?.hat;
+        const session=ws&&hatSessions.get(ws),winterId=session?.winterId||14;
+        if(id===winterId){const winter=selectedWinterSkin();if(winter.community)return [14,winter.id];}
+        const skin=nxHatChoice(id);
         return skin&&id>=1&&id<=11?[id,skin.id]:null;
     }
     function nxPeerSkinForWearer(id,wearer,self,own,peers,now){
@@ -2243,10 +2349,11 @@
         const exact=[...peers.values()].filter(p=>validGamePlayerId(p.gameId)&&p.gameId===wearer.id&&now>=p.at&&now-p.at<=3500);
         if(exact.length!==1)return null;
         const gear=validatedPeerGear(exact[0].gear);
-        return gear?.[0]===id?gear[1]:null;
+        if(gear?.[0]!==id)return null;
+        return nxCommunityId(gear[1])?nxCommunityLookup(gear[1],id)?.id||null:gear[1];
     }
     function nxHatImage(id,skinId=nxHatChoice(id)?.id){
-        const skin=nxHatCatalog.get(id)?.find(s=>s.id===skinId);if(!skin)return null;
+        const skin=nxCommunityId(skinId)?nxCommunityLookup(skinId,id):nxHatCatalog.get(id)?.find(s=>s.id===skinId);if(!skin)return null;
         if(!nxHatImages.has(skin.id)){const image=new Image();image.src=skin.src;nxHatImages.set(skin.id,image);}
         return nxHatImages.get(skin.id);
     }
@@ -2293,7 +2400,7 @@
     }
     function nxHatAssetId(img){
         const key=nxHatSource(img);if(!key)return null;
-        for(const [id,entry] of nxNativeHatAssets)if(entry.key===key&&nxHatCatalog.has(id))return id;
+        for(const [id,entry] of nxNativeHatAssets)if(entry.key===key&&nxCommunityHat(id))return id;
         return null;
     }
     function nxNativeOriginal(id){return nxNativeHatAssets.get(id)?.raw||null;}
@@ -2370,10 +2477,12 @@
     let hatSkinDraws=0;
     function validWinterSkin(id){return typeof id==='string'&&ALL_WINTER_SKINS.some(s=>s.id===id);}
     function selectedWinterSkin(){
-        return ALL_WINTER_SKINS.find(s=>s.id===cfg.winterHatSkin)||ALL_WINTER_SKINS[0];
+        const id=cfg.winterHatSkin;
+        if(nxCommunityId(id)&&nxCommunityInstalled(id,14))return nxCommunityLookup(id,14)||ALL_WINTER_SKINS[0];
+        return ALL_WINTER_SKINS.find(s=>s.id===id)||ALL_WINTER_SKINS[0];
     }
     function winterHatImage(id){
-        const skin=ALL_WINTER_SKINS.find(s=>s.id===id);
+        const skin=nxCommunityId(id)?nxCommunityLookup(id,14):ALL_WINTER_SKINS.find(s=>s.id===id);
         if(!skin)return null;
         if(!winterHatImages.has(id)){
             const image=new Image();image.src=skin.src;winterHatImages.set(id,image);
@@ -2471,7 +2580,7 @@
         // rather than requiring relay coordinates to match every rendered frame.
         // Expire with the same lifetime as the existing peer connection.
         const exact=[...peers.values()].filter(p=>validGamePlayerId(p.gameId)&&p.gameId===wearer.id&&now>=p.at&&now-p.at<=3500);
-        if(exact.length===1)return validWinterSkin(exact[0].hatSkin)?exact[0].hatSkin:'original';
+        if(exact.length===1){const gear=exact[0].gear;if(gear?.[0]===14&&nxCommunityId(gear[1]))return nxCommunityLookup(gear[1],14)?.id||'original';return validWinterSkin(exact[0].hatSkin)?exact[0].hatSkin:'original';}
         if(exact.length>1)return 'original';
         // Old clients without a game ID remain compatible with the original
         // conservative coordinate matching. Do not mix in other explicit IDs.
@@ -2653,6 +2762,111 @@
         return button;
     }
 
+    function createCommunityHatStore(onChange){
+        const panel=document.createElement('div');panel.className='aio-community-store';panel.hidden=true;
+        const make=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text)el.textContent=text;return el;};
+        const button=text=>{const b=make('button','aio-skin-tab',text);b.type='button';return b;};
+        const heading=make('h3','aio-skin-heading','Community skins');
+        const filter=make('select','aio-community-input');
+        for(const [id,name] of NX_HAT_FAMILIES){const option=make('option','',name);option.value=id;filter.append(option);}
+        const reload=button('Refresh'),openUpload=button('Publish skin');
+        const toolbar=make('div','aio-community-toolbar');toolbar.append(filter,reload,openUpload);
+        const status=make('div','aio-hat-selected'),grid=make('div','aio-skin-grid'),pager=make('div','aio-community-toolbar');
+        const prev=button('‹'),next=button('›'),pageLabel=make('span','aio-hat-selected');pager.append(prev,pageLabel,next);
+        let entries=[],page=0,loaded=false,request=0,opened=false;
+        const editor=make('div','aio-community-editor');editor.hidden=true;
+        const name=make('input','aio-community-input');name.type='text';name.placeholder='Skin name';name.maxLength=32;
+        const file=make('input','aio-community-input');file.type='file';file.accept='image/png,image/webp';
+        const preview=make('canvas','aio-community-preview');preview.width=128;preview.height=128;
+        const output=document.createElement('canvas');output.width=128;output.height=128;
+        let inputImage=null,loading=0;
+        const controls=make('div','aio-community-controls');
+        const slider=(label,min,max,value)=>{
+            const row=make('label','aio-community-slider'),text=make('span','',label),input=make('input','');input.type='range';input.min=min;input.max=max;input.value=value;
+            row.append(text,input);controls.append(row);input.addEventListener('input',draw);return input;
+        };
+        const scale=slider('Size',50,150,100),offsetX=slider('X',-40,40,0),offsetY=slider('Y',-40,40,0),rotation=slider('Rotation',-180,180,0);
+        const publish=button('Publish publicly'),cancel=button('Cancel');
+        const notice=make('div','aio-hat-selected','Public upload · use an image you have permission to share.');
+        const editButtons=make('div','aio-community-toolbar');editButtons.append(publish,cancel);
+        editor.append(name,file,preview,controls,notice,editButtons);
+        function draw(){
+            const ctx=output.getContext('2d');ctx.clearRect(0,0,128,128);
+            if(inputImage){
+                const w=inputImage.naturalWidth,h=inputImage.naturalHeight,k=128/Math.max(w,h)*Number(scale.value)/100;
+                ctx.save();ctx.translate(64+Number(offsetX.value),64+Number(offsetY.value));ctx.rotate(Number(rotation.value)*Math.PI/180);
+                ctx.drawImage(inputImage,-w*k/2,-h*k/2,w*k,h*k);ctx.restore();
+            }
+            const p=preview.getContext('2d');p.clearRect(0,0,128,128);
+            // Approximate silhouette only: the exported PNG contains no avatar.
+            p.fillStyle='#77905a';p.fillRect(0,0,128,128);
+            p.strokeStyle='#303638';p.lineWidth=3;p.fillStyle='#8baec8';
+            p.beginPath();p.arc(64,64,39,0,Math.PI*2);p.fill();p.stroke();
+            p.drawImage(output,0,0);
+            publish.disabled=!inputImage;
+        }
+        draw();
+        file.addEventListener('change',()=>{
+            const token=++loading,blob=file.files?.[0];inputImage=null;draw();
+            if(!blob)return;
+            if(!['image/png','image/webp'].includes(blob.type)||blob.size>2097152){status.textContent='Use PNG or WEBP up to 2 MB';return;}
+            const img=new Image(),url=URL.createObjectURL(blob);
+            img.onload=()=>{URL.revokeObjectURL(url);if(token!==loading)return;if(img.naturalWidth>2048||img.naturalHeight>2048){status.textContent='Maximum input size: 2048px';return;}inputImage=img;status.textContent='';draw();};
+            img.onerror=()=>{URL.revokeObjectURL(url);if(token===loading)status.textContent='Could not open image';};img.src=url;
+        });
+        function render(){
+            const hat=Number(filter.value),items=entries.filter(x=>x.hat===hat),pages=Math.max(1,Math.ceil(items.length/12));
+            page=Math.max(0,Math.min(pages-1,page));grid.replaceChildren();
+            prev.disabled=page===0;next.disabled=page>=pages-1;pageLabel.textContent=(page+1)+' / '+pages;
+            for(const meta of items.slice(page*12,page*12+12)){
+                const tile=make('div','aio-community-tile'),img=make('img','');img.alt=meta.label;img.draggable=false;
+                const label=make('span','',meta.label),toggle=button(nxCommunityInstalled(meta.id,meta.hat)?'Remove':'Add');
+                toggle.addEventListener('click',async()=>{
+                    try{
+                        const add=!nxCommunityInstalled(meta.id,meta.hat);
+                        if(add&&!await nxCommunityLoad(meta.id))throw Error('Skin unavailable');
+                        nxCommunitySetOwned(meta,add);onChange();render();
+                    }catch(e){status.textContent=e.message;}
+                });
+                tile.append(img,label,toggle);grid.append(tile);
+                nxCommunityLoad(meta.id).then(record=>{if(img.isConnected&&record?.hat===meta.hat)img.src=record.src;});
+            }
+            if(loaded&&!items.length)grid.append(make('span','aio-hat-selected','No community skins yet'));
+        }
+        async function refresh(){
+            const token=++request;status.textContent='Loading…';
+            try{
+                const base=await nxCommunityBase(),result=await nxCommunityFetch(base+'/skins');
+                if(result?.version!==1||!Array.isArray(result.skins)||result.skins.length>200)throw Error('Community store unavailable');
+                if(token!==request)return;
+                entries=result.skins.map(nxCommunityMeta).filter(Boolean);loaded=true;status.textContent='';render();
+            }catch(e){if(token===request)status.textContent=e.message;}
+        }
+        filter.addEventListener('change',()=>{page=0;render();});
+        reload.addEventListener('click',refresh);prev.addEventListener('click',()=>{page--;render();});next.addEventListener('click',()=>{page++;render();});
+        openUpload.addEventListener('click',()=>{editor.hidden=!editor.hidden;});
+        cancel.addEventListener('click',()=>{editor.hidden=true;});
+        publish.addEventListener('click',async()=>{
+            if(publish.disabled||!inputImage)return;
+            const label=name.value.trim(),hat=Number(filter.value);
+            if(!label||label.length>32||!nxCommunityHat(hat)){status.textContent='Choose a hat and a skin name';return;}
+            draw();
+            const rgba=output.getContext('2d').getImageData(0,0,128,128).data;
+            let transparent=0,visible=0;for(let i=3;i<rgba.length;i+=4){if(rgba[i]<20)transparent++;if(rgba[i]>100)visible++;}
+            if(transparent<164||visible<164){status.textContent='Use a transparent image with a visible hat';return;}
+            const png=output.toDataURL('image/png').split(',')[1];
+            publish.disabled=true;status.textContent='Publishing…';
+            try{
+                const base=await nxCommunityBase(),result=await nxCommunityFetch(base+'/skins',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label,hat,png})});
+                const meta=nxCommunityMeta(result);if(!meta||meta.hat!==hat)throw Error('Invalid publication');
+                nxCommunityCacheRecord(meta,png);editor.hidden=true;await refresh();status.textContent='Published';
+            }catch(e){status.textContent=e.message;}finally{publish.disabled=!inputImage;}
+        });
+        panel.append(heading,toolbar,editor,status,grid,pager);
+        panel.open=()=>{panel.hidden=false;if(!opened){opened=true;refresh();}else render();};
+        return panel;
+    }
+
     function createHatSkinSection(){
         const section=document.createElement('section');section.id='aio-hat-skins';section.dataset.aioGroup='Hat skins';section.className='aio-appearance-section';
         const title=document.createElement('h3');title.className='aio-skin-heading';title.textContent='Hat skins';
@@ -2660,11 +2874,16 @@
         const status=document.createElement('p');status.className='aio-hat-selected';
         const grid=document.createElement('div');grid.className='aio-skin-grid';
         let active=1;
+        const communityButton=document.createElement('button');communityButton.type='button';communityButton.className='aio-skin-tab';communityButton.textContent='Community';
+        const community=createCommunityHatStore(()=>render());
+        communityButton.addEventListener('click',()=>{const show=community.hidden;tabs.hidden=status.hidden=grid.hidden=fallback.hidden=show;communityButton.textContent=show?'My skins':'Community';if(show)community.open();else{community.hidden=true;render();}});
         function render(){
+            syncTabs();
             for(const b of tabs.children)b.setAttribute('aria-pressed',String(Number(b.dataset.hatId)===active));
             grid.replaceChildren();
-            const skins=active===14?ALL_WINTER_SKINS:[{id:'original',label:'Original'},...(nxHatCatalog.get(active)||[])];
-            const selected=active===14?selectedWinterSkin().id:(nxHatChoice(active)?.id||'original');
+            const ownCommunity=nxCommunityOwned().filter(x=>x.hat===active).map(meta=>({...meta,community:true,src:nxCommunityLookup(meta.id,meta.hat)?.src}));
+            const skins=[...(active===14?ALL_WINTER_SKINS:[{id:'original',label:'Original'},...(nxHatCatalog.get(active)||[])]),...ownCommunity];
+            const selected=active===14?cfg.winterHatSkin:(cfg.hatSkins?.[active]||'original');
             for(const skin of skins){
                 const tile=document.createElement('div');tile.className='aio-skin-tile';
                 const card=document.createElement('button');card.type='button';card.className='aio-skin-card';
@@ -2672,6 +2891,7 @@
                 card.classList.toggle('aio-skin-active',selected===skin.id);card.setAttribute('aria-pressed',String(selected===skin.id));
                 const image=document.createElement('img');image.alt=skin.label;image.draggable=false;image.loading='lazy';image.decoding='async';
                 if(skin.src)image.src=skin.src;
+                else if(skin.community)nxCommunityLoad(skin.id).then(record=>{if(image.isConnected&&record?.hat===skin.hat)image.src=record.src;});
                 else {image.dataset.nxOriginal=String(active);const src=nxNativeOriginal(active);if(src)image.src=src;else image.style.visibility='hidden';}
                 const label=document.createElement('span');label.textContent=skin.label;
                 if(skin.realistic){card.style.borderColor='#9b8964';card.title='Realistic material illustration';}
@@ -2680,18 +2900,23 @@
                     if(active===14){cfg.winterHatSkin=skin.id;if(skin.id!=='original')winterHatImage(skin.id);patchWinterHatUi();publishPeerPosition(performance.now());}
                     else {if(!cfg.hatSkins||typeof cfg.hatSkins!=='object'||Array.isArray(cfg.hatSkins))cfg.hatSkins={};cfg.hatSkins[active]=skin.id;nxHatImage(active);nxHatShopUi();publishPeerPosition(performance.now());}
                     save();render();
-                });tile.append(card,createHatCopyButton(image,skin.label));grid.append(tile);
+                });tile.append(card,createHatCopyButton(image,skin.label));
+                if(skin.community){const remove=document.createElement('button');remove.type='button';remove.className='aio-skin-copy aio-community-remove';remove.textContent='×';remove.title='Remove from collection';remove.addEventListener('click',e=>{e.stopPropagation();nxCommunitySetOwned(skin,false);render();});tile.append(remove);}
+                grid.append(tile);
             }
             status.textContent='Selected: '+(skins.find(x=>x.id===selected)?.label||'Original');
         }
-        for(const [id,name] of NX_HAT_FAMILIES){
-            if(id!==14&&!nxHatCatalog.get(id)?.length)continue;
-            const tab=document.createElement('button');tab.type='button';tab.className='aio-skin-tab';tab.dataset.hatId=id;tab.textContent=name;tab.addEventListener('click',()=>{active=id;render();});tabs.append(tab);
+        function syncTabs(){
+            const owned=nxCommunityOwned();
+            const ids=NX_HAT_FAMILIES.filter(([id])=>id===14||nxHatCatalog.get(id)?.length||owned.some(x=>x.hat===id));
+            if(!ids.some(([id])=>id===active))active=1;
+            const key=ids.map(([id])=>id).join(',');if(tabs.dataset.hats===key)return;tabs.dataset.hats=key;tabs.replaceChildren();
+            for(const [id,name] of ids){const tab=document.createElement('button');tab.type='button';tab.className='aio-skin-tab';tab.dataset.hatId=id;tab.textContent=name;tab.addEventListener('click',()=>{active=id;render();});tabs.append(tab);}
         }
         const fallback=document.createElement('label');fallback.className='aio-row';
         const check=document.createElement('input');check.type='checkbox';check.id='aio-winter-hat-others';check.checked=!!cfg.winterHatForOthers;
         fallback.append(document.createTextNode('Apply my Winter Hat skin to non-NEXUS players'),check);check.addEventListener('change',()=>{cfg.winterHatForOthers=check.checked;save();});
-        section.append(title,tabs,status,grid,fallback);render();return section;
+        section.append(title,communityButton,tabs,status,grid,fallback,community);render();return section;
     }
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',nxHatShopUi,{once:true});else nxHatShopUi();
     if(selectedWinterSkin().id!=='original')winterHatImage(selectedWinterSkin().id);
@@ -3179,7 +3404,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.73',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.74',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -5040,6 +5265,17 @@
             #pop-settings .aio-skin-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:10px 0;max-height:min(320px,40vh);overflow-y:auto;overflow-x:hidden;padding:3px;scrollbar-color:#92b5c7 #303c44;align-content:start}
             #pop-settings .aio-skin-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:100px;padding:7px 3px;background:#303c44;border:1px solid #47545d;border-radius:8px;cursor:pointer;color:#e8eef0;font:600 11px/1.3 system-ui;text-align:center;text-shadow:none}
             #pop-settings .aio-skin-tile{position:relative;min-width:0;display:flex}
+            #pop-settings .aio-community-store[hidden],#pop-settings .aio-community-editor[hidden],#pop-settings #aio-hat-skins [hidden]{display:none!important}
+            #pop-settings .aio-community-toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+            #pop-settings .aio-community-input{min-width:0;max-width:100%;padding:5px;background:#303c44;color:#e8eef0;border:1px solid #71838e;border-radius:4px}
+            #pop-settings .aio-community-editor{display:grid;gap:7px;padding:8px;background:#303c44;border:1px solid #47545d;border-radius:6px}
+            #pop-settings .aio-community-preview{width:128px;height:128px;justify-self:center;border:1px solid #71838e;border-radius:6px}
+            #pop-settings .aio-community-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+            #pop-settings .aio-community-slider{display:flex;flex-direction:column;min-width:0;font:11px system-ui;color:#e8eef0}
+            #pop-settings .aio-community-slider input{width:100%;min-width:0}
+            #pop-settings .aio-community-tile{display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;padding:5px;background:#303c44;border:1px solid #47545d;border-radius:6px;font:11px system-ui;color:#e8eef0;min-width:0;overflow-wrap:anywhere;text-align:center}
+            #pop-settings .aio-community-tile img{width:58px;height:58px;object-fit:contain}
+            #pop-settings .aio-community-remove{left:3px;right:auto}
             #pop-settings .aio-skin-tile>.aio-skin-card{width:100%;padding-top:17px}
             #pop-settings .aio-skin-copy{position:absolute;top:3px;right:3px;width:19px;height:19px;min-width:0;min-height:0;padding:0;display:flex;align-items:center;justify-content:center;box-sizing:border-box;background:#46555f;color:#e8eef0;border:1px solid #71838e;border-radius:3px;cursor:pointer;font:700 12px/1 system-ui;text-shadow:none;z-index:1}
             #pop-settings .aio-skin-copy:hover,#pop-settings .aio-skin-copy:focus-visible{background:#627983;border-color:#b4d7e5}

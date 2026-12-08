@@ -4,9 +4,110 @@ const allowedOrigin=o=>o==='https://sploop.io'||(/^https:\/\/[a-z0-9-]+\.sploop\
 const position=m=>m&&m.t==='position'&&Number.isInteger(m.x)&&Number.isInteger(m.y)&&m.x>=0&&m.x<=65535&&m.y>=0&&m.y<=65535;
 // Relay only a bounded cosmetic ID, never image bytes or arbitrary URLs.
 const gearSkin=value=>{
-  if(!Array.isArray(value)||value.length!==2||!Number.isInteger(value[0])||value[0]<1||value[0]>11||typeof value[1]!=='string'||!/^[a-z0-9][a-z0-9-]{0,47}$/.test(value[1]))return null;
+  if(!Array.isArray(value)||value.length!==2||!skinHat(value[0])||typeof value[1]!=='string'||!/^[a-z0-9][a-z0-9-]{0,47}$/.test(value[1])||(value[0]===14&&!communityId(value[1])))return null;
   return [value[0],value[1]];
 };
+// Community skins use a separate, persistent global catalog in the existing
+// Durable Object namespace. Game rooms still send tiny cosmetic IDs only.
+const skinHat=id=>Number.isInteger(id)&&((id>=1&&id<=11)||id===14);
+const communityId=id=>typeof id==='string'&&/^u-[a-f0-9]{32}$/.test(id);
+const skinRoute=p=>p==='/skins'||p==='/skins/remove'||/^\/skins\/u-[a-f0-9]{32}$/.test(p);
+const skinHeaders=origin=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type, Authorization','Cache-Control':'no-store','Vary':'Origin','Content-Type':'application/json','X-Content-Type-Options':'nosniff'});
+const skinReply=(origin,status,data)=>new Response(JSON.stringify(data),{status,headers:skinHeaders(origin)});
+const MAX_SKIN_JSON=96000,MAX_SKINS=200,SKIN_SIZE=128,MAX_PNG_B64=90000;
+const cleanSkinName=name=>typeof name==='string'&&name.trim().length>=1&&name.trim().length<=32&&!/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(name)?name.trim():null;
+async function boundedSkinBody(req){
+  if(Number(req.headers.get('Content-Length')||0)>MAX_SKIN_JSON)throw Error('Too large');
+  const reader=req.body?.getReader();if(!reader)throw Error('Missing body');
+  const decoder=new TextDecoder();let size=0,raw='';
+  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX_SKIN_JSON){await reader.cancel();throw Error('Too large');}raw+=decoder.decode(value,{stream:true});}raw+=decoder.decode();}
+  finally{reader.releaseLock();}
+  return JSON.parse(raw);
+}
+// Strict 128x128, non-interlaced, 8-bit RGB/RGBA PNG only; validate chunk
+// CRCs and bounded inflated scanlines before storage. Never serve SVG/HTML.
+function skinPngStructure(b64){
+  if(typeof b64!=='string'||b64.length>MAX_PNG_B64||!/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(b64))return null;
+  let bytes;try{bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));}catch{return null;}
+  if(bytes.length<45||bytes.length>67500||![137,80,78,71,13,10,26,10].every((v,i)=>bytes[i]===v))return null;
+  const view=new DataView(bytes.buffer),parts=[];let pos=8,channels=0,ended=false,gotData=false;
+  while(pos+12<=bytes.length){
+    const len=view.getUint32(pos),end=pos+8+len;
+    if(end+4>bytes.length)return null;
+    const type=String.fromCharCode(...bytes.subarray(pos+4,pos+8));
+    let crc=0xffffffff;
+    for(let i=pos+4;i<end;i++){crc^=bytes[i];for(let j=0;j<8;j++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
+    if(((crc^0xffffffff)>>>0)!==view.getUint32(end))return null;
+    if(pos===8){
+      if(type!=='IHDR'||len!==13||view.getUint32(pos+8)!==SKIN_SIZE||view.getUint32(pos+12)!==SKIN_SIZE||bytes[pos+16]!==8||![2,6].includes(bytes[pos+17])||bytes[pos+18]||bytes[pos+19]||bytes[pos+20])return null;
+      channels=bytes[pos+17]===6?4:3;
+    }else if(type==='IDAT'){gotData=true;parts.push(bytes.subarray(pos+8,end));}
+    else if(type==='IEND'){if(len!==0||!gotData||end+4!==bytes.length)return null;ended=true;break;}
+    else if(!['sRGB','gAMA','cHRM','pHYs','iCCP','sBIT','tRNS','bKGD','eXIf','tEXt','zTXt','iTXt','cICP'].includes(type)||gotData)return null;
+    pos=end+4;
+  }
+  return ended&&channels?{parts,channels}:null;
+}
+async function validSkinPng(b64){
+  const structure=skinPngStructure(b64);if(!structure)return false;
+  const stride=1+SKIN_SIZE*structure.channels,expected=SKIN_SIZE*stride;
+  let reader,total=0;
+  try{
+    reader=new Blob(structure.parts).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+    for(;;){
+      const {done,value}=await reader.read();if(done)break;
+      if(total+value.length>expected){await reader.cancel();return false;}
+      for(let i=0;i<value.length;i++)if((total+i)%stride===0&&value[i]>4){await reader.cancel();return false;}
+      total+=value.length;
+    }
+    return total===expected;
+  }catch{return false;}finally{try{reader?.releaseLock();}catch{}}
+}
+async function skinCatalogRequest(req,env,storage){
+  const origin=req.headers.get('Origin'),path=new URL(req.url).pathname;
+  if(!allowedOrigin(origin))return new Response('Forbidden',{status:403});
+  const reply=(status,data)=>skinReply(origin,status,data);
+  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:skinHeaders(origin)});
+  if(req.method==='GET'){
+    if(path==='/skins')return reply(200,{version:1,skins:(await storage.get('skins:index'))||[]});
+    const id=path.slice(7);
+    if(!communityId(id))return reply(404,{error:'Not found'});
+    const item=await storage.get('skin:'+id);
+    return item?reply(200,item):reply(404,{error:'Not found'});
+  }
+  if(req.method!=='POST')return reply(405,{error:'Method not allowed'});
+  // Public uploads require an operator-controlled removal credential.
+  const admin=env.NEXUS_SKIN_ADMIN_TOKEN;
+  if(typeof admin!=='string'||admin.length<32)return reply(503,{error:'Uploads not enabled'});
+  let body;try{body=await boundedSkinBody(req);}catch{return reply(400,{error:'Invalid upload'});}
+  if(path==='/skins/remove'){
+    if(!equal(req.headers.get('Authorization')||'','Bearer '+admin))return reply(403,{error:'Forbidden'});
+    if(!communityId(body?.id))return reply(400,{error:'Invalid ID'});
+    await storage.transaction(async tx=>{const index=(await tx.get('skins:index'))||[];await tx.delete('skin:'+body.id);await tx.put('skins:index',index.filter(x=>x.id!==body.id));});
+    return reply(200,{ok:true});
+  }
+  if(path!=='/skins')return reply(405,{error:'Method not allowed'});
+  const label=cleanSkinName(body?.label),hat=body?.hat,png=body?.png;
+  if(!label||!skinHat(hat)||!await validSkinPng(png))return reply(400,{error:'Use a 128px PNG and a valid hat name'});
+  const id='u-'+(await digest(hat+'|'+label+'|'+png)).slice(0,32),now=Date.now(),day=Math.floor(now/86400000);
+  // Bounded daily counter; no raw IP, account or game name is retained.
+  const actor=(await digest(admin+'|'+day+'|'+(req.headers.get('CF-Connecting-IP')||'unknown'))).slice(0,32);
+  const item={id,hat,label,at:now};
+  const result=await storage.transaction(async tx=>{
+    const index=(await tx.get('skins:index'))||[];
+    const existing=index.find(x=>x.id===id);if(existing)return {status:200,data:existing};
+    if(index.length>=MAX_SKINS)return {status:507,data:{error:'Community store full'}};
+    let rate=await tx.get('skins:rate');if(!rate||rate.day!==day)rate={day,total:0,actors:{}};
+    if(rate.total>=100||(rate.actors[actor]||0)>=4)return {status:429,data:{error:'Daily upload limit'}};
+    rate.total++;rate.actors[actor]=(rate.actors[actor]||0)+1;
+    await tx.put('skin:'+id,{...item,png});
+    await tx.put('skins:index',[item,...index]);
+    await tx.put('skins:rate',rate);
+    return {status:201,data:item};
+  });
+  return reply(result.status,result.data);
+}
+
 const secretRoutes=new Set(['/secret/login','/secret/session','/secret/logout','/secret/module']);
 const secretHeaders=origin=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Cache-Control':'no-store','Vary':'Origin','Content-Type':'application/json'});
 const secretResponse=(origin,status,data)=>new Response(JSON.stringify(data),{status,headers:secretHeaders(origin)});
@@ -54,6 +155,7 @@ async function secretAuth(req,env,storage){
 export default {
   async fetch(req,env){
     const path=new URL(req.url).pathname;
+    if(skinRoute(path))return env.ROOMS.get(env.ROOMS.idFromName('nexus-community-skins-v1')).fetch(req);
     if(secretRoutes.has(path)){
       const origin=req.headers.get('Origin');
       if(!allowedOrigin(origin))return new Response('Forbidden',{status:403});
@@ -69,6 +171,7 @@ export default {
 };
 export class Room extends DurableObject {
   async fetch(req){
+    if(skinRoute(new URL(req.url).pathname))return skinCatalogRequest(req,this.env,this.ctx.storage);
     if(secretRoutes.has(new URL(req.url).pathname))return secretAuth(req,this.env,this.ctx.storage);
     if(this.ctx.getWebSockets().length>=64)return new Response('Room full',{status:429});
     const pair=new WebSocketPair(),client=pair[0],server=pair[1];
@@ -88,7 +191,7 @@ export class Room extends DurableObject {
     const now=Date.now();if(now-state.last<400)return;
     state.last=now;state.accepted=(state.accepted||0)+1;
     if(!state.ack||now-state.ack>=3000){
-      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted,gearSkins:1}));}catch{}
+      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted,gearSkins:1,communitySkins:1}));}catch{}
       state.ack=now;
     }
     ws.serializeAttachment(state);
