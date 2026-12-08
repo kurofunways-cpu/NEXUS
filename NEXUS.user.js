@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.71
+// @version      3.9.72
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -2317,7 +2317,28 @@
         const image=nxHatImage(id,skinId),w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
         if(!image?.complete||!image.naturalWidth||!w||!h)return null;
         const mapped=args.length===2?[...args,w,h]:args.length===4?args:args.length===8?[args[0]*image.naturalWidth/w,args[1]*image.naturalHeight/h,args[2]*image.naturalWidth/w,args[3]*image.naturalHeight/h,...args.slice(4)]:null;
+        if(mapped&&!shop&&id===5&&skinId==='spike-rhino-beetle')return {image,args:nxFitHappyFace(mapped,image.naturalWidth,image.naturalHeight)};
         return mapped?{image,args:mapped}:null;
+    }
+    // Fit the supplied PNG's circular face to the avatar, not the smaller
+    // native Spike sprite footprint. Keep its original left-facing angle.
+    // Only the world draw is enlarged; the menu and clipboard stay intact.
+    function nxFitHappyFace(args,sourceW,sourceH){
+        const scale=1.20,offsetX=.045;
+        if(args.length===4){
+            const [x,y,w,h]=args;
+            return [x+w*(offsetX-(scale-1)/2),y-h*(scale-1)/2,w*scale,h*scale];
+        }
+        if(args.length===8){
+            const [sx,sy,sw,sh,x,y,w,h]=args;
+            if(!sw||!sh||!sourceW||!sourceH)return args;
+            // Scale a clipped native draw around the entire image's center,
+            // so separately drawn source fragments keep the same alignment.
+            const fullW=w*sourceW/sw,fullH=h*sourceH/sh;
+            const relativeX=sx/sourceW,relativeY=sy/sourceH;
+            return [sx,sy,sw,sh,x+fullW*(offsetX+(scale-1)*(relativeX-.5)),y+fullH*(scale-1)*(relativeY-.5),w*scale,h*scale];
+        }
+        return args;
     }
     const nxMarkedHatIcons=new Set();
     function nxHatShopUi(){
@@ -3161,7 +3182,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.71',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.72',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
