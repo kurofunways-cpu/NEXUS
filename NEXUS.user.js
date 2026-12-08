@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.93
+// @version      3.9.94
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -2436,12 +2436,23 @@
         const c=Math.abs(Math.cos(angle)),s=Math.abs(Math.sin(angle));
         return 124/Math.max(w*c+h*s,w*s+h*c);
     }
+    // Preserve decoded, selected textures while checking for public deletion.
+    // The catalog uses content-addressed IDs; identical PNGs need no re-decode.
+    function nxCommunityPinned(id){
+        return cfg.winterHatSkin===id||Object.values(cfg.hatSkins||{}).includes(id);
+    }
     function nxCommunityCacheRecord(meta,png){
         if(typeof png!=='string'||png.length>90000||!/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(png))throw Error('Invalid PNG');
-        const record={...meta,src:'data:image/png;base64,'+png,community:true,layout:nxCommunityPngLayout(png),expires:Date.now()+60000};
+        const src='data:image/png;base64,'+png,old=nxCommunityCache.get(meta.id);
+        const same=old&&old.src===src&&old.hat===meta.hat;
+        const record=same?old:{...meta,src,community:true,layout:nxCommunityPngLayout(png)};
+        record.expires=Date.now()+60000;
+        if(old&&!same){nxHatImages.delete(meta.id);winterHatImages.delete(meta.id);}
         nxCommunityCache.delete(meta.id);nxCommunityCache.set(meta.id,record);
         while(nxCommunityCache.size>100){
-            const id=nxCommunityCache.keys().next().value;
+            let id=null;
+            for(const candidate of nxCommunityCache.keys())if(!nxCommunityPinned(candidate)&&candidate!==meta.id){id=candidate;break;}
+            if(id===null)break;
             nxCommunityCache.delete(id);nxHatImages.delete(id);winterHatImages.delete(id);
         }
         return record;
@@ -2479,8 +2490,15 @@
     function nxCommunityLookup(id,hat){
         if(!nxCommunityId(id)||!nxCommunityHat(hat))return null;
         const old=nxCommunityCache.get(id);
-        if(old&&old.expires>Date.now())return old.hat===hat?old:null;
-        nxCommunityLoad(id);return null;
+        if(old){
+            if(old.hat!==hat)return null;
+            // Do not fall back to the original hat on TTL expiry, slow
+            // network, or a temporary 429/5xx. Confirmed 404 still removes it.
+            if(old.expires<=Date.now()&&!nxCommunityJobs.has(id)&&(nxCommunityRetry.get(id)||0)<=Date.now())void nxCommunityLoad(id);
+            return old;
+        }
+        if(!nxCommunityJobs.has(id)&&(nxCommunityRetry.get(id)||0)<=Date.now())void nxCommunityLoad(id);
+        return null;
     }
     function nxCommunityPeerId(wearer,hat,self,peers,now){
         if(!wearer||wearer.id===self)return null;
@@ -2589,6 +2607,26 @@
         }
         return {args:mapped,turn:{cx,cy}};
     }
+    function nxCommunityOwnWearer(targets,own,screenX,screenY,W,H,scale,self,now,hat,history,tracks){
+        if(!own||own.hat!==hat||!validGamePlayerId(self)||!(scale>=.05&&scale<=20))return null;
+        const x=(screenX-W/2)/scale,y=(screenY-H/2)/scale,d=x*x+y*y;
+        if(!Number.isFinite(d)||d>76*76)return null;
+        // A near-center draw of our equipped hat is strong evidence. Do not
+        // compete with another player's position if they wear a different hat.
+        // Leave ambiguous same-hat overlap to the existing conservative tracker.
+        for(const p of targets){
+            if(p.hat!==hat)continue;
+            const px=p.x-own.x,py=p.y-own.y;
+            if((px-x)**2+(py-y)**2<=(Math.sqrt(d)+40)**2)return null;
+            for(let i=history.length-1;i>=0;i--){
+                const sample=history[i];if(now-sample.at>340||now<sample.at)break;
+                const point=sample.points.get(p.id);
+                if(point&&(point.x-x)**2+(point.y-y)**2<=(Math.sqrt(d)+40)**2)return null;
+            }
+        }
+        tracks.set(self,{x,y,at:now,confirmedAt:now});
+        return {id:self,x:own.x,y:own.y,hat};
+    }
     function nxHatDraw(ctx,img,args){
         const id=nxHatAssetId(img);
         if(id===null||id===14)return null;
@@ -2601,7 +2639,9 @@
             if(!dest||!dest.every(Number.isFinite))return null;
             const [x,y,dw,dh]=dest,m=ctx.getTransform(),scale=Math.sqrt(Math.abs(m.a*m.d-m.b*m.c));
             const cx=x+dw/2,cy=y+dh/2,now=performance.now();
-            const wearer=resolveWinterWearer(playerDirections,ownPosition,m.a*cx+m.c*cy+m.e,m.b*cx+m.d*cy+m.f,ctx.canvas.width,ctx.canvas.height,scale,myId,now,winterPositionHistory,winterRenderTracks);
+            const screenX=m.a*cx+m.c*cy+m.e,screenY=m.b*cx+m.d*cy+m.f,W=ctx.canvas.width,H=ctx.canvas.height;
+            const wearer=nxCommunityOwnWearer(playerDirections,ownPosition,screenX,screenY,W,H,scale,myId,now,id,winterPositionHistory,winterRenderTracks)||
+                resolveWinterWearer(playerDirections,ownPosition,screenX,screenY,W,H,scale,myId,now,winterPositionHistory,winterRenderTracks);
             const peers=cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1?nexusPeers:new Map();
             skinId=nxPeerSkinForWearer(id,wearer,myId,ownPosition,peers,now);
             if(wearer?.id===myId&&ownPosition?.hat===id){
@@ -2805,7 +2845,9 @@
             const matrix=ctx.getTransform(),scale=Math.sqrt(Math.abs(matrix.a*matrix.d-matrix.b*matrix.c));
             const cx=x+dw/2,cy=y+dh/2;
             const screenX=matrix.a*cx+matrix.c*cy+matrix.e,screenY=matrix.b*cx+matrix.d*cy+matrix.f;
-            const wearer=resolveWinterWearer(playerDirections,ownPosition,screenX,screenY,ctx.canvas.width,ctx.canvas.height,scale,myId,now,winterPositionHistory,winterRenderTracks);
+            const W=ctx.canvas.width,H=ctx.canvas.height,nativeId=(ws&&hatSessions.get(ws)?.winterId)||14;
+            const wearer=nxCommunityOwnWearer(playerDirections,ownPosition,screenX,screenY,W,H,scale,myId,now,nativeId,winterPositionHistory,winterRenderTracks)||
+                resolveWinterWearer(playerDirections,ownPosition,screenX,screenY,W,H,scale,myId,now,winterPositionHistory,winterRenderTracks);
             if(!wearer){hatSkinUnmatched++;return null;}
             const peers=cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1?nexusPeers:new Map();
             skinId=skinForWearer(wearer,myId,playerDirections,peers,now,selectedWinterSkin().id,!!cfg.winterHatForOthers);
