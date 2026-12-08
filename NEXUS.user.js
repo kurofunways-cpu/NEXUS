@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.91
+// @version      3.9.92
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -2278,9 +2278,112 @@
         nxCommunityRetry.set(id,Date.now()+60000);
         if(owned)nxCommunitySetOwned(owned,false);
     }
+    // New skins retain a complete 128px PNG, with optional standard tEXt
+    // alignment metadata. The existing relay validates and stores this chunk
+    // unchanged. Old textures without metadata retain their exact placement.
+    const nxCommunityLayoutKey='NEXUS.layout\u0000';
+    let nxCommunityDraft=null;
+    const nxCommunityFitSamples=new Map();
+    function nxCommunityLayout(value){
+        if(!value||value.v!==2||!Number.isInteger(value.size)||value.size<25||value.size>250||
+            !Number.isInteger(value.x)||Math.abs(value.x)>80||!Number.isInteger(value.y)||Math.abs(value.y)>80||
+            typeof value.reverse!=='boolean')return null;
+        return {v:2,size:value.size,x:value.x,y:value.y,reverse:value.reverse};
+    }
+    function nxCommunityCRC(bytes,start,end){
+        let crc=0xffffffff;
+        for(let i=start;i<end;i++){crc^=bytes[i];for(let j=0;j<8;j++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
+        return (crc^0xffffffff)>>>0;
+    }
+    function nxCommunityPngLayout(png){
+        try{
+            const bytes=Uint8Array.from(atob(png),c=>c.charCodeAt(0)),view=new DataView(bytes.buffer);
+            let found=null;
+            for(let pos=8;pos+12<=bytes.length;){
+                const len=view.getUint32(pos),end=pos+8+len;
+                if(end+4>bytes.length)return null;
+                const type=String.fromCharCode(...bytes.subarray(pos+4,pos+8));
+                if(type==='IDAT'||type==='IEND')break;
+                if(type==='tEXt'&&len<=96){
+                    const text=String.fromCharCode(...bytes.subarray(pos+8,end));
+                    if(text.startsWith(nxCommunityLayoutKey)){
+                        if(found||nxCommunityCRC(bytes,pos+4,end)!==view.getUint32(end))return null;
+                        const m=text.slice(nxCommunityLayoutKey.length).match(/^2,(\d{1,3}),(-?\d{1,2}),(-?\d{1,2}),([01])$/);
+                        if(!m)return null;
+                        found=nxCommunityLayout({v:2,size:Number(m[1]),x:Number(m[2]),y:Number(m[3]),reverse:m[4]==='1'});
+                        if(!found)return null;
+                    }
+                }
+                pos=end+4;
+            }
+            return found;
+        }catch{return null;}
+    }
+    function nxCommunityWriteLayout(png,value){
+        const layout=nxCommunityLayout(value);if(!layout)throw Error('Invalid skin alignment');
+        const src=Uint8Array.from(atob(png),c=>c.charCodeAt(0));
+        if(src.length<45||String.fromCharCode(...src.subarray(12,16))!=='IHDR')throw Error('Invalid PNG');
+        const payload=nxCommunityLayoutKey+[2,layout.size,layout.x,layout.y,layout.reverse?1:0].join(',');
+        const chunk=new Uint8Array(12+payload.length),view=new DataView(chunk.buffer);
+        view.setUint32(0,payload.length);
+        for(let i=0;i<4;i++)chunk[4+i]='tEXt'.charCodeAt(i);
+        for(let i=0;i<payload.length;i++)chunk[8+i]=payload.charCodeAt(i);
+        view.setUint32(8+payload.length,nxCommunityCRC(chunk,4,8+payload.length));
+        // Insert before IDAT (after the fixed 25-byte IHDR chunk).
+        const bytes=new Uint8Array(src.length+chunk.length);
+        bytes.set(src.subarray(0,33));bytes.set(chunk,33);bytes.set(src.subarray(33),33+chunk.length);
+        let raw='';for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
+        const result=btoa(raw);if(result.length>90000)throw Error('Skin exceeds upload limit');
+        return result;
+    }
+    function nxCommunityFullFrame(args,sourceW,sourceH){
+        if(!(sourceW>0&&sourceH>0))return null;
+        if(args.length===4){
+            const [x,y,w,h]=args;
+            return [x,y,w,h].every(Number.isFinite)&&w>0&&h>0?{x,y,w,h,cx:x+w/2,cy:y+h/2}:null;
+        }
+        if(args.length!==8)return null;
+        const [sx,sy,sw,sh,x,y,w,h]=args;
+        if(!args.every(Number.isFinite)||sw<=0||sh<=0||w<=0||h<=0)return null;
+        const fullW=w*sourceW/sw,fullH=h*sourceH/sh,fullX=x-sx*w/sw,fullY=y-sy*h/sh;
+        return {x:fullX,y:fullY,w:fullW,h:fullH,cx:fullX+fullW/2,cy:fullY+fullH/2};
+    }
+    function nxCommunityPlacement(args,sourceW,sourceH,layout){
+        const frame=nxCommunityFullFrame(args,sourceW,sourceH);if(!frame||!layout)return null;
+        const base=Math.max(frame.w,frame.h),size=base*layout.size/100;
+        // The editor is left-facing. Native world sprites use the opposite
+        // source frame; shift artwork in that same frame before rotating it.
+        const sign=layout.reverse?1:-1,cx=frame.cx+sign*layout.x*base/128,cy=frame.cy+sign*layout.y*base/128;
+        const x=cx-size/2,y=cy-size/2;
+        const mapped=args.length===4?[x,y,size,size]:[...args.slice(0,4),x+args[0]*size/sourceW,y+args[1]*size/sourceH,args[2]*size/sourceW,args[3]*size/sourceH];
+        return layout.reverse?{args:mapped}:nxCommunityWorldTurn(mapped,sourceW,sourceH);
+    }
+    function nxCommunitySampleFit(id,args,w,h,now){
+        const old=nxCommunityFitSamples.get(id);if(old&&now-old.at<750)return;
+        const frame=nxCommunityFullFrame(args,w,h);if(!frame)return;
+        const base=Math.max(frame.w,frame.h);if(base<20||base>240)return;
+        nxCommunityFitSamples.set(id,{base,at:now});
+    }
+    function nxCommunityArtworkBounds(image){
+        const w=image.naturalWidth||image.width,h=image.naturalHeight||image.height;
+        if(!w||!h)return null;
+        const sample=document.createElement('canvas'),k=Math.min(1,768/Math.max(w,h));
+        sample.width=Math.max(1,Math.round(w*k));sample.height=Math.max(1,Math.round(h*k));
+        const ctx=sample.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0,sample.width,sample.height);
+        const d=ctx.getImageData(0,0,sample.width,sample.height).data;
+        let x0=sample.width,y0=sample.height,x1=-1,y1=-1;
+        for(let y=0;y<sample.height;y++)for(let x=0;x<sample.width;x++)if(d[(y*sample.width+x)*4+3]>16){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}
+        if(x1<x0||y1<y0)return null;
+        const x=Math.max(0,Math.floor(x0*w/sample.width)),y=Math.max(0,Math.floor(y0*h/sample.height));
+        return {x,y,w:Math.min(w,Math.ceil((x1+1)*w/sample.width))-x,h:Math.min(h,Math.ceil((y1+1)*h/sample.height))-y};
+    }
+    function nxCommunityArtFit(w,h,angle){
+        const c=Math.abs(Math.cos(angle)),s=Math.abs(Math.sin(angle));
+        return 124/Math.max(w*c+h*s,w*s+h*c);
+    }
     function nxCommunityCacheRecord(meta,png){
         if(typeof png!=='string'||png.length>90000||!/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(png))throw Error('Invalid PNG');
-        const record={...meta,src:'data:image/png;base64,'+png,community:true,expires:Date.now()+60000};
+        const record={...meta,src:'data:image/png;base64,'+png,community:true,layout:nxCommunityPngLayout(png),expires:Date.now()+60000};
         nxCommunityCache.delete(meta.id);nxCommunityCache.set(meta.id,record);
         while(nxCommunityCache.size>100){
             const id=nxCommunityCache.keys().next().value;
@@ -2434,7 +2537,7 @@
     function nxHatDraw(ctx,img,args){
         const id=nxHatAssetId(img);
         if(id===null||id===14)return null;
-        let skinId=nxHatChoice(id)?.id;
+        let skinId=nxHatChoice(id)?.id,draft=null;
         const shop=ctx.canvas?.id!=='game-canvas'&&!!ctx.canvas?.closest?.('#hat-menu');
         if(!shop){
             if(ctx.canvas?.id!=='game-canvas'||!alive||!ownPosition||performance.now()-lastPlayerTick>1000)return null;
@@ -2446,11 +2549,18 @@
             const wearer=resolveWinterWearer(playerDirections,ownPosition,m.a*cx+m.c*cy+m.e,m.b*cx+m.d*cy+m.f,ctx.canvas.width,ctx.canvas.height,scale,myId,now,winterPositionHistory,winterRenderTracks);
             const peers=cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1?nexusPeers:new Map();
             skinId=nxPeerSkinForWearer(id,wearer,myId,ownPosition,peers,now);
+            if(wearer?.id===myId&&ownPosition?.hat===id){
+                nxCommunitySampleFit(id,dest,w,h,now);
+                if(nxCommunityDraft?.hat===id)draft=nxCommunityDraft;
+            }
         }
-        if(!skinId)return null;
-        const image=nxHatImage(id,skinId),w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
-        if(!image?.complete||!image.naturalWidth||!w||!h)return null;
-        const mapped=args.length===2?[...args,w,h]:args.length===4?args:args.length===8?[args[0]*image.naturalWidth/w,args[1]*image.naturalHeight/h,args[2]*image.naturalWidth/w,args[3]*image.naturalHeight/h,...args.slice(4)]:null;
+        if(!skinId&&!draft)return null;
+        const image=draft?.image||nxHatImage(id,skinId),w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
+        const iw=image?.naturalWidth||image?.width,ih=image?.naturalHeight||image?.height;
+        if(!image||(!draft&&!image.complete)||!iw||!ih||!w||!h)return null;
+        const mapped=args.length===2?[...args,w,h]:args.length===4?args:args.length===8?[args[0]*iw/w,args[1]*ih/h,args[2]*iw/w,args[3]*ih/h,...args.slice(4)]:null;
+        const layout=draft?.layout||nxCommunityCache.get(skinId)?.layout;
+        if(mapped&&!shop&&layout){const fit=nxCommunityPlacement(mapped,iw,ih,layout);if(fit)return {image,...fit};}
         if(mapped&&!shop&&id===5&&skinId==='spike-rhino-beetle')return {image,args:nxFitHappyFace(mapped,image.naturalWidth,image.naturalHeight)};
         if(mapped&&!shop&&nxCommunityId(skinId)){
             const turned=nxCommunityWorldTurn(mapped,image.naturalWidth,image.naturalHeight);
@@ -2635,7 +2745,7 @@
         const dest=args.length===2?[...args,w,h]:args.length===4?args:args.length===8?args.slice(4):null;
         if(!dest||!dest.every(Number.isFinite))return null;
         const [x,y,dw,dh]=dest;
-        let skinId=selectedWinterSkin().id;
+        let skinId=selectedWinterSkin().id,draft=null;
         if(!shopCanvas){
             const matrix=ctx.getTransform(),scale=Math.sqrt(Math.abs(matrix.a*matrix.d-matrix.b*matrix.c));
             const cx=x+dw/2,cy=y+dh/2;
@@ -2644,17 +2754,20 @@
             if(!wearer){hatSkinUnmatched++;return null;}
             const peers=cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1?nexusPeers:new Map();
             skinId=skinForWearer(wearer,myId,playerDirections,peers,now,selectedWinterSkin().id,!!cfg.winterHatForOthers);
+            if(wearer.id===myId){nxCommunitySampleFit(14,dest,w,h,now);if(nxCommunityDraft?.hat===14)draft=nxCommunityDraft;}
         }
-        if(skinId==='original')return null;
-        const image=winterHatImage(skinId);
-        if(!image?.complete||!image.naturalWidth||!image.naturalHeight)return null;
+        if(skinId==='original'&&!draft)return null;
+        const image=draft?.image||winterHatImage(skinId),iw=image?.naturalWidth||image?.width,ih=image?.naturalHeight||image?.height;
+        if(!image||(!draft&&!image.complete)||!iw||!ih)return null;
         let mapped;
         if(args.length===2)mapped=dest;
         else if(args.length===4)mapped=args;
         else if(args.length===8){
-            const sx=image.naturalWidth/w,sy=image.naturalHeight/h;
+            const sx=iw/w,sy=ih/h;
             mapped=[args[0]*sx,args[1]*sy,args[2]*sx,args[3]*sy,...args.slice(4)];
         }else return null;
+        const layout=draft?.layout||nxCommunityCache.get(skinId)?.layout;
+        if(!shopCanvas&&layout){const fit=nxCommunityPlacement(mapped,iw,ih,layout);if(fit)return {image,...fit};}
         if(!shopCanvas&&nxCommunityId(skinId)){
             const turned=nxCommunityWorldTurn(mapped,image.naturalWidth,image.naturalHeight);
             if(turned)return {image,...turned};
@@ -2857,7 +2970,7 @@
         const file=make('input','aio-community-input');file.type='file';file.accept=nxMobileIsTouch()?'image/png,image/webp,image/jpeg,.png,.webp,.jpg,.jpeg':'image/png,image/webp';
         const preview=make('canvas','aio-community-preview');preview.width=176;preview.height=176;preview.style.width='176px';preview.style.height='176px';
         const output=document.createElement('canvas');output.width=128;output.height=128;
-        let inputImage=null,sourceImage=null,loading=0,backgroundRemoved=false,publishing=false;
+        let inputImage=null,sourceImage=null,loading=0,backgroundRemoved=false,publishing=false,artBounds=null,lastBoundsImage=null,testing=false,copyLayout=null,copyMode=false;
         const processed=document.createElement('canvas');
         const backgroundTools=make('div','aio-community-toolbar');
         const removeBg=button('Remove background'),restoreBg=button('Restore background');
@@ -2878,7 +2991,7 @@
             ctx.drawImage(sourceImage,0,0,processed.width,processed.height);
             const image=ctx.getImageData(0,0,processed.width,processed.height);
             const count=nxRemoveSkinBackground(image.data,image.width,image.height,Number(tolerance.value),holesCheck.checked);
-            ctx.putImageData(image,0,0);backgroundRemoved=true;inputImage=processed;
+            ctx.putImageData(image,0,0);backgroundRemoved=true;inputImage=processed;lastBoundsImage=null;
             status.textContent=count?'':'No matching background found';draw();
         }
         removeBg.addEventListener('click',removeBackground);
@@ -2890,7 +3003,7 @@
             const row=make('label','aio-community-slider'),text=make('span','',label),input=make('input','');input.type='range';input.min=min;input.max=max;input.value=value;
             row.append(text,input);controls.append(row);input.addEventListener('input',draw);return input;
         };
-        const scale=slider('Size',50,150,100),offsetX=slider('X',-40,40,0),offsetY=slider('Y',-40,40,0),rotation=slider('Fine rotation',-180,180,0);
+        const scale=slider('Size in game (%)',25,250,100),offsetX=slider('Front / back',-80,80,0),offsetY=slider('Side to side',-80,80,0),rotation=slider('Fine rotation',-180,180,0);
         const facingRow=make('label','aio-community-slider'),facing=make('select','aio-community-input');
         for(const [value,label] of [['up','Up'],['right','Right'],['down','Down'],['left','Left']]){
             const opt=make('option','',label);opt.value=value;facing.append(opt);
@@ -2900,43 +3013,70 @@
         flipRow.append(make('span','','Mirror artwork'),flip);flip.addEventListener('change',draw);
         controls.prepend(facingRow,flipRow);
         const previewAngle=slider('Preview aim (not saved)',-180,180,0);
-        const guide=make('div','aio-hat-selected','Match the face of your skin to the arrow and weapon. The game rotates the finished texture automatically.');
-        const reset=button('Reset alignment');
+        const reverseRow=make('label','aio-community-slider'),reverse=make('input','');reverse.type='checkbox';reverseRow.append(make('span','','Reverse in game (180°)'),reverse);reverse.addEventListener('change',draw);controls.append(reverseRow);
+        const guide=make('div','aio-hat-selected','The full image is preserved. Adjust size and position independently. The arrow shows the front; use Test in game to check the exact fit before publishing.');
+        const reset=button('Reset alignment'),test=button('Test in game'),fitInfo=make('div','aio-hat-selected');
+        const editorLayout=()=>({v:2,size:Number(scale.value),x:Number(offsetX.value),y:Number(offsetY.value),reverse:reverse.checked});
+        function stopTest(){testing=false;if(nxCommunityDraft?.image===output)nxCommunityDraft=null;test.textContent='Test in game';}
+        test.addEventListener('click',()=>{
+            if(testing){stopTest();return;}
+            if(!inputImage)return;
+            const hat=Number(filter.value),session=ws&&hatSessions.get(ws),actual=ownPosition?.hat;
+            if(!alive||!(actual===hat||hat===14&&actual===(session?.winterId||14))){status.textContent='Equip the selected native hat in a match first.';return;}
+            testing=true;test.textContent='Stop live test';draw();status.textContent='Local test only. Reopen Community skins to adjust or publish.';
+            if(visible(get('pop-settings')))toggleSettings();
+        });
         function resetAlignment(direction='up'){
-            facing.value=direction;flip.checked=false;scale.value=100;offsetX.value=0;offsetY.value=0;rotation.value=0;previewAngle.value=0;draw();
+            facing.value=direction;flip.checked=false;scale.value=100;offsetX.value=0;offsetY.value=0;rotation.value=0;previewAngle.value=0;reverse.checked=false;draw();
         }
         reset.addEventListener('click',()=>resetAlignment());
         const publish=button('Publish publicly'),cancel=button('Cancel');
         const notice=make('div','aio-hat-selected','Public upload · use an image you have permission to share.');
         const editButtons=make('div','aio-community-toolbar');editButtons.append(publish,cancel);
-        editor.append(name,file,backgroundTools,guide,preview,controls,reset,notice,editButtons);
+        editor.append(name,file,backgroundTools,guide,preview,fitInfo,controls,reset,test,notice,editButtons);
         function draw(){
             const ctx=output.getContext('2d');ctx.clearRect(0,0,128,128);
+            const layout=editorLayout();
             if(inputImage){
-                const w=inputImage.naturalWidth||inputImage.width,h=inputImage.naturalHeight||inputImage.height,k=128/Math.max(w,h)*Number(scale.value)/100;
-                ctx.save();ctx.translate(64+Number(offsetX.value),64+Number(offsetY.value));ctx.rotate(nxCommunityFacingAngle(facing.value,rotation.value));
-                ctx.scale(1,flip.checked?-1:1);ctx.drawImage(inputImage,-w*k/2,-h*k/2,w*k,h*k);ctx.restore();
+                if(lastBoundsImage!==inputImage){
+                    lastBoundsImage=inputImage;
+                    try{artBounds=nxCommunityArtworkBounds(inputImage);}catch{artBounds=null;}
+                }
+                const w=inputImage.naturalWidth||inputImage.width,h=inputImage.naturalHeight||inputImage.height;
+                // Keep all nontransparent artwork in the file. Position and
+                // size are now world metadata, not destructive pixel edits.
+                const a=copyMode?{x:0,y:0,w,h}:artBounds||{x:0,y:0,w,h};
+                const angle=nxCommunityFacingAngle(facing.value,rotation.value),k=(copyMode?128/124:1)*nxCommunityArtFit(a.w,a.h,angle);
+                ctx.save();ctx.translate(64,64);ctx.rotate(angle);ctx.scale(1,flip.checked?-1:1);
+                ctx.drawImage(inputImage,a.x,a.y,a.w,a.h,-a.w*k/2,-a.h*k/2,a.w*k,a.h*k);ctx.restore();
             }
+            // Match the native hat's measured footprint when available.
+            // Body diameter is a guide; live testing is the exact renderer.
+            const sample=nxCommunityFitSamples.get(Number(filter.value)),base=sample?sample.base:110;
+            const size=base*layout.size/100,x=layout.x*base/128,y=layout.y*base/128;
+            const zoom=Math.min(1.35,76/Math.max(58,Math.abs(x)+size/2,Math.abs(y)+size/2));
             const p=preview.getContext('2d');p.clearRect(0,0,176,176);
-            // Approximate avatar only. The entire preview rotates, but the
-            // exported 128px texture stays in the editor's left-facing frame.
             p.fillStyle='#77905a';p.fillRect(0,0,176,176);
-            p.save();p.translate(88,88);p.rotate(Number(previewAngle.value)*Math.PI/180);
+            p.save();p.translate(88,88);p.rotate(Number(previewAngle.value)*Math.PI/180);p.scale(zoom,zoom);
             p.strokeStyle='#303638';p.lineWidth=3;p.fillStyle='#8baec8';
-            p.beginPath();p.arc(0,0,39,0,Math.PI*2);p.fill();p.stroke();
-            // Weapon and hands are guides; none of them enters the PNG.
+            p.beginPath();p.arc(0,0,35,0,Math.PI*2);p.fill();p.stroke();
             p.fillStyle='#ac8055';p.fillRect(-65,23,48,8);p.strokeRect(-65,23,48,8);
             p.fillStyle='#aeb8bf';p.fillRect(-73,12,16,30);p.strokeRect(-73,12,16,30);
             p.fillStyle='#8baec8';
-            for(const y of [-27,27]){p.beginPath();p.arc(-30,y,10,0,Math.PI*2);p.fill();p.stroke();}
-            p.drawImage(output,-64,-64);
+            for(const hy of [-25,25]){p.beginPath();p.arc(-28,hy,9,0,Math.PI*2);p.fill();p.stroke();}
+            p.save();p.translate(layout.reverse?-x:x,layout.reverse?-y:y);
+            if(layout.reverse)p.rotate(Math.PI);
+            p.drawImage(output,-size/2,-size/2,size,size);p.restore();
             p.fillStyle='#fff';p.strokeStyle='#303638';p.lineWidth=2;
-            p.beginPath();p.moveTo(-82,0);p.lineTo(-69,-7);p.lineTo(-69,7);p.closePath();p.fill();p.stroke();
+            p.beginPath();p.moveTo(-54,0);p.lineTo(-45,-6);p.lineTo(-45,6);p.closePath();p.fill();p.stroke();
             p.restore();
-            publish.disabled=!inputImage||publishing;updateBackgroundButtons();
+            fitInfo.textContent='Size '+layout.size+'% · '+(sample?'Native hat footprint measured':'Estimated preview — test in game for exact fit');
+            if(testing&&inputImage)nxCommunityDraft={hat:Number(filter.value),image:output,layout};
+            test.disabled=!inputImage||publishing;publish.disabled=!inputImage||publishing;updateBackgroundButtons();
         }
         draw();
         file.addEventListener('change',()=>{
+            stopTest();copyMode=false;copyLayout=null;lastBoundsImage=null;
             const token=++loading,blob=file.files?.[0];inputImage=null;sourceImage=null;backgroundRemoved=false;draw();
             if(!blob)return;
             const mobile=nxMobileIsTouch(), allowed=mobile?['image/png','image/webp','image/jpeg']:['image/png','image/webp'];
@@ -2967,9 +3107,11 @@
                     const token=++loading,copy=new Image();
                     copy.onload=()=>{
                         if(token!==loading||publishing)return;
+                        stopTest();copyMode=true;copyLayout=record.layout;lastBoundsImage=null;
                         sourceImage=inputImage=copy;backgroundRemoved=false;file.value='';
                         name.value=meta.label;filter.value=String(meta.hat);editor.hidden=false;
-                        resetAlignment('left');status.textContent='Adjust the direction, then publish a new copy.';
+                        resetAlignment('left');if(copyLayout){scale.value=copyLayout.size;offsetX.value=copyLayout.x;offsetY.value=copyLayout.y;reverse.checked=copyLayout.reverse;draw();}
+                        status.textContent='Adjust size and direction, test in game, then publish a new copy.';
                         editor.scrollIntoView({block:'nearest'});
                     };
                     copy.onerror=()=>{if(token===loading)status.textContent='Could not open skin';};
@@ -3013,10 +3155,10 @@
                 entries=result.skins.map(nxCommunityMeta).filter(Boolean);loaded=true;status.textContent='';render();
             }catch(e){if(token===request)status.textContent=e.message;}
         }
-        filter.addEventListener('change',()=>{page=0;render();});
+        filter.addEventListener('change',()=>{stopTest();page=0;render();draw();});
         reload.addEventListener('click',refresh);prev.addEventListener('click',()=>{page--;render();});next.addEventListener('click',()=>{page++;render();});
         openUpload.addEventListener('click',()=>{editor.hidden=!editor.hidden;});
-        cancel.addEventListener('click',()=>{editor.hidden=true;});
+        cancel.addEventListener('click',()=>{stopTest();editor.hidden=true;});
         publish.addEventListener('click',async()=>{
             if(publish.disabled||!inputImage)return;
             const label=name.value.trim(),hat=Number(filter.value);
@@ -3025,12 +3167,12 @@
             const rgba=output.getContext('2d').getImageData(0,0,128,128).data;
             let transparent=0,visible=0;for(let i=3;i<rgba.length;i+=4){if(rgba[i]<20)transparent++;if(rgba[i]>100)visible++;}
             if(transparent<164||visible<164){status.textContent='Use a transparent image with a visible hat';return;}
-            const png=output.toDataURL('image/png').split(',')[1];
+            let png;try{png=nxCommunityWriteLayout(output.toDataURL('image/png').split(',')[1],editorLayout());}catch(e){status.textContent=e.message;return;}
             publishing=true;publish.disabled=true;updateBackgroundButtons();status.textContent='Publishing…';
             try{
                 const base=await nxCommunityBase(),result=await nxCommunityFetch(base+'/skins',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label,hat,png})});
                 const meta=nxCommunityMeta(result);if(!meta||meta.hat!==hat)throw Error('Invalid publication');
-                nxCommunityCacheRecord(meta,png);editor.hidden=true;await refresh();status.textContent='Published';
+                nxCommunityCacheRecord(meta,png);stopTest();editor.hidden=true;await refresh();status.textContent='Published';
             }catch(e){status.textContent=e.message;}finally{publishing=false;publish.disabled=!inputImage;updateBackgroundButtons();}
         });
         panel.append(heading,toolbar,editor,status,grid,pager);
@@ -3134,6 +3276,7 @@
         if(!proto||proto.__nxSlateInstalled)return;
         Object.defineProperty(proto,'__nxSlateInstalled',{value:true});
         const orig={};
+        const nativeCosmeticRotate=proto.rotate;
         for(const name of ['clearRect','beginPath','rect','roundRect','moveTo','lineTo','quadraticCurveTo','bezierCurveTo','arcTo','arc','ellipse','closePath','fill','stroke','fillRect','strokeRect','drawImage','fillText','strokeText'])if(typeof proto[name]==='function')orig[name]=proto[name];
         const paths=new WeakMap(), frames=new WeakMap(), assets=new WeakMap(), pathObjects=new WeakMap();
         const spriteRecords=new WeakMap(), spriteCopies=new WeakMap(), nameplateBitmaps=new WeakMap();
@@ -3505,7 +3648,7 @@
                     const {cx,cy}=cosmetic.turn;
                     this.save();
                     try{
-                        this.translate(cx,cy);this.rotate(Math.PI);this.translate(-cx,-cy);
+                        this.translate(cx,cy);nativeCosmeticRotate.call(this,Math.PI);this.translate(-cx,-cy);
                         return orig.drawImage.call(this,cosmetic.image,...cosmetic.args);
                     }finally{this.restore();}
                 }
