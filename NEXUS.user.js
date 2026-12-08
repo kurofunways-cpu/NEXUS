@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.95
+// @version      3.9.96
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -887,6 +887,7 @@
             pause(); setup(); popup.style.display = 'flex'; panel.style.display = 'flex';
             popup.classList.add('fade-in'); panel.classList.add('fade-in');
             popup.style.pointerEvents = panel.style.pointerEvents = 'auto';
+            nxSettingsSchedule();
         }
     }
     function toggleMenu() {
@@ -5714,9 +5715,58 @@
     }
     // Slate: keep native controls in their existing DOM locations.
     const labels = {'Graphics':'Graphics','Texture Packs':'Texture Packs','Keybinds':'Game keybinds','Audio':'Audio','Sound':'Sound','Controls':'Controls','General':'General','Gameplay':'Gameplay','Interface':'Interface','Language':'Language'};
+    const NX_SETTINGS_DESIGN="\nhtml #pop-settings#pop-settings.aio-slate-panel{\n --sl-bg:#17232e;--sl-fg:#edf3f7;--sl-accent:#83c9e6;--sl-line:#344b5c;\n --nx-ui-card:#223442;--nx-ui-muted:#b8cbd7;\n box-sizing:border-box!important;width:var(--nx-settings-width,min(1060px,94vw))!important;\n height:var(--nx-settings-height,min(780px,90vh))!important;\n min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;\n position:relative!important;inset:auto!important;margin:0!important;padding:0!important;\n transform:none!important;scale:none!important;zoom:var(--nx-settings-zoom,1)!important;\n flex:none!important;overflow:hidden!important;border-radius:16px!important;\n background:var(--sl-bg)!important;border:1px solid #405769!important;box-shadow:0 12px 40px #0006!important;\n font:16px/1.45 system-ui,Arial,sans-serif!important;color:var(--sl-fg)!important;\n -webkit-text-size-adjust:100%;text-size-adjust:100%;animation:none!important;\n}\nhtml #pop-settings#pop-settings.aio-slate-panel>.aio-slate-content,\nhtml #pop-settings#pop-settings.aio-slate-panel.aio-slate-content:not([style*=\"display: none\"]):not([hidden]){\n display:grid!important;grid-template-columns:clamp(142px,19%,196px) minmax(0,1fr);\n grid-template-rows:58px minmax(0,1fr);gap:0!important;align-content:stretch!important;\n box-sizing:border-box!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;\n min-width:0!important;min-height:0!important;padding:0!important;overflow:hidden!important;\n background:var(--sl-bg)!important;font:16px/1.45 system-ui,Arial,sans-serif!important;\n}\nhtml #pop-settings#pop-settings.aio-slate-panel.aio-slate-content[style*=\"display: none\"]{display:none!important}\nhtml #pop-settings#pop-settings.aio-slate-panel.aio-slate-content:not([style*=\"display: none\"]):not([hidden]){width:var(--nx-settings-width,min(1060px,94vw))!important;height:var(--nx-settings-height,min(780px,90vh))!important}\nhtml #pop-settings#pop-settings #aio-slate-top{\n grid-area:1/1/2/3;position:relative!important;inset:auto!important;margin:0!important;\n box-sizing:border-box!important;min-height:0!important;height:auto!important;display:flex!important;\n align-items:center;justify-content:space-between;padding:0 18px!important;\n background:#1d2c38;border-bottom:1px solid var(--sl-line);z-index:2;\n}\nhtml #pop-settings#pop-settings #aio-slate-top strong{font:800 21px/1.1 system-ui!important;letter-spacing:1.6px;color:#eaf5fa}\nhtml #pop-settings#pop-settings #aio-slate-top button{width:44px!important;height:44px!important;min-height:44px!important;background:#293e4d!important;border:1px solid #496171!important;border-radius:10px!important;font:26px/1 system-ui!important;color:#edf3f7!important;padding:0!important}\nhtml #pop-settings#pop-settings #aio-slate-nav{\n grid-area:2/1/3/2;position:relative!important;inset:auto!important;\n width:auto!important;max-width:none!important;min-width:0;min-height:0;display:flex!important;flex-direction:column!important;\n padding:12px 10px!important;gap:7px!important;margin:0!important;border:0!important;border-right:1px solid var(--sl-line)!important;\n overflow-x:hidden!important;overflow-y:auto!important;overscroll-behavior:contain;touch-action:pan-y;\n background:#1b2a36!important;box-sizing:border-box;scrollbar-width:thin;\n}\nhtml #pop-settings#pop-settings #aio-slate-nav button{\n flex:0 0 auto;min-height:44px!important;padding:10px 12px!important;font:600 15px/1.3 system-ui!important;\n border:1px solid transparent!important;border-radius:9px!important;white-space:normal!important;text-align:left!important;\n color:#c3d4de!important;background:transparent!important;box-shadow:none!important;\n}\nhtml #pop-settings#pop-settings #aio-slate-nav button.aio-active{\n color:#edfaff!important;background:#29485b!important;border-color:#5387a3!important;box-shadow:inset 3px 0 #83c9e6!important;\n}\nhtml #pop-settings#pop-settings .aio-slate-content>:not(#aio-slate-top):not(#aio-slate-nav),\nhtml #pop-settings#pop-settings.aio-slate-content>:not(#aio-slate-top):not(#aio-slate-nav){\n grid-area:2/2/3/3;min-height:0!important;min-width:0!important;width:auto!important;max-width:none!important;\n height:auto!important;max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;\n margin:0!important;padding:16px 18px!important;box-sizing:border-box!important;align-self:stretch;\n overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:#65879a #17232e;\n}\nhtml #pop-settings#pop-settings .aio-slate-hidden,html #pop-settings#pop-settings [hidden]{display:none!important}\nhtml #pop-settings#pop-settings #aio-options section{margin:0 0 12px!important;min-width:0}\nhtml #pop-settings#pop-settings .aio-heading{font:700 17px/1.35 system-ui!important;padding:12px 2px!important;min-height:44px}\nhtml #pop-settings#pop-settings .aio-row{font:500 15px/1.4 system-ui!important;min-height:46px!important;gap:10px!important;padding:9px 5px!important;border-bottom:1px solid #344b5c66;box-sizing:border-box}\nhtml #pop-settings#pop-settings .aio-row:last-child{border-bottom:0}\nhtml #pop-settings#pop-settings .aio-appearance-card,html #pop-settings#pop-settings .aio-community-editor{\n background:var(--nx-ui-card)!important;border:1px solid var(--sl-line)!important;border-radius:12px!important;padding:12px!important;\n}\nhtml #pop-settings#pop-settings .aio-appearance-title,html #pop-settings#pop-settings .aio-appearance-copy strong{font:650 16px/1.4 system-ui!important;color:var(--sl-fg)!important}\nhtml #pop-settings#pop-settings :is(.aio-appearance-desc,.aio-hat-selected,.nx-help-text,#aio-status,#aio-auto-hat-status,#aio-peer-status,#aio-peer-detail){font:500 13px/1.5 system-ui!important;color:var(--nx-ui-muted)!important}\nhtml #pop-settings#pop-settings .aio-skin-heading{font:750 21px/1.25 system-ui!important;margin:2px 0 14px!important}\nhtml #pop-settings#pop-settings :is(.aio-bind,.aio-skin-tab,.aio-community-input,select){\n font:600 14px/1.35 system-ui!important;min-height:42px!important;box-sizing:border-box;\n background:#293e4d!important;border:1px solid #496171!important;border-radius:9px!important;color:var(--sl-fg)!important;padding:8px 12px!important;\n}\nhtml #pop-settings#pop-settings :is(.aio-skin-tab,[data-nx-pad-bind])[aria-pressed=true]{background:#315c73!important;border-color:#83c9e6!important;color:#f4fcff!important}\nhtml #pop-settings#pop-settings button:focus-visible,html #pop-settings#pop-settings input:focus-visible,html #pop-settings#pop-settings select:focus-visible{outline:2px solid #83c9e6!important;outline-offset:2px}\nhtml #pop-settings#pop-settings #aio-options input[type=checkbox]{width:46px!important;min-width:46px!important;height:28px!important;border-radius:20px!important;background:#465a6a!important;flex:none}\nhtml #pop-settings#pop-settings #aio-options input[type=checkbox]:after{width:20px!important;height:20px!important;left:3px!important;top:3px!important;background:#e6f0f5!important}\nhtml #pop-settings#pop-settings #aio-options input[type=checkbox]:checked{background:#5095b5!important;border-color:#83c9e6!important}\nhtml #pop-settings#pop-settings #aio-options input[type=checkbox]:checked:after{left:21px!important;background:#f4fcff!important}\nhtml #pop-settings#pop-settings .aio-skin-tabs{display:flex;gap:8px!important;flex-wrap:wrap!important;padding:0 0 10px!important;margin:12px 0!important}\nhtml #pop-settings#pop-settings .aio-skin-tabs[hidden]{display:none!important}\nhtml #pop-settings#pop-settings .aio-skin-grid{\n grid-template-columns:repeat(auto-fill,minmax(min(100%,132px),1fr))!important;gap:10px!important;\n max-height:none!important;overflow:visible!important;margin:10px 0!important;padding:2px!important;\n}\nhtml #pop-settings#pop-settings .aio-skin-card,html #pop-settings#pop-settings .aio-community-tile{\n min-height:128px!important;border-radius:12px!important;padding:12px 8px!important;background:var(--nx-ui-card)!important;\n border:1px solid var(--sl-line)!important;color:var(--sl-fg)!important;font:600 13px/1.35 system-ui!important;overflow-wrap:anywhere;\n}\nhtml #pop-settings#pop-settings .aio-skin-tile>.aio-skin-card{padding-top:38px!important}\nhtml #pop-settings#pop-settings .aio-skin-card.aio-skin-active{background:#28485c!important;border-color:#83c9e6!important;box-shadow:inset 0 0 0 1px #83c9e6!important}\nhtml #pop-settings#pop-settings :is(.aio-skin-card,.aio-community-tile) img{width:72px!important;height:72px!important;object-fit:contain}\nhtml #pop-settings#pop-settings .aio-skin-copy{width:36px!important;height:36px!important;min-width:36px!important;min-height:36px!important;border-radius:8px!important;font:700 16px/1 system-ui!important}\nhtml #pop-settings#pop-settings .aio-community-toolbar{gap:8px!important;flex-wrap:wrap!important}\nhtml #pop-settings#pop-settings .aio-community-slider{font:600 14px/1.4 system-ui!important;gap:7px!important}\nhtml #pop-settings#pop-settings .aio-community-controls{gap:12px!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))!important}\nhtml #pop-settings#pop-settings .aio-community-preview{max-width:100%;height:auto!important;aspect-ratio:1}\nhtml #pop-settings#pop-settings .nx-help-button{width:30px!important;height:30px!important;min-width:30px!important;font:700 14px system-ui!important}\nhtml #pop-settings#pop-settings.nx-settings-compact :is(.aio-bind,.aio-skin-tab,.aio-community-input,select){min-height:44px!important;font-size:15px!important}\nhtml #pop-settings#pop-settings.nx-settings-compact .aio-row{font-size:16px!important;min-height:48px!important}\nhtml #pop-settings#pop-settings.nx-settings-compact .aio-skin-copy{width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important}\nhtml #pop-settings#pop-settings.nx-settings-compact .aio-skin-tile>.aio-skin-card{padding-top:48px!important}\nhtml #pop-settings#pop-settings.nx-settings-compact .nx-help-button{width:36px!important;height:36px!important;min-width:36px!important}\nhtml #pop-settings#pop-settings.nx-settings-compact input[type=range]{min-height:40px!important;touch-action:pan-y}\nhtml #pop-settings#pop-settings.nx-settings-stacked>.aio-slate-content,\nhtml #pop-settings#pop-settings.nx-settings-stacked.aio-slate-content:not([style*=\"display: none\"]):not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:54px 58px minmax(0,1fr)}\nhtml #pop-settings#pop-settings.nx-settings-stacked #aio-slate-top{grid-area:1/1/2/2}\nhtml #pop-settings#pop-settings.nx-settings-stacked #aio-slate-nav{grid-area:2/1/3/2;flex-direction:row!important;overflow-x:auto!important;overflow-y:hidden!important;touch-action:pan-x;border-right:0!important;border-bottom:1px solid var(--sl-line)!important;padding:6px 8px!important;gap:5px!important}\nhtml #pop-settings#pop-settings.nx-settings-stacked #aio-slate-nav button{white-space:nowrap!important;padding:8px 12px!important}\nhtml #pop-settings#pop-settings.nx-settings-stacked .aio-slate-content>:not(#aio-slate-top):not(#aio-slate-nav),\nhtml #pop-settings#pop-settings.nx-settings-stacked.aio-slate-content>:not(#aio-slate-top):not(#aio-slate-nav){grid-area:3/1/4/2;padding:12px!important}\n@media (hover:hover){html #pop-settings#pop-settings :is(.aio-bind,.aio-skin-tab,.aio-skin-card,#aio-slate-nav button):not(:disabled):hover{border-color:#83c9e6!important;background:#304b5e!important}}\n";
+    // Responsive settings shell. Keep every native/custom control and handler;
+    // isolate sizing from the game's scaled UI without changing the canvas.
+    let nxSettingsRAF=0,nxSettingsObserved=null,nxSettingsObserver=null,nxSettingsListening=false;
+    function nxSettingsDimensions(w,h,touch){
+        const compact=touch||w<780||h<500;
+        const margin=compact?8:24;
+        const width=Math.max(1,Math.min(w-2*margin,compact?1280:1060));
+        const height=Math.max(1,Math.min(h-2*margin,compact?900:780));
+        return {width:Math.floor(width),height:Math.floor(height),compact,stacked:width<600||height>width*1.1};
+    }
+    function nxSettingsCompensation(rendered,logical,current){
+        const external=rendered/logical/current;
+        if(!Number.isFinite(external)||external<=0)return 1;
+        return Math.max(.4,Math.min(3,Math.round(1000/external)/1000));
+    }
+    function nxSettingsFit(){
+        nxSettingsRAF=0;
+        const panel=get('pop-settings');if(!panel?.classList.contains('aio-slate-panel')||!visible(panel)||!visible(get('pop-ui')))return;
+        const vv=window.visualViewport,w=vv?.width||innerWidth,h=vv?.height||innerHeight;
+        const dims=nxSettingsDimensions(w,h,nxMobileIsTouch());
+        panel.classList.toggle('nx-settings-compact',dims.compact);
+        panel.classList.toggle('nx-settings-stacked',dims.stacked);
+        const put=(key,value)=>{if(panel.style.getPropertyValue(key)!==value)panel.style.setProperty(key,value);};
+        put('--nx-settings-width',dims.width+'px');put('--nx-settings-height',dims.height+'px');
+        const prior=Number(panel.style.getPropertyValue('--nx-settings-zoom'))||1;
+        const measured=panel.getBoundingClientRect().width,logical=panel.offsetWidth;
+        if(measured>0&&logical>0){
+            const compensation=nxSettingsCompensation(measured,logical,prior);
+            if(Math.abs(compensation-prior)>.015)put('--nx-settings-zoom',String(compensation));
+        }
+    }
+    function nxSettingsSchedule(){if(!nxSettingsRAF)nxSettingsRAF=requestAnimationFrame(nxSettingsFit);}
+    function nxSettingsDesign(panel){
+        if(!get('nx-settings-design')){
+            const style=document.createElement('style');style.id='nx-settings-design';style.textContent=NX_SETTINGS_DESIGN;
+            (document.head||document.documentElement).append(style);
+        }
+        if(nxSettingsObserved!==panel){
+            nxSettingsObserver?.disconnect();nxSettingsObserved=panel;
+            if(typeof ResizeObserver==='function'){nxSettingsObserver=new ResizeObserver(nxSettingsSchedule);nxSettingsObserver.observe(panel);}
+        }
+        if(!nxSettingsListening){
+            nxSettingsListening=true;window.addEventListener('resize',nxSettingsSchedule);
+            window.visualViewport?.addEventListener('resize',nxSettingsSchedule);
+        }
+        nxSettingsSchedule();
+    }
     function setupSlate(panel, content) {
         panel.classList.add('aio-slate-panel');
         content.classList.add('aio-slate-content');
+        nxSettingsDesign(panel);
         let top=get('aio-slate-top'), nav=get('aio-slate-nav');
         if (!top) {
             top=document.createElement('div'); top.id='aio-slate-top';
@@ -5758,7 +5808,7 @@
             nav.dataset.signature=signature; nav.replaceChildren();
             for (const [id,label] of tabs) {
                 const b=document.createElement('button'); b.type='button'; b.dataset.slateTarget=id; b.textContent=label;
-                b.addEventListener('click',()=>{if(id==='secret'){secretOpen();return;}cfg.slateTab=id;save();setupSlate(panel,content);});
+                b.addEventListener('click',()=>{if(id==='secret'){secretOpen();return;}cfg.slateTab=id;save();setupSlate(panel,content);const root=get('aio-options');if(root)root.scrollTop=0;});
                 nav.append(b);
             }
         }
