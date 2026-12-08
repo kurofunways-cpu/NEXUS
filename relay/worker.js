@@ -2,6 +2,11 @@
 import { DurableObject } from 'cloudflare:workers';
 const allowedOrigin=o=>o==='https://sploop.io'||(/^https:\/\/[a-z0-9-]+\.sploop\.io$/i.test(o||''));
 const position=m=>m&&m.t==='position'&&Number.isInteger(m.x)&&Number.isInteger(m.y)&&m.x>=0&&m.x<=65535&&m.y>=0&&m.y<=65535;
+// Relay only a bounded cosmetic ID, never image bytes or arbitrary URLs.
+const gearSkin=value=>{
+  if(!Array.isArray(value)||value.length!==2||!Number.isInteger(value[0])||value[0]<1||value[0]>11||typeof value[1]!=='string'||!/^[a-z0-9][a-z0-9-]{0,47}$/.test(value[1]))return null;
+  return [value[0],value[1]];
+};
 const secretRoutes=new Set(['/secret/login','/secret/session','/secret/logout','/secret/module']);
 const secretHeaders=origin=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Cache-Control':'no-store','Vary':'Origin','Content-Type':'application/json'});
 const secretResponse=(origin,status,data)=>new Response(JSON.stringify(data),{status,headers:secretHeaders(origin)});
@@ -76,18 +81,19 @@ export class Room extends DurableObject {
     for(const s of this.ctx.getWebSockets())if(s!==sender){try{s.send(data);}catch{}}
   }
   async webSocketMessage(ws,raw){
-    if(typeof raw!=='string'||raw.length>128){ws.close(1008,'Invalid message');return;}
+    if(typeof raw!=='string'||raw.length>256){ws.close(1008,'Invalid message');return;}
     let m;try{m=JSON.parse(raw);}catch{return;}
     if(!position(m))return;
     const state=ws.deserializeAttachment();if(!state)return;
     const now=Date.now();if(now-state.last<400)return;
     state.last=now;state.accepted=(state.accepted||0)+1;
     if(!state.ack||now-state.ack>=3000){
-      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted}));}catch{}
+      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted,gearSkins:1}));}catch{}
       state.ack=now;
     }
     ws.serializeAttachment(state);
-    this.broadcast(ws,{t:'position',id:state.id,x:m.x,y:m.y,...(Number.isInteger(m.gameId)&&m.gameId>=0&&m.gameId<=65535?{gameId:m.gameId}:{}),...(["original","arctic","explorer","festive","royal","shadow","wolf","fox","penguin","owl","dragon","yeti","rabbit","reindeer","panda","snowman","viking","samurai","knight","astronaut","cyber","witch","mushroom","crystal","phantom","crown"].includes(m.hatSkin)?{hatSkin:m.hatSkin}:{})});
+    const gear=gearSkin(m.gear);
+    this.broadcast(ws,{t:'position',id:state.id,x:m.x,y:m.y,...(gear?{gear}:{}),...(Number.isInteger(m.gameId)&&m.gameId>=0&&m.gameId<=65535?{gameId:m.gameId}:{}),...(["original","arctic","explorer","festive","royal","shadow","wolf","fox","penguin","owl","dragon","yeti","rabbit","reindeer","panda","snowman","viking","samurai","knight","astronaut","cyber","witch","mushroom","crystal","phantom","crown"].includes(m.hatSkin)?{hatSkin:m.hatSkin}:{})});
   }
   async webSocketClose(ws){const s=ws.deserializeAttachment();if(s)this.broadcast(ws,{t:'leave',id:s.id});}
   async webSocketError(ws){const s=ws.deserializeAttachment();if(s)this.broadcast(ws,{t:'leave',id:s.id});try{ws.close(1011,'Connection error');}catch{}}

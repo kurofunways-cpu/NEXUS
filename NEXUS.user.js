@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.59
+// @version      3.9.60
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -103,7 +103,7 @@
     // Opt-in server-wide in-game coordinate sharing. No player keys, nicknames
     // or credentials are sent. Participants must use the same relay.
     let ownPosition=null, ownSpawnNickname='', ownNameplateState=null, peerSocket=null, peerKey='', peerEpoch=0, peerConnectPending=false;
-    let peerRetryAt=0, peerLastSent=0, peerStatus='Disabled';
+    let peerRetryAt=0, peerLastSent=0, peerStatus='Disabled',peerRelayGear=false;
     let peerRoomTag='', peerSent=0, peerReceived=0, peerAccepted=0, peerRoomCount=null, peerLastAck=0;
     const nexusPeers=new Map(), nexusArrows=new Map();
     const peerPlayerNames=new WeakMap();
@@ -253,7 +253,7 @@
     }
     function disconnectPeers(){
         peerEpoch++;peerConnectPending=false;
-        const s=peerSocket;peerSocket=null;peerKey='';peerLastSent=0;
+        const s=peerSocket;peerSocket=null;peerKey='';peerLastSent=0;peerRelayGear=false;
         peerRoomTag='';peerSent=peerReceived=peerAccepted=peerLastAck=0;peerRoomCount=null;
         nexusPeers.clear();clearPeerArrows();
         if(s)try{s.close(1000,'Leaving room');}catch{}
@@ -267,6 +267,7 @@
         let m;try{m=JSON.parse(raw);}catch{return;}
         if(!m||typeof m!=='object')return;
         if(m.t==='status'){
+            peerRelayGear=m.gearSkins===1;
             if(Number.isInteger(m.count)&&m.count>=1&&m.count<=64&&Number.isInteger(m.accepted)&&m.accepted>=0){peerRoomCount=m.count;peerAccepted=m.accepted;peerLastAck=now;}
             return;
         }
@@ -274,7 +275,7 @@
         if(m.t==='leave'){nexusPeers.delete(m.id);return;}
         if(m.t!=='position'||!validPeerPosition(m.x,m.y))return;
         if(nexusPeers.size>=64&&!nexusPeers.has(m.id))return;
-        nexusPeers.set(m.id,{x:m.x,y:m.y,at:now,gameId:validGamePlayerId(m.gameId)?m.gameId:null,hatSkin:validWinterSkin(m.hatSkin)?m.hatSkin:'original'});peerReceived++;
+        nexusPeers.set(m.id,{x:m.x,y:m.y,at:now,gameId:validGamePlayerId(m.gameId)?m.gameId:null,hatSkin:validWinterSkin(m.hatSkin)?m.hatSkin:'original',gear:validatedPeerGear(m.gear)});peerReceived++;
     }
     async function connectPeers(options,key){
         peerConnectPending=true;
@@ -287,10 +288,10 @@
             peerRoomTag=room.slice(0,8);
             peerSent=peerReceived=peerAccepted=peerLastAck=0;peerRoomCount=null;
             const s=new NativeWebSocket(options.base+'/room/'+room);
-            peerSocket=s;peerStatus='Connecting…';
+            peerSocket=s;peerRelayGear=false;peerStatus='Connecting…';
             s.addEventListener('open',()=>{if(peerSocket===s){peerStatus='Connected';peerLastSent=-Infinity;publishPeerPosition(performance.now());}});
             s.addEventListener('message',e=>{if(peerSocket===s&&peerConfig()){acceptPeerMessage(e.data,performance.now());if(!document.hidden){renderNexusArrows(performance.now());renderPlayerArrow();}}});
-            s.addEventListener('close',()=>{if(peerSocket===s){peerSocket=null;nexusPeers.clear();clearPeerArrows();peerRetryAt=performance.now()+5000;peerStatus='Disconnected · retrying';}});
+            s.addEventListener('close',()=>{if(peerSocket===s){peerSocket=null;peerRelayGear=false;nexusPeers.clear();clearPeerArrows();peerRetryAt=performance.now()+5000;peerStatus='Disconnected · retrying';}});
             s.addEventListener('error',()=>{if(peerSocket===s){peerStatus='Connection failed';try{s.close();}catch{}}});
         }catch{if(epoch===peerEpoch){peerStatus='Connection failed';peerRetryAt=performance.now()+5000;}}
         finally{if(epoch===peerEpoch)peerConnectPending=false;}
@@ -323,7 +324,7 @@
     }
     function publishPeerPosition(now){
         if(!peerConfig()||peerSocket?.readyState!==1||now-peerLastSent<500||peerSocket.bufferedAmount>=4096)return;
-        try{originalSend.call(peerSocket,JSON.stringify({t:'position',x:ownPosition.x,y:ownPosition.y,...(validGamePlayerId(myId)?{gameId:myId}:{}),hatSkin:selectedWinterSkin().id}));peerLastSent=now;peerSent++;}catch{}
+        try{originalSend.call(peerSocket,JSON.stringify({t:'position',x:ownPosition.x,y:ownPosition.y,...(validGamePlayerId(myId)?{gameId:myId}:{}),hatSkin:selectedWinterSkin().id,...(peerRelayGear?{gear:ownPeerGear()}: {})}));peerLastSent=now;peerSent++;}catch{}
     }
     function peerTick(){
         const now=performance.now();
@@ -339,7 +340,7 @@
             publishPeerPosition(now);
             renderNexusArrows(now);
         }
-        setText(get('aio-peer-status'),peerStatus+(peerSocket?.readyState===1?' · '+nexusPeers.size+' peers'+(!publishedRelay?' (saved relay)':''):''));
+        setText(get('aio-peer-status'),peerStatus+(peerSocket?.readyState===1?' · '+nexusPeers.size+' peers · '+(peerRelayGear?'Gear skins synced':'Gear skins: relay update needed')+(!publishedRelay?' (saved relay)':''):''));
         const ackFresh=peerRoomCount!==null&&now-peerLastAck<15000;
         setText(get('aio-peer-detail'),peerSocket?.readyState===1?'Room '+peerRoomTag+' · TX '+peerSent+' · RX '+peerReceived+(ackFresh?' · Relay accepted '+peerAccepted+' · Room users '+peerRoomCount:' · Awaiting relay status'):'');
     }
@@ -1735,8 +1736,26 @@
         const skins=nxHatCatalog.get(id)||[];
         return skins.find(x=>x.id===cfg.hatSkins?.[id])||null;
     }
-    function nxHatImage(id){
-        const skin=nxHatChoice(id);if(!skin)return null;
+    function validatedPeerGear(value){
+        if(!Array.isArray(value)||value.length!==2||!Number.isInteger(value[0])||value[0]<1||value[0]>11||typeof value[1]!=='string')return null;
+        const skin=nxHatCatalog.get(value[0])?.find(s=>s.id===value[1]);
+        return skin?[value[0],skin.id]:null;
+    }
+    function ownPeerGear(){
+        const id=ownPosition?.hat,skin=nxHatChoice(id);
+        return skin&&id>=1&&id<=11?[id,skin.id]:null;
+    }
+    function nxPeerSkinForWearer(id,wearer,self,own,peers,now){
+        if(!wearer)return null;
+        if(wearer.id===self)return own?.hat===id?nxHatChoice(id)?.id||null:null;
+        if(wearer.hat!==id)return null;
+        const exact=[...peers.values()].filter(p=>validGamePlayerId(p.gameId)&&p.gameId===wearer.id&&now>=p.at&&now-p.at<=3500);
+        if(exact.length!==1)return null;
+        const gear=validatedPeerGear(exact[0].gear);
+        return gear?.[0]===id?gear[1]:null;
+    }
+    function nxHatImage(id,skinId=nxHatChoice(id)?.id){
+        const skin=nxHatCatalog.get(id)?.find(s=>s.id===skinId);if(!skin)return null;
         if(!nxHatImages.has(skin.id)){const image=new Image();image.src=skin.src;nxHatImages.set(skin.id,image);}
         return nxHatImages.get(skin.id);
     }
@@ -1789,7 +1808,8 @@
     function nxNativeOriginal(id){return nxNativeHatAssets.get(id)?.raw||null;}
     function nxHatDraw(ctx,img,args){
         const id=nxHatAssetId(img);
-        if(id===null||id===14||!nxHatChoice(id))return null;
+        if(id===null||id===14)return null;
+        let skinId=nxHatChoice(id)?.id;
         const shop=ctx.canvas?.id!=='game-canvas'&&!!ctx.canvas?.closest?.('#hat-menu');
         if(!shop){
             if(ctx.canvas?.id!=='game-canvas'||!alive||!ownPosition||performance.now()-lastPlayerTick>1000)return null;
@@ -1799,9 +1819,11 @@
             const [x,y,dw,dh]=dest,m=ctx.getTransform(),scale=Math.sqrt(Math.abs(m.a*m.d-m.b*m.c));
             const cx=x+dw/2,cy=y+dh/2,now=performance.now();
             const wearer=resolveWinterWearer(playerDirections,ownPosition,m.a*cx+m.c*cy+m.e,m.b*cx+m.d*cy+m.f,ctx.canvas.width,ctx.canvas.height,scale,myId,now,winterPositionHistory,winterRenderTracks);
-            if(!wearer||wearer.id!==myId||ownPosition.hat!==id)return null;
+            const peers=cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1?nexusPeers:new Map();
+            skinId=nxPeerSkinForWearer(id,wearer,myId,ownPosition,peers,now);
         }
-        const image=nxHatImage(id),w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
+        if(!skinId)return null;
+        const image=nxHatImage(id,skinId),w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
         if(!image?.complete||!image.naturalWidth||!w||!h)return null;
         const mapped=args.length===2?[...args,w,h]:args.length===4?args:args.length===8?[args[0]*image.naturalWidth/w,args[1]*image.naturalHeight/h,args[2]*image.naturalWidth/w,args[3]*image.naturalHeight/h,...args.slice(4)]:null;
         return mapped?{image,args:mapped}:null;
@@ -2078,7 +2100,7 @@
         const section=document.createElement('section');section.id='aio-hat-skins';section.dataset.aioGroup='Hat skins';section.className='aio-appearance-section';
         const title=document.createElement('h3');title.className='aio-skin-heading';title.textContent='Hat skins';
         const tabs=document.createElement('div');tabs.className='aio-skin-tabs';tabs.style.cssText='display:flex;flex-wrap:wrap;gap:6px';
-        const desc=document.createElement('p');desc.className='aio-appearance-desc';desc.textContent='Bush Hat and Spike Gear: 20 illustrated designs and 5 material studies each. Winter Hat: original collection. Unfinished collections are hidden. New cosmetics are local; no gameplay stats change.';
+        const desc=document.createElement('p');desc.className='aio-appearance-desc';desc.textContent='Bush Hat and Spike Gear: 20 illustrated designs and 5 material studies each. Winter Hat: original collection. Unfinished collections are hidden. New cosmetics sync with consenting NEXUS peers on the same server when the relay supports gear skins; no gameplay stats change.';
         const status=document.createElement('p');status.className='aio-hat-selected';
         const grid=document.createElement('div');grid.className='aio-skin-grid';
         let active=1;
@@ -2099,7 +2121,7 @@
                 card.append(image,label);card.addEventListener('click',e=>{
                     e.stopPropagation();
                     if(active===14){cfg.winterHatSkin=skin.id;if(skin.id!=='original')winterHatImage(skin.id);patchWinterHatUi();publishPeerPosition(performance.now());}
-                    else {if(!cfg.hatSkins||typeof cfg.hatSkins!=='object'||Array.isArray(cfg.hatSkins))cfg.hatSkins={};cfg.hatSkins[active]=skin.id;nxHatImage(active);nxHatShopUi();}
+                    else {if(!cfg.hatSkins||typeof cfg.hatSkins!=='object'||Array.isArray(cfg.hatSkins))cfg.hatSkins={};cfg.hatSkins[active]=skin.id;nxHatImage(active);nxHatShopUi();publishPeerPosition(performance.now());}
                     save();render();
                 });grid.append(card);
             }
@@ -2600,7 +2622,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.59',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.60',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
