@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.66
+// @version      3.9.67
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -2278,6 +2278,54 @@
         setText(section.querySelector('.aio-hat-selected'),'Selected: '+skin.label);
     }
 
+    // Copy the original sprite pixels, not the scaled preview or its card.
+    async function hatSkinPng(src){
+        if(!src)throw Error('Image unavailable');
+        const image=new Image();
+        if(!/^data:/i.test(src))image.crossOrigin='anonymous';
+        await new Promise((resolve,reject)=>{
+            image.onload=resolve;image.onerror=()=>reject(Error('Image unavailable'));
+            image.src=src;
+        });
+        const w=image.naturalWidth,h=image.naturalHeight;
+        if(!w||!h||w>4096||h>4096||w*h>4194304)throw Error('Invalid image dimensions');
+        const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+        const ctx=canvas.getContext('2d');if(!ctx)throw Error('Canvas unavailable');
+        ctx.drawImage(image,0,0);
+        return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error('PNG encoding failed')),'image/png'));
+    }
+    function createHatCopyButton(image,label){
+        const button=document.createElement('button');button.type='button';button.className='aio-skin-copy';
+        const title='Copy '+label+' image';
+        button.title=title;button.setAttribute('aria-label',title);
+        const icon='<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 3V2.5A1.5 1.5 0 0 0 9.5 1H3a2 2 0 0 0-2 2v6.5A1.5 1.5 0 0 0 2.5 11H3"/></svg>';
+        button.innerHTML=icon;
+        let copying=false,timer=0;
+        for(const type of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','dblclick'])button.addEventListener(type,e=>e.stopPropagation());
+        button.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')e.stopPropagation();});
+        button.addEventListener('click',async e=>{
+            e.preventDefault();e.stopPropagation();
+            if(copying)return;
+            copying=true;clearTimeout(timer);
+            try{
+                if(!navigator.clipboard?.write||typeof ClipboardItem!=='function')throw Error('Image clipboard unavailable');
+                const src=image.currentSrc||image.getAttribute('src');
+                if(!src)throw Error('Image unavailable');
+                // Invoke clipboard.write during the user gesture. The PNG
+                // promise resolves after decoding, preserving activation.
+                const png=hatSkinPng(src);
+                await Promise.all([navigator.clipboard.write([new ClipboardItem({'image/png':png})]),png]);
+                button.textContent='✓';button.title='Copied';button.setAttribute('aria-label','Image copied');
+            }catch{
+                button.textContent='!';button.title='Could not copy image — check browser clipboard permission';button.setAttribute('aria-label',button.title);
+            }finally{
+                copying=false;
+                timer=setTimeout(()=>{button.innerHTML=icon;button.title=title;button.setAttribute('aria-label',title);},1600);
+            }
+        });
+        return button;
+    }
+
     function createHatSkinSection(){
         const section=document.createElement('section');section.id='aio-hat-skins';section.dataset.aioGroup='Hat skins';section.className='aio-appearance-section';
         const title=document.createElement('h3');title.className='aio-skin-heading';title.textContent='Hat skins';
@@ -2291,6 +2339,7 @@
             const skins=active===14?ALL_WINTER_SKINS:[{id:'original',label:'Original'},...(nxHatCatalog.get(active)||[])];
             const selected=active===14?selectedWinterSkin().id:(nxHatChoice(active)?.id||'original');
             for(const skin of skins){
+                const tile=document.createElement('div');tile.className='aio-skin-tile';
                 const card=document.createElement('button');card.type='button';card.className='aio-skin-card';
                 if(active===14)card.dataset.winterSkin=skin.id;
                 card.classList.toggle('aio-skin-active',selected===skin.id);card.setAttribute('aria-pressed',String(selected===skin.id));
@@ -2304,7 +2353,7 @@
                     if(active===14){cfg.winterHatSkin=skin.id;if(skin.id!=='original')winterHatImage(skin.id);patchWinterHatUi();publishPeerPosition(performance.now());}
                     else {if(!cfg.hatSkins||typeof cfg.hatSkins!=='object'||Array.isArray(cfg.hatSkins))cfg.hatSkins={};cfg.hatSkins[active]=skin.id;nxHatImage(active);nxHatShopUi();publishPeerPosition(performance.now());}
                     save();render();
-                });grid.append(card);
+                });tile.append(card,createHatCopyButton(image,skin.label));grid.append(tile);
             }
             status.textContent='Selected: '+(skins.find(x=>x.id===selected)?.label||'Original');
         }
@@ -2803,7 +2852,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.66',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.67',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -4624,6 +4673,10 @@
             #pop-settings .aio-skin-tab{font:600 12px/1.3 system-ui;background:#40545c;color:#e8eef0;border:1px solid #92b5c7;border-radius:6px;padding:6px 12px;cursor:pointer;text-shadow:none}
             #pop-settings .aio-skin-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:10px 0;max-height:min(320px,40vh);overflow-y:auto;overflow-x:hidden;padding:3px;scrollbar-color:#92b5c7 #303c44;align-content:start}
             #pop-settings .aio-skin-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:100px;padding:7px 3px;background:#303c44;border:1px solid #47545d;border-radius:8px;cursor:pointer;color:#e8eef0;font:600 11px/1.3 system-ui;text-align:center;text-shadow:none}
+            #pop-settings .aio-skin-tile{position:relative;min-width:0;display:flex}
+            #pop-settings .aio-skin-tile>.aio-skin-card{width:100%;padding-top:17px}
+            #pop-settings .aio-skin-copy{position:absolute;top:3px;right:3px;width:19px;height:19px;min-width:0;min-height:0;padding:0;display:flex;align-items:center;justify-content:center;box-sizing:border-box;background:#46555f;color:#e8eef0;border:1px solid #71838e;border-radius:3px;cursor:pointer;font:700 12px/1 system-ui;text-shadow:none;z-index:1}
+            #pop-settings .aio-skin-copy:hover,#pop-settings .aio-skin-copy:focus-visible{background:#627983;border-color:#b4d7e5}
             #pop-settings .aio-skin-card img{width:58px;height:58px;object-fit:contain;pointer-events:none}
             #pop-settings .aio-skin-card:hover,#pop-settings .aio-skin-card:focus-visible{border-color:#b4d7e5;background:#384952}
             #pop-settings .aio-skin-card.aio-skin-active{border-color:#92b5c7;box-shadow:inset 0 0 0 1px #92b5c7;background:#40545c}
