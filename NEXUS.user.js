@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.48
+// @version      3.9.49
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -651,11 +651,11 @@
         bind(this);
         const p = bytes(data);
         if(p&&this===ws&&creatorPending){
-            if(creatorQueueBuildSelection(creatorPending,p))return;
+            if(creatorQueueNativeSelection(creatorPending,p))return;
             if([0,2,14].includes(p[0])){
-                // A newer weapon/food selection or upgrade supersedes a
-                // deferred building choice; never replay an obsolete one.
-                creatorPending.buildSelection=null;
+                // Explicit food selection or an upgrade still takes priority.
+                // Never replay an obsolete deferred selection after cancellation.
+                creatorPending.deferredSelection=null;
                 creatorCancelFood(true);
             }
             else if([8,9,18,19,23].includes(p[0])){
@@ -1851,7 +1851,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.48',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.49',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -3196,17 +3196,23 @@
         if(id===null)return false;
         return creatorUseItem(id,id===12?15:10,snapshot,creatorLife,ws,true);
     }
-    // Construction slots can be selected while an automatic Cookie is in
-    // flight. Keep the latest explicit construction selection, not a queue
-    // of repeated keydown packets. Food and weapon selections remain native.
+    // A native construction toggle may emit a weapon selection instead of
+    // a build slot. Neither should interrupt an in-flight automatic Cookie.
+    // Preserve the latest non-food selection; explicit food and upgrades
+    // retain their original priority. Manual Q is unchanged.
     function creatorIsBuildSelection(p){
         if(!p||p.length!==2)return false;
         if(p[0]===0)return p[1]>=3&&p[1]<=12;
         return p[0]===2&&inventory.includes(p[1])&&!isFoodItem(p[1])&&holdOneWeaponSlot(p[1])<0;
     }
-    function creatorQueueBuildSelection(job,p){
-        if(!job||job.manual||!creatorIsBuildSelection(p))return false;
-        job.buildSelection=[p[0],p[1]];
+    function creatorIsDeferredSelection(p){
+        if(!p||p.length!==2)return false;
+        if(p[0]===0)return p[1]<=12&&p[1]!==2;
+        return p[0]===2&&inventory.includes(p[1])&&!isFoodItem(p[1]);
+    }
+    function creatorQueueNativeSelection(job,p){
+        if(!job||job.manual||!creatorIsDeferredSelection(p))return false;
+        job.deferredSelection=[p[0],p[1]];
         noteSelection(p[0],p[1]);
         holdOneManualSelection(p[0],p[1]);
         return true;
@@ -3242,8 +3248,8 @@
         if(!alive||job.life!==creatorLife||job.socket!==ws||ws?.readyState!==1)return;
         const now=performance.now(),direction=aim||serverAim||job.direction;
         send(18);send(2,job.restore);
-        const selection=job.buildSelection;
-        if(selection&&creatorIsBuildSelection(selection)){
+        const selection=job.deferredSelection;
+        if(selection&&creatorIsDeferredSelection(selection)){
             // Restore the original item before the native slot selection,
             // so native toggle behavior sees its expected selection.
             send(...selection);
