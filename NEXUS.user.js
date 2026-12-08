@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.81
+// @version      3.9.82
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -4516,11 +4516,35 @@
     function spinMatrixEqual(a,b){
         return ['a','b','c','d','e','f'].every(k=>Math.abs(a[k]-b[k])<0.0001);
     }
+    // Separate gamepad rendering from the legacy physical Hold 2 renderer.
+    // The local pivot is already translated by the native canvas renderer.
+    // Never use the angle of a nearby remote entity as our own.
+    function nxPadLocalPivot(matrix,W,H,own,others,prior,now,started){
+        if(!own||![matrix.a,matrix.b,matrix.c,matrix.d,matrix.e,matrix.f,W,H].every(Number.isFinite)||W<=0||H<=0)return null;
+        const sx=Math.hypot(matrix.a,matrix.b),sy=Math.hypot(matrix.c,matrix.d);
+        if(sx<.05||sy<.05||sx>20||sy>20||matrix.a<=0||matrix.d<=0||Math.abs(matrix.b)>sx*.002||Math.abs(matrix.c)>sy*.002)return null;
+        const x=(matrix.e-W/2)/sx,y=(matrix.f-H/2)/sy,d=Math.hypot(x,y);
+        const follow=prior&&prior.started===started&&now-prior.at<=350&&d<=90&&Math.hypot(x-prior.x,y-prior.y)<=48;
+        if(d>45&&!follow)return null;
+        const other=others.some(p=>Math.hypot(p.x-own.x-x,p.y-own.y-y)<=d+8);
+        if(other)return null;
+        // An untranslated transform can be the world origin or a HUD layer.
+        if(Math.abs(matrix.e)<1&&Math.abs(matrix.f)<1)return null;
+        return {x,y,at:now,started,follow};
+    }
+    function nxPadLocalRotation(nativeAngle,visual,track){
+        // Infer the sprite's cardinal orientation from the first observed
+        // native rotation, even when the previous touch angle was stale.
+        const raw=spinAngleDiff(nativeAngle,visual.base);
+        const cardinal=Math.round(raw/(Math.PI/2))*Math.PI/2;
+        const offset=track?.offset??cardinal;
+        return {angle:spinAngleDiff(visual.angle+offset+visual.offset,0),offset};
+    }
     function installLocalSpinRenderer(){
         const proto=window.CanvasRenderingContext2D?.prototype;
         if(!proto||proto.__nxLocalSpinInstalled||typeof proto.rotate!=='function')return;
         Object.defineProperty(proto,'__nxLocalSpinInstalled',{value:true});
-        const rotate=proto.rotate,modified=new WeakMap(),localTracks=new WeakMap();
+        const rotate=proto.rotate,transform=proto.transform,modified=new WeakMap(),localTracks=new WeakMap(),padTracks=new WeakMap();
         proto.rotate=function(angle){
             if(this.canvas?.id!=='game-canvas'||!Number.isFinite(angle))return rotate.call(this,angle);
             const prior=modified.get(this),padAim=nxPadVisualAim();
@@ -4538,8 +4562,21 @@
                 }
                 modified.delete(this);
             }
-            if((!holdSpinActive&&!padAim)||!alive||!ownPosition||document.hidden)return rotate.call(this,angle);
-            const started=holdSpinActive?holdSpinStarted:padAim.started;
+            if(padAim&&!holdSpinActive){
+                if(performance.now()-lastPlayerTick>1000)return rotate.call(this,angle);
+                const now=performance.now(),previous=padTracks.get(this),pivot=nxPadLocalPivot(matrix,this.canvas.width,this.canvas.height,ownPosition,playerDirections,previous,now,padAim.started);
+                if(!pivot)return rotate.call(this,angle);
+                const result=nxPadLocalRotation(angle,padAim,pivot.follow||previous?.started===padAim.started?previous:null);
+                // Keep native relative animation (swing) when a base-angle
+                // sample is available, but don't reject an arbitrary idle heading.
+                padTracks.set(this,{...pivot,offset:result.offset});
+                const out=rotate.call(this,result.angle);
+                modified.set(this,{native:angle,applied:result.angle,after:this.getTransform()});
+                nxPadVisualStats.draws++;nxPadVisualStats.lastAt=now;nxPadVisualStats.lastNative=angle;nxPadVisualStats.lastApplied=result.angle;nxPadVisualStats.kind='rotate';
+                return out;
+            }
+            if(!holdSpinActive||!alive||!ownPosition||document.hidden)return rotate.call(this,angle);
+            const started=holdSpinStarted;
             const scale=Math.hypot(matrix.a,matrix.b),now=performance.now();
             if(scale<0.05||now-lastPlayerTick>1000||
                 Math.abs(matrix.b)>scale*0.001||Math.abs(matrix.c)>scale*0.001||
@@ -4554,9 +4591,9 @@
             const localDistance=following?Math.min(centerDistance,step):centerDistance;
             if(playerDirections.some(p=>Math.hypot(p.x-ownPosition.x-x,p.y-ownPosition.y-y)+12<localDistance))
                 return rotate.call(this,angle);
-            const mouse=padAim?padAim.base:holdSpinMouse?spinMouseAngle(holdSpinMouse):holdSpinBase;
+            const mouse=holdSpinMouse?spinMouseAngle(holdSpinMouse):holdSpinBase;
             let pivotMouse=mouse;
-            if(!padAim&&holdSpinMouse&&typeof this.canvas.getBoundingClientRect==='function'){
+            if(holdSpinMouse&&typeof this.canvas.getBoundingClientRect==='function'){
                 const r=this.canvas.getBoundingClientRect();
                 if(r.width>0&&r.height>0){
                     const px=r.left+matrix.e*r.width/this.canvas.width;
@@ -4568,7 +4605,7 @@
             const offsets=[spinAngleDiff(angle,mouse),spinAngleDiff(angle,pivotMouse)];
             // Native attacks can briefly render from the last transmitted
             // aim instead of the current pointer. Accept that direction too.
-            if(!padAim&&aim&&aim.length===2){
+            if(aim&&aim.length===2){
                 const nativeAim=(aim[0]|(aim[1]<<8))*spinTau/65535-Math.PI;
                 offsets.push(spinAngleDiff(angle,nativeAim));
             }
@@ -4583,10 +4620,26 @@
                 if(attacking||autoAttacking||sameLayer||error>0.35)offset=previous.offset;
             }else if(error>0.35)return rotate.call(this,angle);
             localTracks.set(this,{x,y,at:now,offset,started});
-            const applied=spinAngleDiff((padAim?padAim.angle:spinVisualAngle(now))+offset,0);
+            const applied=spinAngleDiff(spinVisualAngle(now)+offset,0);
             const result=rotate.call(this,applied);
             modified.set(this,{native:angle,applied,after:this.getTransform()});
             return result;
+        };
+        // Some Canvas renderers encode their rotation as a pure affine
+        // transform rather than ctx.rotate(). Route only unit rotations
+        // with zero translation through the same local-pivot guard.
+        if(typeof transform==='function')proto.transform=function(a,b,c,d,e,f){
+            const pad=nxPadVisualAim();
+            if(this.canvas?.id==='game-canvas'&&(pad||modified.has(this))&&
+                [a,b,c,d,e,f].every(Number.isFinite)&&Math.abs(e)<1e-8&&Math.abs(f)<1e-8&&
+                Math.abs(a-d)<1e-6&&Math.abs(b+c)<1e-6&&Math.abs(a*a+b*b-1)<1e-6&&
+                (Math.abs(b)>1e-8||Math.abs(a-1)>1e-8||!!pad)){
+                const count=nxPadVisualStats.draws;
+                const out=proto.rotate.call(this,Math.atan2(b,a));
+                if(nxPadVisualStats.draws!==count)nxPadVisualStats.kind='transform';
+                return out;
+            }
+            return transform.apply(this,arguments);
         };
     }
     function holdSpinRealDirection(){
@@ -5819,14 +5872,16 @@ function nxMobileInit(){
 
 
     // Gamepad support: local input only; no new relay data or credentials.
-    const nxPadDefaults={enabled:true,custom:false,localAimFallback:false,dead:.24,mx:0,my:1,ax:2,ay:3,moveY:false,aimY:false,primary:0,secondary:1,heal:2,build:3,hold1:4,hold2:5,mill:6,attack:7,settings:8,menu:9,auto:11,up:12,down:13,left:14,right:15,slot:3};
+    const nxPadDefaults={enabled:true,custom:false,localAimSync:true,visualOffset:0,dead:.24,mx:0,my:1,ax:2,ay:3,moveY:false,aimY:false,primary:0,secondary:1,heal:2,build:3,hold1:4,hold2:5,mill:6,attack:7,settings:8,menu:9,auto:11,up:12,down:13,left:14,right:15,slot:3};
     const nxPadActions={primary:'Primary / confirm',secondary:'Secondary / back',heal:'Heal',build:'Build slot',hold1:'Hold 1',hold2:'Hold 2',mill:'Auto PowerMill',attack:'Attack (hold)',settings:'Settings',menu:'Main menu',auto:'Auto attack',up:'D-pad up',down:'D-pad down',left:'D-pad left',right:'D-pad right'};
+    let nxPadVisualStats={draws:0,lastAt:0,lastNative:0,lastApplied:0,kind:''};
     let nxPadState=null,nxPadUIAt=0,nxPadDevice='',nxPadRaw='',nxPadStatus='Press a controller button to detect it.',nxPadLearn=null,nxPadLastPoll=0,nxPadPaused=false,nxPadLife=-1;
     function nxPadConfig(){
         const c=Object.assign({},nxPadDefaults,cfg.nxGamepad||{});
         for(const k of Object.keys(nxPadActions))if(!Number.isInteger(c[k])||c[k]<-1||c[k]>63)c[k]=nxPadDefaults[k];
         for(const k of ['mx','my','ax','ay'])if(!Number.isInteger(c[k])||c[k]<0||c[k]>15)c[k]=nxPadDefaults[k];
         c.dead=Math.max(.10,Math.min(.65,Number(c.dead)||.24));
+        c.visualOffset=[-180,-90,0,90,180].includes(c.visualOffset)?c.visualOffset:0;
         c.slot=Math.max(3,Math.min(12,Number.isInteger(c.slot)?c.slot:3));
         return c;
     }
@@ -5865,7 +5920,7 @@ function nxMobileInit(){
     }
     function nxPadVisualAim(){
         const s=nxPadState;
-        if(!s?.visualAim||!s.gameArmed||!s.armed||s.socket!==ws||!alive||document.hidden||holdSpinActive||blocked()||!cfg.nxGamepad?.localAimFallback)return null;
+        if(!s?.visualAim||!s.gameArmed||!s.armed||s.socket!==ws||!alive||document.hidden||holdSpinActive||cfg.nxGamepad?.localAimSync===false)return null;
         return s.visualAim;
     }
     function nxPadSend(socket,...bytes){
@@ -5935,7 +5990,7 @@ function nxMobileInit(){
         section.append(title,status,raw,info);
         const row=(label,input)=>{const r=document.createElement('label');r.className='aio-row';r.append(document.createTextNode(label),input);section.append(r);};
         const inputs={};
-        for(const [k,label] of [['enabled','Enable gamepad'],['custom','Enable non-standard controller mapping'],['moveY','Invert movement Y'],['aimY','Invert aim Y'],['localAimFallback','Local aim rendering fallback (if native view does not turn)']]){
+        for(const [k,label] of [['enabled','Enable gamepad'],['custom','Enable non-standard controller mapping'],['moveY','Invert movement Y'],['aimY','Invert aim Y'],['localAimSync','Sync local avatar with right stick']]){
             const e=document.createElement('input');e.type='checkbox';e.checked=!!nxPadConfig()[k];e.onchange=()=>nxPadSet(k,e.checked);inputs[k]=e;row(label,e);
         }
         const dead=document.createElement('input');dead.type='range';dead.min='.10';dead.max='.65';dead.step='.01';dead.value=nxPadConfig().dead;dead.onchange=()=>nxPadSet('dead',Number(dead.value));inputs.dead=dead;row('Stick dead zone',dead);
@@ -5946,6 +6001,10 @@ function nxMobileInit(){
         };
         for(const [k,l] of [['mx','Move X axis'],['my','Move Y axis'],['ax','Aim X axis'],['ay','Aim Y axis']])select(k,l,0,15);
         select('slot','Build slot (3–12)',3,12);
+        const offset=document.createElement('select');offset.setAttribute('aria-label','Visual aim correction');
+        for(const n of [-180,-90,0,90,180]){const o=document.createElement('option');o.value=n;o.textContent=n+'°';offset.append(o);}
+        offset.value=nxPadConfig().visualOffset;offset.onchange=()=>nxPadSet('visualOffset',Number(offset.value));inputs.visualOffset=offset;row('Visual aim correction (only appearance)',offset);
+        const diagnostic=document.createElement('p');diagnostic.id='nx-gamepad-visual';diagnostic.style.cssText='font:12px/1.5 system-ui;overflow-wrap:anywhere;';section.append(diagnostic);
         for(const [k,label] of Object.entries(nxPadActions)){
             const e=select(k,label,-1,63),learn=document.createElement('button');learn.type='button';learn.className='aio-bind';learn.textContent='Learn '+label;
             learn.onclick=()=>{nxPadStop(nxPadState);nxPadLearn={k,el:e,ready:false};nxPadStatus='Release all buttons, then press the desired button.';nxPadUpdateUI(true);};
@@ -5961,6 +6020,11 @@ function nxMobileInit(){
         const now=performance.now();if(!force&&now-nxPadUIAt<250)return;nxPadUIAt=now;
         setText(get('nx-gamepad-status'),nxPadStatus);
         setText(get('nx-gamepad-raw'),nxPadDevice+(nxPadRaw?'\n'+nxPadRaw:''));
+        const visual=nxPadState?.visualAim;
+        const deg=a=>Math.round(a*180/Math.PI)+'°';
+        setText(get('nx-gamepad-visual'),'Local visual sync: '+(nxPadConfig().localAimSync?'ON':'OFF')+
+            ' | Aim: '+(visual?deg(visual.angle):'idle')+' | Avatar draws: '+nxPadVisualStats.draws+
+            (nxPadVisualStats.draws?' | Last: '+nxPadVisualStats.kind+' '+deg(nxPadVisualStats.lastNative)+' → '+deg(nxPadVisualStats.lastApplied):''));
     }
     function nxPadPoll(){
         const c=nxPadConfig(),now=performance.now();
@@ -6013,7 +6077,7 @@ function nxMobileInit(){
             if(!s.visualAim){
                 const prior=aim||serverAim;
                 const nativeAngle=holdSpinMouse?spinMouseAngle(holdSpinMouse):prior?(prior[0]|prior[1]<<8)*spinTau/65535-Math.PI:angle;
-                s.visualAim={base:nativeAngle,angle,started:now};
+                s.visualAim={base:nativeAngle,angle,started:now,offset:c.visualOffset*Math.PI/180};
             }else s.visualAim.angle=angle;
             s.visualAim.magnitude=magnitude;s.visualAim.active=true;
         }else if(s.visualAim)s.visualAim.active=false;
