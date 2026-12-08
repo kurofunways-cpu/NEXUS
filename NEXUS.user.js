@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.94
+// @version      3.9.95
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -914,6 +914,7 @@
     const SERVER_REFRESH=5000;
     let liveCounts=new Map(), liveUpdated=0, liveFailure=false, liveBusy=false, liveNext=0, liveFailures=0;
     let serverListSignature='', serverListPanel=null, serverPlayPendingUntil=0;
+    let nxServerToggle=null,nxServerExpanded=null,nxServerWasVisible=false;
     const knownCodes={
         sandbox:{'EU#1':['SFRA'],'EU#2':['SFRA2BIS'],'USA#1':['SCA'],'USA#2':['SCA2'],'AS#1':['SGP'],'AS#2':['SGP2'],'AS#3':['SGP3BIS']},
         classic:{'EU#1':['FRA1FFA'],'USA#1':['CA1FFA'],'AS#1':['SGP1FFA']},
@@ -1037,6 +1038,7 @@
         preferredManual=true;
         serverPlayPendingUntil=now+15000;
         if(serverListPanel)serverListPanel.hidden=true;
+        if(nxServerToggle)nxServerToggle.hidden=true;
     }
     window.addEventListener('click',e=>{
         if(e.target instanceof Element&&e.target.closest('#play'))hideServerListForPlay();
@@ -1072,23 +1074,85 @@
             clearTimeout(timer);liveBusy=false;applyPreferredServer();renderServerList();
         }
     }
+    function nxServerLayout(v,rect,mobile,expanded){
+        const gap=8,spaceRight=v.x+v.w-8-rect.right-gap,spaceLeft=rect.left-gap-v.x-8;
+        const space=Math.max(spaceRight,spaceLeft),side=space>=192;
+        const width=Math.min(252,side?space:v.w-16);
+        const x=side?(spaceRight>=spaceLeft?rect.right+gap:rect.left-gap-width):v.x+(v.w-width)/2;
+        return {open:expanded===null?(!mobile||side):expanded,modal:!side,width,x,y:side?Math.max(v.y+8,rect.top):v.y+8};
+    }
+    function nxServerTogglePanel(){
+        nxServerExpanded=serverListPanel?.hidden!==false;
+        preferredManual=true;renderServerList();
+        if(nxServerExpanded)void refreshServerDirectory();
+    }
+    function nxServerCanSelect(native,value,locked,shown){
+        return !!native&&!locked&&!native.disabled&&shown&&native.value!==value&&Array.from(native.options).some(o=>o.value===value&&!o.disabled);
+    }
+    function nxServerSelect(value){
+        const native=get('server-select');
+        if(!nxServerCanSelect(native,value,cfg.serverLock,serverListVisible()))return false;
+        preferredManual=true;noteServerSwitch();
+        native.value=value;native.dispatchEvent(new Event('input',{bubbles:true}));native.dispatchEvent(new Event('change',{bubbles:true}));
+        if(nxMobileIsTouch())nxServerExpanded=false;
+        renderServerList();return true;
+    }
+    function nxServerCreateToggle(){
+        if(nxServerToggle||!document.body)return;
+        nxServerToggle=document.createElement('button');nxServerToggle.type='button';nxServerToggle.id='nx-server-toggle';nxServerToggle.textContent='Servers';nxServerToggle.hidden=true;
+        nxServerToggle.title='Show available servers and player counts';nxServerToggle.setAttribute('aria-controls','aio-live-servers');nxServerToggle.setAttribute('aria-expanded','false');
+        nxServerToggle.addEventListener('click',nxServerTogglePanel);
+        for(const t of ['pointerdown','pointerup','mousedown','mouseup','click','touchstart','touchend'])nxServerToggle.addEventListener(t,e=>e.stopPropagation());
+        document.body.append(nxServerToggle);
+    }
     function renderServerList(){
         if(!serverListVisible()){
             if(serverListPanel)serverListPanel.hidden=true;
+            if(nxServerToggle)nxServerToggle.hidden=true;
+            if(nxServerWasVisible){nxServerExpanded=null;nxServerWasVisible=false;}
             return;
         }
+        nxServerWasVisible=true;
         const select=get('server-select');
         if(!serverListPanel){
             const style=document.createElement('style');style.id='aio-live-server-style';
             style.textContent='#aio-live-servers{position:fixed;z-index:10000;width:252px;max-width:calc(100vw - 20px);padding:13px;background:#222c33;color:#e8eef0;border:1px solid #4c5a62;border-radius:12px;box-shadow:0 12px 30px #0003;font:13px/1.4 system-ui,Arial,sans-serif;box-sizing:border-box;text-align:left;text-shadow:none}#aio-live-servers[hidden]{display:none!important}#aio-live-servers header{display:flex;align-items:center;justify-content:space-between;font-weight:650;font-size:14px;padding:0 2px 8px}#aio-live-servers .aio-live-label{font-size:10px;font-weight:500;color:#aab8bf}#aio-live-servers .aio-server-rows{display:grid;gap:4px;overflow:auto;max-height:42vh}#aio-live-servers .aio-server-row{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;margin:0;padding:8px 9px;border:1px solid transparent;border-radius:6px;background:#35424a;color:#e8eef0;font:500 12px/1.35 system-ui,Arial,sans-serif;text-align:left;box-sizing:border-box;cursor:pointer;text-shadow:none;box-shadow:none}#aio-live-servers .aio-server-row[aria-current=true]{border-color:#92b5c7;background:#40545c}#aio-live-servers .aio-server-row:disabled{opacity:1;cursor:default}#aio-live-servers .aio-server-row:not(:disabled):hover{border-color:#92b5c7}#aio-live-servers .aio-server-count{color:#c6e0e8;font-variant-numeric:tabular-nums;font-weight:700;flex:none}#aio-live-servers footer{font:11px/1.4 system-ui,Arial,sans-serif;color:#aab8bf;margin-top:8px;display:flex;justify-content:space-between;gap:6px}';
+            style.textContent+=`
+                #nx-server-toggle{position:fixed;z-index:2147483640;right:calc(10px + env(safe-area-inset-right,0px));top:calc(10px + env(safe-area-inset-top,0px));min-height:44px;padding:8px 14px;border:1px solid #8199a6;border-radius:8px;background:#29333b;color:#e8eef0;font:650 13px system-ui;cursor:pointer;touch-action:manipulation;pointer-events:auto}
+                #nx-server-toggle[hidden],#aio-live-servers[hidden]{display:none!important}
+                #aio-live-servers{z-index:2147483641;pointer-events:auto;overscroll-behavior:contain}
+                #aio-live-servers header{gap:7px;align-items:center}
+                #aio-live-servers header>span:first-child{margin-right:auto}
+                #aio-live-servers .nx-server-control{border:1px solid #627783;border-radius:6px;background:#35424a;color:#e8eef0;min-height:32px;padding:5px 8px;font:600 12px system-ui;cursor:pointer;touch-action:manipulation}
+                #aio-live-servers .nx-server-control[data-locked=true]{color:#ffe0b6;border-color:#d8aa75}
+                #aio-live-servers .aio-server-row:disabled{opacity:.63}
+                #aio-live-servers .aio-server-row[aria-current=true]{opacity:1}
+                #aio-live-servers .aio-live-status{margin:0;font:11px system-ui}
+                #aio-live-servers .aio-live-status:empty{display:none}
+                html.nx-mobile #aio-live-servers .nx-server-control{min-height:44px}
+                html.nx-mobile #aio-live-servers .aio-server-row{touch-action:manipulation}
+            `;
             (document.head||document.documentElement).append(style);
             serverListPanel=document.createElement('section');serverListPanel.id='aio-live-servers';
             serverListPanel.setAttribute('aria-label','Server list');
-            serverListPanel.innerHTML='<header><span>Servers</span><span class="aio-live-label">PLAYERS</span></header><div class="aio-server-rows"></div><footer><span class="aio-live-status"></span><span class="aio-live-lock"></span></footer>';
+            serverListPanel.innerHTML='<header><span>Servers</span><button type="button" class="nx-server-control" data-nx-server-lock></button><button type="button" class="nx-server-control" data-nx-server-close aria-label="Close server list" title="Close">×</button></header><div class="aio-server-rows"></div><footer class="aio-live-status"></footer>';
+            serverListPanel.querySelector('[data-nx-server-lock]').addEventListener('click',()=>{preferredManual=true;setServerLock(!cfg.serverLock);renderServerList();});
+            serverListPanel.querySelector('[data-nx-server-close]').addEventListener('click',()=>{nxServerExpanded=false;renderServerList();});
             document.body.append(serverListPanel);
             for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','touchstart','touchend'])serverListPanel.addEventListener(type,e=>e.stopPropagation());
         }
-        serverListPanel.hidden=false;
+        nxServerCreateToggle();
+        const mobile=document.documentElement.classList.contains('nx-mobile')||nxMobileIsTouch(),vv=window.visualViewport;
+        const v={x:vv?.offsetLeft||0,y:vv?.offsetTop||0,w:vv?.width||innerWidth,h:vv?.height||innerHeight};
+        const card=get('game-middle-main')||select.closest('.aio-home-card')||select.parentElement||select;
+        const layout=nxServerLayout(v,card.getBoundingClientRect(),mobile,nxServerExpanded);
+        nxServerToggle.hidden=false;nxServerToggle.setAttribute('aria-expanded',String(layout.open));
+        serverListPanel.hidden=!layout.open;
+        if(!layout.open)return;
+        const lock=serverListPanel.querySelector('[data-nx-server-lock]');
+        setText(lock,cfg.serverLock?'Unlock':'Lock');lock.dataset.locked=String(cfg.serverLock);
+        lock.title=cfg.serverLock?'Unlock server switching':'Prevent accidental server switching';
+        lock.setAttribute('aria-pressed',String(cfg.serverLock));
         const mode=currentMode(select);
         const rows=[...select.options].filter(o=>optionInfo(o).name&&o.value&&!o.disabled).map(o=>{
             const info=optionInfo(o);
@@ -1101,31 +1165,23 @@
             const list=serverListPanel.querySelector('.aio-server-rows');list.replaceChildren();
             for(const row of rows){
                 const btn=document.createElement('button');btn.type='button';btn.className='aio-server-row';
-                btn.disabled=cfg.serverLock||select.disabled;btn.setAttribute('aria-current',String(row.selected));
+                btn.disabled=cfg.serverLock||select.disabled;btn.setAttribute('aria-current',String(row.selected));btn.title=cfg.serverLock?'Unlock to switch servers':row.name;
                 const label=document.createElement('span');label.textContent=row.name;
                 const count=document.createElement('span');count.className='aio-server-count';count.textContent=row.count===null?'—':String(row.count)+(row.live?'':'*');
                 count.title=row.live?'Latest population from the server directory':'Original menu count; may be outdated';
                 btn.append(label,count);
-                btn.addEventListener('click',()=>{
-                    const native=get('server-select');
-                    if(cfg.serverLock||!native||native.disabled||!serverListVisible()||native.value===row.value||![...native.options].some(o=>o.value===row.value&&!o.disabled))return;
-                    preferredManual=true;noteServerSwitch();
-                    native.value=row.value;
-                    native.dispatchEvent(new Event('change',{bubbles:true}));
-                });
+                btn.addEventListener('click',()=>nxServerSelect(row.value));
                 list.append(btn);
             }
         }
-        const unknown=rows.some(row=>!row.live);
-        const status=liveFailure?(liveUpdated?'Stale data · retrying':'* Initial counts · retrying'):!liveUpdated?'Fetching…':unknown?'* Unmatched initial counts':'Refreshes every 5 s';
-        setText(serverListPanel.querySelector('.aio-live-status'),status);
-        setText(serverListPanel.querySelector('.aio-live-lock'),cfg.serverLock?'Locked':'');
-        const card=get('game-middle-main')||select.closest('.aio-home-card')||select.parentElement;
-        const rect=card.getBoundingClientRect(),width=serverListPanel.offsetWidth,height=serverListPanel.offsetHeight;
-        let x=rect.right+14,y=rect.top;
-        if(x+width>innerWidth-10){x=rect.left-width-14;if(x<10){x=rect.left+(rect.width-width)/2;y=rect.bottom+10;}}
-        serverListPanel.style.left=Math.max(10,Math.min(x,innerWidth-width-10))+'px';
-        serverListPanel.style.top=Math.max(10,Math.min(y,innerHeight-height-10))+'px';
+        const status=cfg.serverLock?'Unlock to change server':select.disabled?'Waiting for game':liveFailure?'Counts may be outdated':!liveUpdated?'Loading counts…':'';
+        const footer=serverListPanel.querySelector('.aio-live-status');setText(footer,status);
+        footer.title='Live counts refresh every 5 seconds. An asterisk marks a native count that may be outdated.';
+        serverListPanel.style.width=layout.width+'px';
+        serverListPanel.style.maxHeight=Math.max(100,v.h-16)+'px';
+        const height=serverListPanel.offsetHeight;
+        serverListPanel.style.left=Math.max(v.x+8,Math.min(layout.x,v.x+v.w-layout.width-8))+'px';
+        serverListPanel.style.top=Math.max(v.y+8,Math.min(layout.y,v.y+v.h-height-8))+'px';
     }
 
 
@@ -4630,7 +4686,7 @@
     function setServerLock(value) {
         cfg.serverLock=!!value;
         lockedSelection=null; lockedSelect=null;
-        save(); syncServerLock(); syncUI();
+        save(); syncServerLock(); syncUI();renderServerList();
     }
     function syncServerLock() {
         const select=get('server-select'), home=get('homepage');
@@ -4660,9 +4716,9 @@
             box.style.display=show?'flex':'none';
             if(show){
                 const rect=select.getBoundingClientRect();
-                const size=Math.max(20,Math.round(rect.height*(cfg.homeTheme?.62:1)));
+                const size=Math.max(nxMobileIsTouch()?40:20,Math.round(rect.height*(cfg.homeTheme?.62:1)));
                 box.style.width=size+'px';box.style.height=size+'px';
-                const left=cfg.homeTheme?rect.right-size-4:rect.right+5;
+                const left=nxMobileIsTouch()?rect.right+5:cfg.homeTheme?rect.right-size-4:rect.right+5;
                 box.style.left=Math.max(4,Math.min(left,innerWidth-size-4))+'px';
                 box.style.top=Math.max(4,rect.top+(rect.height-size)/2)+'px';
             }
@@ -5802,7 +5858,7 @@
         if (!get('aio-options')) {
             const root=document.createElement('div'); root.id='aio-options';
             const automation=document.createElement('section');
-            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pause near players <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Player direction arrows <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Server switching lock <input id="aio-server-lock" type="checkbox"></label><div style="font:11px system-ui;color:#92b5c7;padding:2px 3px 8px">Unlock the server selector to switch servers.</div><label class="aio-row">Live server list <input id="aio-live-servers-toggle" type="checkbox"></label><label class="aio-row">Prefer busiest Frankfurt Sandbox on startup <input id="aio-prefer-frankfurt" type="checkbox"></label>';
+            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pause near players <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Player direction arrows <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Server switching lock <input id="aio-server-lock" type="checkbox"></label><label class="aio-row">Live server list <input id="aio-live-servers-toggle" type="checkbox"></label><label class="aio-row">Prefer busiest Frankfurt Sandbox on startup <input id="aio-prefer-frankfurt" type="checkbox"></label>';
             root.append(automation); collapseGroup(automation,'Automation');
             automation.querySelector('#aio-pause-players').addEventListener('change',e=>{cfg.pauseForPlayers=e.target.checked;save();syncUI();});
             automation.querySelector('#aio-player-arrow-toggle').addEventListener('change',e=>{cfg.showPlayerArrow=e.target.checked;save();renderPlayerArrow();syncUI();});
@@ -5838,9 +5894,47 @@
                 const btn=document.createElement('button');btn.type='button';btn.className='aio-bind';btn.dataset.aioBind=field;
                 btn.addEventListener('click',()=>{capture=field;stop();syncUI();});row.append(btn);binds.append(row);
             }
-            collapseGroup(binds,'Custom keybinds'); root.append(nxPadPanel()); content.append(root); syncUI();
+            collapseGroup(binds,'Custom keybinds'); root.append(nxPadPanel()); content.append(root); nxCompactSettings(root);syncUI();
         }
         setupSlate(panel,content); restoreNative();
+    }
+    // Compact optional help; the full privacy disclosure stays visible.
+    function nxCompactHelp(el,description){
+        if(!el||!description||el.dataset.nxHelp)return;
+        el.dataset.nxHelp='1';
+        const wrap=document.createElement('span');wrap.className='nx-help-wrap';
+        const button=document.createElement('button');button.type='button';button.className='nx-help-button';button.textContent='?';button.title=description;
+        button.setAttribute('aria-label','Help: '+description);button.setAttribute('aria-expanded','false');
+        const detail=document.createElement('span');detail.className='nx-help-text';detail.textContent=description;detail.hidden=true;
+        button.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();detail.hidden=!detail.hidden;button.setAttribute('aria-expanded',String(!detail.hidden));});
+        wrap.append(button,detail);el.append(wrap);
+    }
+    function nxCompactSettings(root){
+        if(!root||root.dataset.nxCompact)return;
+        root.dataset.nxCompact='1';
+        const css=document.createElement('style');css.id='nx-compact-settings';
+        css.textContent='#aio-options .nx-help-wrap{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:6px;max-width:100%;vertical-align:middle}#aio-options .nx-help-button{border:1px solid #627783;border-radius:50%;background:#35424a;color:#dce7eb;width:24px;height:24px;min-width:24px;padding:0;font:700 12px system-ui;cursor:help;touch-action:manipulation}#aio-options .nx-help-text{font:12px/1.45 system-ui;color:#c5d5df;max-width:100%;overflow-wrap:anywhere;white-space:normal}#aio-options .nx-help-text[hidden]{display:none!important}#aio-options .aio-appearance-copy small,#aio-options .aio-switch-state{display:none!important}#aio-options .aio-appearance-title{display:flex;align-items:center;flex-wrap:wrap}html.nx-mobile #aio-options .nx-help-button{width:36px;height:36px;min-width:36px}#aio-options .aio-row:has(.nx-help-wrap){flex-wrap:wrap}#aio-options .nx-help-wrap:has(.nx-help-text:not([hidden])){flex-basis:100%}';
+        (document.head||document.documentElement).append(css);
+        for(const desc of root.querySelectorAll('.aio-appearance-desc')){
+            const text=desc.textContent.trim(),card=desc.closest('.aio-appearance-card'),title=card?.querySelector('.aio-appearance-title');
+            if(!title)continue;
+            if(card.querySelector('#aio-nexus-peers'))continue;
+            nxCompactHelp(title,text);desc.remove();
+        }
+        for(const small of root.querySelectorAll('.aio-appearance-copy small')){
+            const parent=small.parentElement,description=small.textContent.trim();small.remove();nxCompactHelp(parent,description);
+        }
+        for(const [id,description] of [
+            ['aio-power','Automatically places PowerMills while moving.'],
+            ['aio-pause-players','Pause automatic placement near other players.'],
+            ['aio-server-lock','Prevents accidental server or mode changes. Unlock from the server list.'],
+            ['aio-live-servers-toggle','Show available servers with player counts.'],
+            ['aio-prefer-frankfurt','Select the busiest Frankfurt Sandbox server on startup only.']
+        ]){
+            const row=root.querySelector('#'+id)?.closest('label');if(row)nxCompactHelp(row,description);
+        }
+        const note=root.querySelector('.aio-appearance-note');
+        if(note){const card=note.previousElementSibling,title=card?.querySelector('.aio-appearance-title');if(title)title.title=note.textContent.trim();note.remove();}
     }
     function initialize() {
         if(!cfg.nexusDefaultOffered){
@@ -5958,8 +6052,7 @@ function nxMobileInit(){
     html.nx-mobile #hat-menu#hat-menu#hat-menu #aio-hat-transparent {min-height:44px!important;height:auto!important;touch-action:manipulation;}
     html.nx-mobile #aio-native-hat-hover {display:none!important;}
     html.nx-mobile #aio-live-servers {max-width:calc(var(--nx-vw) - 16px)!important;max-height:calc(var(--nx-vh) - 24px)!important;overflow:auto!important;overscroll-behavior:contain;touch-action:pan-y;}
-    html.nx-mobile:not(.nx-mobile-servers-open) #aio-live-servers {display:none!important;}
-    html.nx-mobile.nx-mobile-servers-open #aio-live-servers:not([hidden]) {left:calc(var(--nx-vx) + var(--nx-vw)/2)!important;top:calc(var(--nx-vy) + 8px)!important;transform:translateX(-50%);z-index:2147483639!important;}
+    html.nx-mobile #aio-live-servers:not([hidden]) {z-index:2147483641!important;}
     html.nx-mobile #aio-live-servers .aio-server-rows {max-height:calc(var(--nx-vh) - 110px)!important;touch-action:pan-y;overscroll-behavior:contain;}
     html.nx-mobile #aio-live-servers .aio-server-row {min-height:44px;}
     html.nx-mobile #homepage :is(#nickname,#server-select) {font-size:16px!important;max-width:100%;}
@@ -6032,7 +6125,7 @@ function nxMobileInit(){
         document.body.append(dock);
     }
     function setExpanded(value){expanded=value;actionsBox.hidden=!expanded;buttons.get('toggle').setAttribute('aria-expanded',String(expanded));if(!expanded)cancelHold();position();}
-    function toggleServers(){servers=!servers;root.classList.toggle('nx-mobile-servers-open',servers);refresh();}
+    function toggleServers(){nxServerTogglePanel();refresh();}
     function act(id){
         if(id==='toggle'){setExpanded(!expanded);return;}
         if(id==='settings'){setExpanded(false);toggleSettings();}
@@ -6067,7 +6160,7 @@ function nxMobileInit(){
         for(const id of ['menu','mill','heal','hold1','hold2'])buttons.get(id).hidden=!alive;
         for(const id of ['mill','heal','hold1','hold2'])buttons.get(id).disabled=!alive||home||blocked();
         buttons.get('servers').hidden=!home||!cfg.liveServers;
-        buttons.get('servers').setAttribute('aria-pressed',String(servers));
+        buttons.get('servers').setAttribute('aria-pressed',String(serverListPanel?.hidden===false));
         buttons.get('mill').setAttribute('aria-pressed',String(!!cfg.autoPowerMill));
         if(hold&&(!alive||blocked()||(hold.started&&!holdOneDown)))cancelHold();
         position();
@@ -6307,7 +6400,7 @@ function nxMobileInit(){
     function nxPadMenuNodes(root){
         const nodes=[...root.querySelectorAll(nxPadMenuSelector)];
         if(root.id==='homepage'){
-            for(const e of document.querySelectorAll('#top-wrap-left button,#top-wrap-left [role=button],#top-wrap-left [onclick],#top-wrap-left .settings-button,#aio-server-lock-home'))if(!nodes.includes(e))nodes.push(e);
+            for(const e of document.querySelectorAll('#top-wrap-left button,#top-wrap-left [role=button],#top-wrap-left [onclick],#top-wrap-left .settings-button,#aio-server-lock-home,#nx-server-toggle,#aio-live-servers button'))if(!nodes.includes(e))nodes.push(e);
         }
         const usable=nodes.filter(e=>!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&e.getAttribute('tabindex')!=='-1'&&!e.closest('[hidden],.aio-slate-hidden,[data-aio-retired-hat]')&&visible(e)&&getComputedStyle(e).pointerEvents!=='none');
         const set=new Set(usable);
@@ -6548,7 +6641,7 @@ function nxMobileInit(){
         const inputs={};
         const row=(parent,label,input)=>{const r=document.createElement('label');r.className='aio-row';r.append(document.createTextNode(label),input);parent.append(r);};
         const toggle=(parent,k,label)=>{const e=document.createElement('input');e.type='checkbox';e.checked=!!nxPadConfig()[k];e.onchange=()=>{nxPadCancelLearn();nxPadSet(k,e.checked);};inputs[k]=e;row(parent,label,e);};
-        section.append(title,status);toggle(section,'enabled','Enable gamepad');toggle(section,'buttonHud','Show pressed buttons on screen');section.append(info,live);
+        section.append(title,status);toggle(section,'enabled','Enable gamepad');toggle(section,'buttonHud','Show pressed buttons on screen');nxCompactHelp(title,info.textContent);section.append(live);
         const names=['primary','secondary','attack','heal','spike','trap','mill','auto','build','settings','menu','shop','hold1','hold2','up','down','left','right'];
         const map=document.createElement('div');map.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:6px;max-width:100%;';
         for(const k of names){
