@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.86
+// @version      3.9.87
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -5875,8 +5875,8 @@ function nxMobileInit(){
 
 
     // Gamepad support: local input only; no new relay data or credentials.
-    const nxPadDefaults={enabled:true,buttonHud:true,custom:false,localAimSync:true,visualOffset:0,dead:.24,mx:0,my:1,ax:2,ay:3,moveY:false,aimY:false,primary:0,secondary:1,heal:2,build:3,spike:4,trap:5,hold1:-1,hold2:-1,mappingRevision:2,mill:6,attack:7,settings:8,menu:9,auto:11,up:12,down:13,left:14,right:15,slot:3};
-    const nxPadActions={primary:'Primary / confirm',secondary:'Secondary / back',heal:'Heal',build:'Select build slot',spike:'Select Spike',trap:'Select Trap',hold1:'Hold 1',hold2:'Hold 2',mill:'Auto PowerMill',attack:'Attack (hold)',settings:'Settings',menu:'Main menu',auto:'Auto attack',up:'D-pad up',down:'D-pad down',left:'D-pad left',right:'D-pad right'};
+    const nxPadDefaults={enabled:true,buttonHud:true,custom:false,localAimSync:true,visualOffset:0,dead:.24,mx:0,my:1,ax:2,ay:3,moveY:false,aimY:false,primary:0,secondary:1,heal:2,build:3,spike:4,trap:5,hold1:-1,hold2:-1,mappingRevision:2,mill:6,attack:7,settings:8,menu:9,shop:10,auto:11,up:12,down:13,left:14,right:15,slot:3};
+    const nxPadActions={primary:'Primary / confirm',secondary:'Secondary / back',heal:'Heal',build:'Select build slot',spike:'Select Spike',trap:'Select Trap',hold1:'Hold 1',hold2:'Hold 2',mill:'Auto PowerMill',attack:'Attack (hold)',settings:'Settings',menu:'Main menu',shop:'Hat Shop',auto:'Auto attack',up:'D-pad up',down:'D-pad down',left:'D-pad left',right:'D-pad right'};
     let nxPadVisualStats={draws:0,lastAt:0,lastNative:0,lastApplied:0,swing:0,kind:''},nxPadLastAttackAt=-Infinity;
     let nxPadState=null,nxPadUIAt=0,nxPadDevice='',nxPadRaw='',nxPadStatus='Press a controller button to detect it.',nxPadLearn=null,nxPadLife=-1;
     const nxPadNames=['A','B','X','Y','LB','RB','LT','RT','Select / Back','Start','L3','R3','D-pad ↑','D-pad ↓','D-pad ←','D-pad →','Home'];
@@ -5920,6 +5920,7 @@ function nxMobileInit(){
     }
     function nxPadMigrate(saved){
         const c=Object.assign({},nxPadDefaults,saved||{});
+        if(saved&&saved.shop===undefined&&Object.keys(nxPadActions).some(k=>k!=='shop'&&saved[k]===10))c.shop=-1;
         if(saved?.mappingRevision!==2){
             for(const k of Object.keys(nxPadActions))if(k!=='spike'&&k!=='trap'&&(c[k]===4||c[k]===5))c[k]=-1;
             c.spike=4;c.trap=5;c.mappingRevision=2;
@@ -6032,7 +6033,7 @@ function nxMobileInit(){
         nxPadLastAttackAt=-Infinity;
         if(s.moveOwned){nxPadSend(s.socket,15);s.moveOwned=0;}
         s.lastAim=null;s.visualAim=null;s.nativeAimAt=0;s.nativeAimPoint=null;s.rect=null;s.aimSentAt=0;s.attackWaitRelease=false;s.armed=false;s.gameArmed=false;
-        if(forget){s.prev={};s.rawButtons=[];nxPadHideHud();}
+        if(forget){s.prev={};s.rawButtons=[];nxPadHideHud();nxPadClearNav();}
     }
     function nxPadSet(k,value){
         nxPadStop(nxPadState);
@@ -6046,18 +6047,125 @@ function nxMobileInit(){
         }
         return result;
     }
-    function nxPadMenu(root,buttons,edge){
-        if(!root||!(edge('up')||edge('left')||edge('down')||edge('right')||edge('primary')))return;
-        const nodes=[...root.querySelectorAll('button,a[href],input[type=checkbox],input[type=radio],[role=button],select,input[type=range]')].filter(e=>!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&visible(e)&&!e.closest('[hidden],.aio-slate-hidden'));
-        if(!nodes.length)return;
-        const a=document.activeElement;let index=nodes.indexOf(a);
-        if(edge('up')||edge('left')||edge('down')||edge('right')){
-            const step=edge('up')||edge('left')?-1:1;
-            index=index<0?(step>0?0:nodes.length-1):(index+step+nodes.length)%nodes.length;
-            nodes[index].focus({preventScroll:true});nodes[index].scrollIntoView({block:'nearest',inline:'nearest'});
-        }else if(edge('primary')&&index>=0){
-            if(!a.matches('select,input[type=range]'))a.click();
+    // Menu navigation tracks the actual native DOM node, not document focus.
+    // Custom div buttons are common in the home screen and hat store.
+    const nxPadMenuSelector='button,a[href],input:not([type=hidden]),textarea,[role=button],[role=tab],[tabindex],select,.hat_action_button,.game-mode,#play,#nickname,#server-select,#ffa-mode,#sandbox-mode,#event-mode,#battleroyale-mode,.green-button,.red-button,.orange-button,.dark-blue-button,.dark-blue-button-2,.dark-blue-button-3,.menu-button,.nav-button,.pop-close,.close-button,[onclick],[onmouseup]';
+    let nxPadNavRoot=null,nxPadNavNode=null,nxPadNavDirection='',nxPadNavNext=0;
+    function nxPadClearNav(){
+        if(nxPadNavNode)nxPadNavNode.classList.remove('nx-pad-selected');
+        nxPadNavRoot=null;nxPadNavNode=null;nxPadNavDirection='';nxPadNavNext=0;
+    }
+    function nxPadMenuNodes(root){
+        const nodes=[...root.querySelectorAll(nxPadMenuSelector)];
+        if(root.id==='homepage'){
+            for(const e of document.querySelectorAll('#top-wrap-left button,#top-wrap-left [role=button],#top-wrap-left [onclick],#top-wrap-left .settings-button,#aio-server-lock-home'))if(!nodes.includes(e))nodes.push(e);
         }
+        const usable=nodes.filter(e=>!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&e.getAttribute('tabindex')!=='-1'&&!e.closest('[hidden],.aio-slate-hidden,[data-aio-retired-hat]')&&visible(e)&&getComputedStyle(e).pointerEvents!=='none');
+        const set=new Set(usable);
+        return usable.filter(e=>{
+            for(let a=e.parentElement;a&&a!==root;a=a.parentElement)if(set.has(a))return false;
+            return true;
+        });
+    }
+    function nxPadSpatialIndex(rects,index,direction){
+        if(!rects.length)return -1;
+        if(index<0||index>=rects.length)return 0;
+        const r=rects[index],x=r.x,y=r.y,vertical=direction==='up'||direction==='down',sign=direction==='up'||direction==='left'?-1:1;
+        let best=-1,score=Infinity,wrap=-1,wrapScore=Infinity;
+        for(let i=0;i<rects.length;i++){
+            if(i===index)continue;
+            const q=rects[i],dx=q.x-x,dy=q.y-y,along=(vertical?dy:dx)*sign,cross=Math.abs(vertical?dx:dy);
+            if(along>3){
+                const cost=along+cross*2.7+(cross>along*1.6?cross:0);
+                if(cost<score){score=cost;best=i;}
+            }
+            const cost=along+cross*4;
+            if(cost<wrapScore){wrapScore=cost;wrap=i;}
+        }
+        return best>=0?best:wrap>=0?wrap:index;
+    }
+    function nxPadHighlight(root,node){
+        if(nxPadNavNode&&nxPadNavNode!==node)nxPadNavNode.classList.remove('nx-pad-selected');
+        nxPadNavRoot=root;nxPadNavNode=node;
+        if(node){node.classList.add('nx-pad-selected');node.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});}
+    }
+    function nxPadMenuDirection(b,mx,my,now){
+        let dir=b.up?'up':b.down?'down':b.left?'left':b.right?'right':'';
+        if(!dir&&Math.max(Math.abs(mx),Math.abs(my))>=.55)dir=Math.abs(mx)>Math.abs(my)?(mx<0?'left':'right'):(my<0?'up':'down');
+        if(!dir){nxPadNavDirection='';nxPadNavNext=0;return '';}
+        if(dir!==nxPadNavDirection){nxPadNavDirection=dir;nxPadNavNext=now+350;return dir;}
+        if(now>=nxPadNavNext){nxPadNavNext=now+140;return dir;}
+        return '';
+    }
+    function nxPadActivate(node){
+        if(!node||!node.isConnected||!visible(node)||node.disabled)return;
+        if(node.matches('input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]),textarea')){
+            node.focus();return;
+        }
+        if(node.matches('select')){
+            const opts=[...node.options].filter(o=>!o.disabled);
+            if(opts.length){let i=opts.findIndex(o=>o.value===node.value);node.value=opts[(i+1)%opts.length].value;preferredManual=true;node.dispatchEvent(new Event('change',{bubbles:true}));}
+            return;
+        }
+        if(node.closest('#hat-menu')&&node.matches('.hat_action_button')){
+            const row=node.closest('.menu-item'),session=ws&&hatSessions.get(ws),now=performance.now();
+            if(session){session.manualUntil=Math.max(session.manualUntil,now+1800);session.manualHat={name:row?.querySelector('.header')?.textContent.trim(),at:now};}
+            // Native hat actions have historically used mouseup. Send one
+            // activation only, not mouseup and click together.
+            if(typeof node.onmouseup==='function'||typeof node.onclick!=='function'){
+                node.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}));return;
+            }
+        }
+        if(node.matches('#play,#server-select,#ffa-mode,#sandbox-mode,#battleroyale-mode,#event-mode,#aio-server-lock-home'))preferredManual=true;
+        if(typeof node.onmouseup==='function'&&typeof node.onclick!=='function')node.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}));
+        else node.click();
+    }
+    function nxPadMenu(root,buttons,edge,mx,my,now){
+        if(!root)return;
+        const direction=nxPadMenuDirection(buttons,mx,my,now),confirm=edge('primary'),fresh=nxPadNavRoot!==root||!nxPadNavNode?.isConnected||!visible(nxPadNavNode);
+        if(!direction&&!confirm&&!fresh)return;
+        const nodes=nxPadMenuNodes(root);if(!nodes.length){nxPadClearNav();return;}
+        let index=nodes.indexOf(nxPadNavNode);
+        if(fresh||index<0){
+            const play=root.id==='homepage'?get('play'):null;
+            index=play&&nodes.includes(play)?nodes.indexOf(play):0;
+            nxPadHighlight(root,nodes[index]);
+        }
+        if(direction){
+            if(editing())document.activeElement?.blur();
+            const rects=nodes.map(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};});
+            nxPadHighlight(root,nodes[nxPadSpatialIndex(rects,index,direction)]);
+        }else if(confirm)nxPadActivate(nodes[index]);
+    }
+    function nxPadShopKey(){
+        // The current public game's default Hat Store shortcut is T.
+        // Respect a stored native binding when it is available.
+        try{const keys=JSON.parse(localStorage.getItem('keybinds')||'null'),code=keys?.[18];if(typeof code==='string'&&/^(Key[A-Z]|Digit[0-9]|F[1-9][0-2]?)$/.test(code)&&!Object.keys(bindings).some(k=>cfg[k]===code))return code;}catch{}
+        return Object.keys(bindings).some(k=>cfg[k]==='KeyT')?null:'KeyT';
+    }
+    function nxPadToggleShop(){
+        const shop=get('hat-menu');
+        if(!shop||!alive||document.hidden||visible(get('pop-ui'))||visible(get('homepage'))||visible(get('clan-menu'))||automationBlocked())return false;
+        const was=visible(shop);
+        if(!was){stop();cancelMill();}
+        const code=nxPadShopKey();
+        if(code){
+            const key=code.startsWith('Key')?code.slice(3).toLowerCase():code.startsWith('Digit')?code.slice(5):code;
+            for(const type of ['keydown','keyup'])window.dispatchEvent(new KeyboardEvent(type,{code,key,bubbles:true,cancelable:true}));
+        }
+        if(visible(shop)===was){
+            // UI-only fallback if the browser ignores synthetic keyboard input.
+            // Preserve the actual shop rows and their native action handlers.
+            shop.style.display=was?'none':'flex';
+            if(!was)shop.style.pointerEvents='auto';
+        }
+        nxPadClearNav();if(!was)setupHatShop();return visible(shop)!==was;
+    }
+    function nxPadNavStyle(){
+        if(get('nx-pad-nav-style')||!document.documentElement)return;
+        const el=document.createElement('style');el.id='nx-pad-nav-style';
+        el.textContent='.nx-pad-selected{outline:3px solid #ffc16f!important;outline-offset:2px!important;box-shadow:0 0 0 2px #202b33!important;}';
+        (document.head||document.documentElement).append(el);
     }
     // Select the native item category, including upgrades chosen by the game.
     // 4 = Spike, 7 = Trap/Boost slot. No attack packet is sent by LB/RB.
@@ -6096,13 +6204,13 @@ function nxMobileInit(){
         const section=document.createElement('section');section.dataset.aioGroup='Gamepad';section.id='nx-gamepad-panel';
         const title=document.createElement('h3');title.className='aio-skin-heading';title.textContent='Gamepad';
         const status=document.createElement('p');status.id='nx-gamepad-status';status.className='aio-hat-selected';
-        const info=document.createElement('p');info.textContent='Left stick: Move • Right stick: Aim. LB selects Spike, RB selects Trap, RT places the selected item. Tap a button beside an action, then press the desired button on your controller. If already assigned, the two bindings swap. Tap the same row again to cancel.';
+        const info=document.createElement('p');info.textContent='Left stick: Move / navigate • Right stick: Aim. In menus, D-pad or left stick moves the highlighted selection, A confirms, B goes back. L3 opens Hat Shop. LB selects Spike, RB selects Trap, RT places the selected item. Tap a button beside an action, then press the desired button on your controller. If already assigned, the two bindings swap. Tap the same row again to cancel.';
         const live=document.createElement('p');live.id='nx-gamepad-pressed';live.style.cssText='font-size:13px;font-weight:600;overflow-wrap:anywhere;';live.textContent='Pressed: none';
         const inputs={};
         const row=(parent,label,input)=>{const r=document.createElement('label');r.className='aio-row';r.append(document.createTextNode(label),input);parent.append(r);};
         const toggle=(parent,k,label)=>{const e=document.createElement('input');e.type='checkbox';e.checked=!!nxPadConfig()[k];e.onchange=()=>{nxPadCancelLearn();nxPadSet(k,e.checked);};inputs[k]=e;row(parent,label,e);};
         section.append(title,status);toggle(section,'enabled','Enable gamepad');toggle(section,'buttonHud','Show pressed buttons on screen');section.append(info,live);
-        const names=['primary','secondary','attack','heal','spike','trap','mill','auto','build','settings','menu','hold1','hold2','up','down','left','right'];
+        const names=['primary','secondary','attack','heal','spike','trap','mill','auto','build','settings','menu','shop','hold1','hold2','up','down','left','right'];
         const map=document.createElement('div');map.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:6px;max-width:100%;';
         for(const k of names){
             const r=document.createElement('div');r.className='aio-row';r.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:44px;padding:4px 6px;border:1px solid #62717b;border-radius:6px;box-sizing:border-box;';
@@ -6211,16 +6319,24 @@ function nxMobileInit(){
         if(!active){
             nxPadNotice(s,p,c,false);nxPadHideHud();
             const was=s.armed;nxPadStop(s,false);s.armed=was;
-            if(dialog){if(edge('secondary')&&typeof dialog.close==='function')dialog.close();else nxPadMenu(dialog,b,edge);}
-            else if(settings){if(edge('settings')||edge('secondary')){capture=null;toggleSettings();}else nxPadMenu(get('pop-settings'),b,edge);}
-            else if(!editing()&&!visible(get('pop-progress-loss'))&&!visible(get('hat-menu'))&&!visible(get('clan-menu'))&&!visible(get('pop-ui'))){
-                if(edge('settings'))toggleSettings();else if(edge('menu')&&alive)toggleMenu();else if(visible(get('homepage')))nxPadMenu(get('homepage'),b,edge);
-            }else if(visible(get('hat-menu'))&&!editing())nxPadMenu(get('hat-menu'),b,edge);
+            nxPadNavStyle();
+            if(editing()&&edge('secondary')){document.activeElement?.blur();}
+            else if(dialog){if(edge('secondary')&&typeof dialog.close==='function'){dialog.close();nxPadClearNav();}else nxPadMenu(dialog,b,edge,mx,my,now);}
+            else if(settings){if(edge('settings')||edge('secondary')){capture=null;toggleSettings();nxPadClearNav();}else nxPadMenu(get('pop-settings'),b,edge,mx,my,now);}
+            else if(visible(get('hat-menu'))){if(edge('shop')||edge('secondary'))nxPadToggleShop();else nxPadMenu(get('hat-menu'),b,edge,mx,my,now);}
+            else if(visible(get('clan-menu')))nxPadMenu(get('clan-menu'),b,edge,mx,my,now);
+            else if(visible(get('pop-ui')))nxPadMenu(get('pop-ui'),b,edge,mx,my,now);
+            else if(!visible(get('pop-progress-loss'))){
+                if(edge('settings'))toggleSettings();
+                else if((edge('menu')||edge('secondary'))&&alive&&opened)toggleMenu();
+                else if(visible(get('homepage')))nxPadMenu(get('homepage'),b,edge,mx,my,now);
+            }
             s.prev=b;nxPadUpdateUI();return;
         }
         if(!s.gameArmed){nxPadNotice(s,p,c,false);s.prev=b;if(!neutral){nxPadStatus='Connected — release controls to resume.';nxPadUpdateUI();return;}s.gameArmed=true;}
+        if(nxPadNavRoot)nxPadClearNav();
         nxPadNotice(s,p,c,true);
-        if(edge('settings')||edge('menu')){nxPadStop(s,false);s.prev=b;if(edge('settings'))toggleSettings();else toggleMenu();nxPadUpdateUI();return;}
+        if(edge('settings')||edge('menu')||edge('shop')){nxPadStop(s,false);s.prev=b;if(edge('settings'))toggleSettings();else if(edge('shop'))nxPadToggleShop();else toggleMenu();nxPadUpdateUI();return;}
         const mask=nxPadMask(mx,my,b.up,b.down,b.left,b.right);
         if(mask&&(!s.moveOwned||mask!==s.moveOwned||movement!==mask&&now-(s.moveAt||0)>100)){
             if(nxPadSend(ws,6,mask)){s.moveOwned=mask;s.moveAt=now;}
@@ -6320,7 +6436,7 @@ function nxMobileInit(){
         window.addEventListener('pointermove',manualAim,{capture:true,passive:true});
         window.addEventListener('mousemove',manualAim,{capture:true,passive:true});
         window.addEventListener('touchmove',manualAim,{capture:true,passive:true});
-        driver.resume();
+        nxPadNavStyle();driver.resume();
     }
 
     nxPadInit();
