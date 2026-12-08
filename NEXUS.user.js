@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.76
+// @version      3.9.77
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -2404,6 +2404,23 @@
         return null;
     }
     function nxNativeOriginal(id){return nxNativeHatAssets.get(id)?.raw||null;}
+    // Stored community PNGs face left in the editor. The reported game
+    // orientation needs a half-turn relative to that preview. Correct only
+    // the world draw, leaving shared IDs, editor and bundled hats intact.
+    function nxCommunityWorldTurn(args,sourceW,sourceH){
+        const d=args.length===8?args.slice(4):args;
+        if(d.length!==4||!d.every(Number.isFinite))return null;
+        const [x,y,w,h]=d;
+        let mapped=args,cx=x+w/2,cy=y+h/2;
+        if(args.length===8){
+            const [sx,sy,sw,sh]=args;
+            if(!sw||!sh||!sourceW||!sourceH)return null;
+            cx=x+(sourceW/2-sx)*w/sw;
+            cy=y+(sourceH/2-sy)*h/sh;
+            mapped=[sourceW-sx-sw,sourceH-sy-sh,sw,sh,2*cx-x-w,2*cy-y-h,w,h];
+        }
+        return {args:mapped,turn:{cx,cy}};
+    }
     function nxHatDraw(ctx,img,args){
         const id=nxHatAssetId(img);
         if(id===null||id===14)return null;
@@ -2425,6 +2442,10 @@
         if(!image?.complete||!image.naturalWidth||!w||!h)return null;
         const mapped=args.length===2?[...args,w,h]:args.length===4?args:args.length===8?[args[0]*image.naturalWidth/w,args[1]*image.naturalHeight/h,args[2]*image.naturalWidth/w,args[3]*image.naturalHeight/h,...args.slice(4)]:null;
         if(mapped&&!shop&&id===5&&skinId==='spike-rhino-beetle')return {image,args:nxFitHappyFace(mapped,image.naturalWidth,image.naturalHeight)};
+        if(mapped&&!shop&&nxCommunityId(skinId)){
+            const turned=nxCommunityWorldTurn(mapped,image.naturalWidth,image.naturalHeight);
+            if(turned)return {image,...turned};
+        }
         return mapped?{image,args:mapped}:null;
     }
     // Keep the Happy Face sprite closer to the native hat footprint to
@@ -2624,6 +2645,10 @@
             const sx=image.naturalWidth/w,sy=image.naturalHeight/h;
             mapped=[args[0]*sx,args[1]*sy,args[2]*sx,args[3]*sy,...args.slice(4)];
         }else return null;
+        if(!shopCanvas&&nxCommunityId(skinId)){
+            const turned=nxCommunityWorldTurn(mapped,image.naturalWidth,image.naturalHeight);
+            if(turned)return {image,...turned};
+        }
         return {image,args:mapped};
     }
 
@@ -2884,7 +2909,7 @@
             }
             const p=preview.getContext('2d');p.clearRect(0,0,176,176);
             // Approximate avatar only. The entire preview rotates, but the
-            // exported 128px texture stays in the game's left-facing frame.
+            // exported 128px texture stays in the editor's left-facing frame.
             p.fillStyle='#77905a';p.fillRect(0,0,176,176);
             p.save();p.translate(88,88);p.rotate(Number(previewAngle.value)*Math.PI/180);
             p.strokeStyle='#303638';p.lineWidth=3;p.fillStyle='#8baec8';
@@ -3439,7 +3464,18 @@
                 }
             }
             const cosmetic=winterHatDraw(this,img,args)||nxHatDraw(this,img,args);
-            if(cosmetic){hatSkinDraws++;return orig.drawImage.call(this,cosmetic.image,...cosmetic.args);}
+            if(cosmetic){
+                hatSkinDraws++;
+                if(cosmetic.turn){
+                    const {cx,cy}=cosmetic.turn;
+                    this.save();
+                    try{
+                        this.translate(cx,cy);this.rotate(Math.PI);this.translate(-cx,-cy);
+                        return orig.drawImage.call(this,cosmetic.image,...cosmetic.args);
+                    }finally{this.restore();}
+                }
+                return orig.drawImage.call(this,cosmetic.image,...cosmetic.args);
+            }
             markSprite(this);
             // Capture the real wood icon bounds even when the Slate theme is off.
             if(alive&&this.canvas?.id==='game-canvas'&&img){
@@ -3515,7 +3551,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.76',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.77',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
