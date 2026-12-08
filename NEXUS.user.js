@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.89
+// @version      3.9.90
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -6143,7 +6143,7 @@ function nxMobileInit(){
     // Gamepad shop is a direct local UI action, never a keyboard shortcut.
     let nxPadShopOwned=false,nxPadShopObserver=null,nxPadShopUntil=0;
     function nxPadShopHeld(){
-        if(nxPadShopOwned||performance.now()<nxPadShopUntil)return true;
+        if((nxPadShopOwned&&visible(get('hat-menu')))||performance.now()<nxPadShopUntil)return true;
         const s=nxPadState,c=nxPadConfig();
         if(!c.enabled||!s||c.shop<0||document.hidden)return false;
         try{const b=navigator.getGamepads()?.[s.index]?.buttons[c.shop];return !!b&&(b.pressed||b.value>=.55);}catch{return false;}
@@ -6167,7 +6167,7 @@ function nxMobileInit(){
             // just before the Gamepad API reported the button press.
             nxPadDismissHomeForShop();
             stop();cancelMill();
-            shop.style.display='flex';shop.style.pointerEvents='auto';
+            shop.hidden=false;shop.style.display='flex';shop.style.pointerEvents='auto';
             setupHatShop();
             nxPadShopOwned=visible(shop);
             const home=get('homepage');
@@ -6303,6 +6303,18 @@ function nxMobileInit(){
         if(!Number.isFinite(delta)||delta>=(sync?Math.PI/90:Math.PI/360))return true;
         return !sync&&Math.abs(v.magnitude-(s.nativeAimMagnitude??0))>.02;
     }
+    function nxPadOverlayAction(edge){
+        return edge('shop')?'shop':edge('settings')?'settings':edge('menu')?'menu':null;
+    }
+    function nxPadOpenOverlay(s,b,action){
+        nxPadStop(s,false);s.prev=b;
+        // Resolve once before consuming the button sample; never query a
+        // live edge again after updating s.prev.
+        if(action==='shop')return nxPadToggleShop();
+        if(action==='settings'){toggleSettings();return true;}
+        if(action==='menu'){toggleMenu();return true;}
+        return false;
+    }
     function nxPadPoll(){
         const c=nxPadConfig(),now=performance.now();
         if(!nxPadForeground(document.hidden,nxPadTouchCached(now),document.hasFocus())||!c.enabled){nxPadStop(nxPadState);nxPadStatus=c.enabled?'Gamepad paused.':'Gamepad disabled.';nxPadUpdateUI();return;}
@@ -6335,7 +6347,8 @@ function nxMobileInit(){
         const [ax,ay]=nxPadVector(p.axes[c.ax],(c.aimY?-1:1)*(p.axes[c.ay]??0),c.dead);
         const b=nxPadButtons(p,c),neutral=!mx&&!my&&!ax&&!ay&&!nxPadActionKeys.some(k=>b[k]);
         if(!s.armed){nxPadNotice(s,p,c,false);if(!neutral){s.prev=b;nxPadStatus='Connected — release controls to activate.';nxPadUpdateUI();return;}s.armed=true;s.prev=b;}
-        const edge=k=>b[k]&&!s.prev[k];
+        // Snapshot the previous sample before any handler mutates s.prev.
+        const previous=s.prev,edge=k=>b[k]&&!previous[k];
         const dialog=document.querySelector('dialog[open]');
         const settings=visible(get('pop-settings'))&&visible(get('pop-ui'));
         const overlay=dialog||settings||visible(get('hat-menu'))||visible(get('clan-menu'))||visible(get('pop-ui'))||visible(get('homepage'))||blocked();
@@ -6362,7 +6375,8 @@ function nxMobileInit(){
         if(!s.gameArmed){nxPadNotice(s,p,c,false);s.prev=b;if(!neutral){nxPadStatus='Connected — release controls to resume.';nxPadUpdateUI();return;}s.gameArmed=true;}
         if(nxPadNavRoot)nxPadClearNav();
         nxPadNotice(s,p,c,true);
-        if(edge('settings')||edge('menu')||edge('shop')){nxPadStop(s,false);s.prev=b;if(edge('shop'))nxPadToggleShop();else if(edge('settings'))toggleSettings();else toggleMenu();nxPadUpdateUI();return;}
+        const overlayAction=nxPadOverlayAction(edge);
+        if(overlayAction){nxPadOpenOverlay(s,b,overlayAction);nxPadUpdateUI();return;}
         const mask=nxPadMask(mx,my,b.up,b.down,b.left,b.right);
         if(mask&&(!s.moveOwned||mask!==s.moveOwned||movement!==mask&&now-(s.moveAt||0)>100)){
             if(nxPadSend(ws,6,mask)){s.moveOwned=mask;s.moveAt=now;}
