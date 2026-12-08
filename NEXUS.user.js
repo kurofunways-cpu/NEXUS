@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.80
+// @version      3.9.81
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -4523,8 +4523,8 @@
         const rotate=proto.rotate,modified=new WeakMap(),localTracks=new WeakMap();
         proto.rotate=function(angle){
             if(this.canvas?.id!=='game-canvas'||!Number.isFinite(angle))return rotate.call(this,angle);
-            const prior=modified.get(this);
-            if(!holdSpinActive&&!prior)return rotate.call(this,angle);
+            const prior=modified.get(this),padAim=nxPadVisualAim();
+            if(!holdSpinActive&&!padAim&&!prior)return rotate.call(this,angle);
             const matrix=this.getTransform();
             if(prior){
                 // Support renderers that undo a rotation explicitly instead of
@@ -4538,14 +4538,15 @@
                 }
                 modified.delete(this);
             }
-            if(!holdSpinActive||!alive||!ownPosition||document.hidden)return rotate.call(this,angle);
+            if((!holdSpinActive&&!padAim)||!alive||!ownPosition||document.hidden)return rotate.call(this,angle);
+            const started=holdSpinActive?holdSpinStarted:padAim.started;
             const scale=Math.hypot(matrix.a,matrix.b),now=performance.now();
             if(scale<0.05||now-lastPlayerTick>1000||
                 Math.abs(matrix.b)>scale*0.001||Math.abs(matrix.c)>scale*0.001||
                 matrix.a<=0||matrix.d<=0)return rotate.call(this,angle);
             const x=(matrix.e-this.canvas.width/2)/scale,y=(matrix.f-this.canvas.height/2)/scale;
             const centerDistance=Math.hypot(x,y),previous=localTracks.get(this);
-            const recent=previous&&previous.started===holdSpinStarted&&now-previous.at<=500;
+            const recent=previous&&previous.started===started&&now-previous.at<=500;
             const step=recent?Math.hypot(x-previous.x,y-previous.y):Infinity;
             // Keep the identified local pivot across camera interpolation.
             const following=recent&&centerDistance<=110&&step<=72;
@@ -4553,9 +4554,9 @@
             const localDistance=following?Math.min(centerDistance,step):centerDistance;
             if(playerDirections.some(p=>Math.hypot(p.x-ownPosition.x-x,p.y-ownPosition.y-y)+12<localDistance))
                 return rotate.call(this,angle);
-            const mouse=holdSpinMouse?spinMouseAngle(holdSpinMouse):holdSpinBase;
+            const mouse=padAim?padAim.base:holdSpinMouse?spinMouseAngle(holdSpinMouse):holdSpinBase;
             let pivotMouse=mouse;
-            if(holdSpinMouse&&typeof this.canvas.getBoundingClientRect==='function'){
+            if(!padAim&&holdSpinMouse&&typeof this.canvas.getBoundingClientRect==='function'){
                 const r=this.canvas.getBoundingClientRect();
                 if(r.width>0&&r.height>0){
                     const px=r.left+matrix.e*r.width/this.canvas.width;
@@ -4567,7 +4568,7 @@
             const offsets=[spinAngleDiff(angle,mouse),spinAngleDiff(angle,pivotMouse)];
             // Native attacks can briefly render from the last transmitted
             // aim instead of the current pointer. Accept that direction too.
-            if(aim&&aim.length===2){
+            if(!padAim&&aim&&aim.length===2){
                 const nativeAim=(aim[0]|(aim[1]<<8))*spinTau/65535-Math.PI;
                 offsets.push(spinAngleDiff(angle,nativeAim));
             }
@@ -4581,8 +4582,8 @@
                 const sameLayer=offsets.some(v=>Math.abs(spinAngleDiff(v,previous.offset))<=1.05);
                 if(attacking||autoAttacking||sameLayer||error>0.35)offset=previous.offset;
             }else if(error>0.35)return rotate.call(this,angle);
-            localTracks.set(this,{x,y,at:now,offset,started:holdSpinStarted});
-            const applied=spinAngleDiff(spinVisualAngle(now)+offset,0);
+            localTracks.set(this,{x,y,at:now,offset,started});
+            const applied=spinAngleDiff((padAim?padAim.angle:spinVisualAngle(now))+offset,0);
             const result=rotate.call(this,applied);
             modified.set(this,{native:angle,applied,after:this.getTransform()});
             return result;
@@ -5818,7 +5819,7 @@ function nxMobileInit(){
 
 
     // Gamepad support: local input only; no new relay data or credentials.
-    const nxPadDefaults={enabled:true,custom:false,dead:.24,mx:0,my:1,ax:2,ay:3,moveY:false,aimY:false,primary:0,secondary:1,heal:2,build:3,hold1:4,hold2:5,mill:6,attack:7,settings:8,menu:9,auto:11,up:12,down:13,left:14,right:15,slot:3};
+    const nxPadDefaults={enabled:true,custom:false,localAimFallback:false,dead:.24,mx:0,my:1,ax:2,ay:3,moveY:false,aimY:false,primary:0,secondary:1,heal:2,build:3,hold1:4,hold2:5,mill:6,attack:7,settings:8,menu:9,auto:11,up:12,down:13,left:14,right:15,slot:3};
     const nxPadActions={primary:'Primary / confirm',secondary:'Secondary / back',heal:'Heal',build:'Build slot',hold1:'Hold 1',hold2:'Hold 2',mill:'Auto PowerMill',attack:'Attack (hold)',settings:'Settings',menu:'Main menu',auto:'Auto attack',up:'D-pad up',down:'D-pad down',left:'D-pad left',right:'D-pad right'};
     let nxPadState=null,nxPadUIAt=0,nxPadDevice='',nxPadRaw='',nxPadStatus='Press a controller button to detect it.',nxPadLearn=null,nxPadLastPoll=0,nxPadPaused=false,nxPadLife=-1;
     function nxPadConfig(){
@@ -5840,6 +5841,33 @@ function nxMobileInit(){
         const l=left||(mag>0&&x< -threshold),r=right||(mag>0&&x>threshold);
         return (u&&!d?1:0)|(d&&!u?2:0)|(l&&!r?4:0)|(r&&!l?8:0);
     }
+    // The local game renderer follows input coordinates, not only network aim.
+    // Use viewport coordinates and a virtual point inside the actual canvas.
+    function nxPadAimPoint(rect,angle,magnitude=1){
+        if(!rect||!(rect.width>0&&rect.height>0)||!Number.isFinite(angle))return null;
+        const radius=Math.min(rect.width,rect.height)*(.18+.21*Math.max(0,Math.min(1,magnitude)));
+        return {x:rect.left+rect.width/2+Math.cos(angle)*radius,y:rect.top+rect.height/2+Math.sin(angle)*radius};
+    }
+    function nxPadNativeAim(s,angle,magnitude){
+        const canvas=get('game-canvas');
+        if(!canvas||!canvas.isConnected||typeof MouseEvent!=='function')return false;
+        const r=canvas.getBoundingClientRect(),point=nxPadAimPoint(r,angle,magnitude);
+        if(!point)return false;
+        const previous=s.nativeAimPoint;
+        const options={bubbles:true,cancelable:true,composed:true,view:window,clientX:point.x,clientY:point.y,button:0,buttons:0,movementX:previous?point.x-previous.x:0,movementY:previous?point.y-previous.y:0};
+        // No synthetic clicks or attacks. The existing gamepad attack path
+        // remains responsible for pressing and releasing attack.
+        if(typeof PointerEvent==='function'){
+            try{canvas.dispatchEvent(new PointerEvent('pointermove',{...options,pointerId:1,pointerType:'mouse',isPrimary:true}));}catch{}
+        }
+        try{canvas.dispatchEvent(new MouseEvent('mousemove',options));}catch{return false;}
+        s.nativeAimPoint=point;return true;
+    }
+    function nxPadVisualAim(){
+        const s=nxPadState;
+        if(!s?.visualAim||!s.gameArmed||!s.armed||s.socket!==ws||!alive||document.hidden||holdSpinActive||blocked()||!cfg.nxGamepad?.localAimFallback)return null;
+        return s.visualAim;
+    }
     function nxPadSend(socket,...bytes){
         if(!socket||socket!==ws||!alive||socket.readyState!==1||(socket.bufferedAmount>=2048&&bytes[0]!==15&&bytes[0]!==18))return false;
         try{socket.send(new Uint8Array(bytes));return true;}catch{return false;}
@@ -5850,7 +5878,7 @@ function nxMobileInit(){
         s.holdOwned=null;s.holdStart=null;
         if(s.attackOwned){nxPadSend(s.socket,18);s.attackOwned=false;}
         if(s.moveOwned){nxPadSend(s.socket,15);s.moveOwned=0;}
-        s.lastAim=null;s.armed=false;s.gameArmed=false;
+        s.lastAim=null;s.visualAim=null;s.nativeAimAt=0;s.nativeAimPoint=null;s.armed=false;s.gameArmed=false;
         if(forget)s.prev={};
     }
     function nxPadSet(k,value){
@@ -5907,7 +5935,7 @@ function nxMobileInit(){
         section.append(title,status,raw,info);
         const row=(label,input)=>{const r=document.createElement('label');r.className='aio-row';r.append(document.createTextNode(label),input);section.append(r);};
         const inputs={};
-        for(const [k,label] of [['enabled','Enable gamepad'],['custom','Enable non-standard controller mapping'],['moveY','Invert movement Y'],['aimY','Invert aim Y']]){
+        for(const [k,label] of [['enabled','Enable gamepad'],['custom','Enable non-standard controller mapping'],['moveY','Invert movement Y'],['aimY','Invert aim Y'],['localAimFallback','Local aim rendering fallback (if native view does not turn)']]){
             const e=document.createElement('input');e.type='checkbox';e.checked=!!nxPadConfig()[k];e.onchange=()=>nxPadSet(k,e.checked);inputs[k]=e;row(label,e);
         }
         const dead=document.createElement('input');dead.type='range';dead.min='.10';dead.max='.65';dead.step='.01';dead.value=nxPadConfig().dead;dead.onchange=()=>nxPadSet('dead',Number(dead.value));inputs.dead=dead;row('Stick dead zone',dead);
@@ -5980,10 +6008,26 @@ function nxMobileInit(){
         if(mask&&(!s.moveOwned||mask!==s.moveOwned||movement!==mask&&now-(s.moveAt||0)>100)){
             if(nxPadSend(ws,6,mask)){s.moveOwned=mask;s.moveAt=now;}
         }else if(!mask&&s.moveOwned){nxPadSend(ws,15);s.moveOwned=0;}
-        if((ax||ay)&&now-(s.aimAt||0)>=30){
-            const a=spinAngleBytes(Math.atan2(ay,ax)),val=a[0]|a[1]<<8;
-            if(s.lastAim!==val&&nxPadSend(ws,13,...a)){s.lastAim=val;s.aimAt=now;}
-        }else if(!ax&&!ay)s.lastAim=null;
+        if(ax||ay){
+            const angle=Math.atan2(ay,ax),magnitude=Math.min(1,Math.hypot(ax,ay));
+            if(!s.visualAim){
+                const prior=aim||serverAim;
+                const nativeAngle=holdSpinMouse?spinMouseAngle(holdSpinMouse):prior?(prior[0]|prior[1]<<8)*spinTau/65535-Math.PI:angle;
+                s.visualAim={base:nativeAngle,angle,started:now};
+            }else s.visualAim.angle=angle;
+            s.visualAim.magnitude=magnitude;s.visualAim.active=true;
+        }else if(s.visualAim)s.visualAim.active=false;
+        if(s.visualAim&&now-(s.nativeAimAt||0)>=30){
+            const v=s.visualAim,a=spinAngleBytes(v.angle),val=a[0]|a[1]<<8;
+            // Keep the last heading after the stick returns to center.
+            // Recompute the pointer if the canvas/viewport has moved.
+            const rect=get('game-canvas')?.getBoundingClientRect();
+            const p=nxPadAimPoint(rect,v.angle,v.magnitude);
+            const moved=p&&(!s.nativeAimPoint||Math.hypot(p.x-s.nativeAimPoint.x,p.y-s.nativeAimPoint.y)>=1);
+            if(moved)nxPadNativeAim(s,v.angle,v.magnitude);
+            if((s.lastAim!==val||!aim||aim[0]!==a[0]||aim[1]!==a[1])&&nxPadSend(ws,13,...a))s.lastAim=val;
+            s.nativeAimAt=now;
+        }
         const direction=aim||serverAim;
         if(b.attack&&!s.attackOwned&&direction&&!attacking&&!creatorPending){
             if(nxPadSend(ws,19,...direction))s.attackOwned=true;
@@ -6006,6 +6050,16 @@ function nxMobileInit(){
         window.addEventListener('gamepaddisconnected',e=>{if(nxPadState?.index===e.gamepad.index){release();nxPadState=null;}});
         window.addEventListener('keydown',e=>{if(e.isTrusted&&!e.repeat&&nxPadState?.armed&&!editing())release();},true);
         window.addEventListener('pointerdown',e=>{if(e.isTrusted&&nxPadState?.armed&&e.target?.closest?.('#game-canvas'))release();},true);
+        // Real mouse/touch aim takes ownership back without affecting movement.
+        const manualAim=e=>{
+            if(!e.isTrusted||!nxPadState?.visualAim)return;
+            if(e.type==='touchmove'||e.pointerType==='touch'||e.target?.closest?.('#game-canvas')){
+                nxPadState.visualAim=null;nxPadState.lastAim=null;nxPadState.nativeAimPoint=null;
+            }
+        };
+        window.addEventListener('pointermove',manualAim,{capture:true,passive:true});
+        window.addEventListener('mousemove',manualAim,{capture:true,passive:true});
+        window.addEventListener('touchmove',manualAim,{capture:true,passive:true});
         const loop=()=>{try{nxPadPoll();}catch(e){release();nxPadStatus='Gamepad input error — '+String(e.message||e);nxPadUpdateUI();}setTimeout(loop,document.hidden?500:nxPadState?25:200);};
         setTimeout(loop,200);
     }
