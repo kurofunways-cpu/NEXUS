@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.67
+// @version      3.9.68
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1762,129 +1762,186 @@
             const svg='<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 200 200"><g transform="rotate(-90 100 100) translate(0 0) scale(2)" stroke-linecap="round" stroke-linejoin="round">'+body+'</g></svg>';
             a.push({id:'crystal-'+key,label,src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg),realistic});
         };
-        // 1. Rounded iron cap, broad brow plate, visible lower opening.
-        make('native-iron','Iron Cap',
-            p('M14 56 Q8 21 31 12 Q50 4 69 12 Q92 21 86 56 L80 76 L65 84 L59 71 H41 L35 84 L20 76Z','#90949b')+
-            flat('M18 45 Q17 22 35 17 Q59 9 73 22 L77 39 Q46 27 18 45Z','#b0b4b8')+
-            p('M16 54 Q50 43 84 54 L80 66 Q50 54 20 66Z','#777b83',3)+
-            l('M50 12 V47',3));
-        // 2. Wooden shield cap: three planks with a plain iron rim.
-        make('native-oak','Oak Guard',
-            p('M50 8 Q69 11 84 26 L88 55 Q83 77 50 91 Q17 77 12 55 L16 26 Q31 11 50 8Z','#858992')+
-            p('M50 17 L77 31 L79 54 Q75 70 50 81 Q25 70 21 54 L23 31Z','#ad7946',3)+
-            flat('M26 34 L50 22 V75 Q32 66 27 53Z','#c68f52')+
-            l('M39 24 L37 73 M61 24 L63 73',3)+e(50,49,10,10,'#969aa0',3));
-        // 3. Broad brim with two short ear plates, like a work helmet.
-        make('native-brim','Hard Hat',
-            p('M11 53 Q5 42 17 34 Q19 10 50 9 Q81 10 83 34 Q95 42 89 53 L83 68 Q50 78 17 68Z','#c6a14c')+
-            p('M22 39 Q23 14 50 14 Q77 14 78 39 L72 48 H28Z','#e2bd5e',3)+
-            p('M12 48 Q50 62 88 48 L85 60 Q50 74 15 60Z','#d4a84e',3)+
-            l('M50 15 V47',3));
-        // 4. Turtle shell, large plates rather than small decorative marks.
-        make('native-turtle','Turtle Shell',
-            p('M14 48 Q14 13 50 10 Q86 13 86 48 Q89 74 66 87 L34 87 Q11 74 14 48Z','#708b4e')+
-            p('M50 20 L69 35 L65 58 L50 70 L35 58 L31 35Z','#a0b86a',3)+
-            l('M50 20 V10 M31 35 L16 29 M69 35 L84 29 M35 58 L16 68 M65 58 L84 68 M50 70 V86',3)+
-            flat('M36 36 L50 25 L50 64 L40 55Z','#b0c47b'));
-        // 5. Rounded sandstone helmet, blunt cheek blocks.
-        make('native-stone','Stone Cap',
-            p('M18 26 L35 12 L65 12 L82 26 L90 53 L79 76 L64 84 L58 69 H42 L36 84 L21 76 L10 53Z','#99968c')+
-            flat('M21 29 L36 17 H64 L74 27 L62 39 H31Z','#b7b2a1')+
-            p('M15 50 L36 42 L42 69 L36 84 L21 76Z','#88867e',3)+
-            p('M85 50 L64 42 L58 69 L64 84 L79 76Z','#88867e',3)+l('M35 42 Q50 35 65 42',3));
-        // 6. Leather cap with a broad padded rim.
-        make('native-leather','Leather Cap',
-            p('M17 31 Q28 10 50 10 Q72 10 83 31 L87 58 Q83 77 72 83 L60 75 H40 L28 83 Q17 77 13 58Z','#94734e')+
-            flat('M24 33 Q32 16 50 15 Q66 15 75 29 L71 37 Q47 25 24 33Z','#b58c5b')+
-            p('M15 54 Q50 45 85 54 L82 67 Q50 57 18 67Z','#705a45',3)+
-            l('M50 13 V48',3));
-        // 7. Thick segmented shell with a large center plate.
-        make('native-armadillo','Armadillo',
-            p('M13 44 Q18 10 50 9 Q82 10 87 44 L88 63 Q77 86 50 89 Q23 86 12 63Z','#a88e6b')+
-            p('M20 30 Q50 15 80 30 L84 43 Q50 29 16 43Z','#c8ae83',3)+
-            p('M14 47 Q50 32 86 47 L87 60 Q50 48 13 60Z','#c8ae83',3)+
-            p('M20 68 Q50 53 80 68 L69 82 Q50 73 31 82Z','#b89c73',3));
-        // 8. Padded sports headguard, open lower central face area.
-        make('native-padded','Headguard',
-            p('M17 41 Q17 12 50 11 Q83 12 83 41 L75 62 H25Z','#7288a2')+
-            flat('M24 36 Q26 18 50 17 Q65 17 73 27 L66 33 Q44 22 24 36Z','#91aac0')+
-            p('M14 39 Q23 31 34 43 L35 73 Q29 89 15 76 L10 63Z','#91a5b8',3)+
-            p('M86 39 Q77 31 66 43 L65 73 Q71 89 85 76 L90 63Z','#91a5b8',3)+
-            p('M29 40 Q50 29 71 40 L67 51 Q50 42 33 51Z','#536c89',3));
-        // 9. Two curved plates around a solid central crest.
-        make('native-guard','Steel Guard',
-            p('M50 9 L72 18 Q92 36 85 64 L75 83 L59 74 L50 82 L41 74 L25 83 L15 64 Q8 36 28 18Z','#777f91')+
-            p('M27 21 Q15 37 22 63 L34 69 Q28 46 39 29Z','#b0bac0',3)+
-            p('M73 21 Q85 37 78 63 L66 69 Q72 46 61 29Z','#b0bac0',3)+
-            p('M50 10 L62 32 L59 55 L50 69 L41 55 L38 32Z','#8da6b6',3));
-        // 10. Large round wicker cap, visible wide woven bands.
-        make('native-wicker','Wicker Cap',
-            p('M15 42 Q17 12 50 10 Q83 12 85 42 L87 65 Q50 90 13 65Z','#b89b63')+
-            flat('M20 36 Q29 15 50 15 Q70 15 78 34 Q50 21 20 36Z','#d3b77d')+
-            l('M29 21 Q21 45 31 71 M50 14 V77 M71 21 Q79 45 69 71',3)+
-            l('M16 40 Q50 53 84 40 M15 55 Q50 68 85 55',3)+
-            p('M12 64 Q50 81 88 64 L83 76 Q50 91 17 76Z','#907347',3));
-        // 11. Mushroom cap reinforced by a wooden band; broad top cover.
-        make('native-cork','Cork Helmet',
-            p('M9 49 Q13 14 50 9 Q87 14 91 49 L82 66 Q50 76 18 66Z','#a17d58')+
-            flat('M16 43 Q25 18 49 15 Q70 16 80 32 Q47 25 16 43Z','#c5a17a')+
-            p('M22 63 Q50 70 78 63 L73 80 Q50 91 27 80Z','#78624d',3)+
-            p('M15 50 Q50 61 85 50 L82 62 Q50 73 18 62Z','#d0b38b',3));
-        // 12. Roman-style overhead helmet and short rear crest.
-        make('native-legion','Bronze Helm',
-            p('M18 37 Q18 12 50 11 Q82 12 82 37 L88 57 L79 77 L64 84 L58 67 H42 L36 84 L21 77 L12 57Z','#b69a69')+
-            flat('M25 35 Q30 17 50 17 Q71 17 75 35 L64 40 H36Z','#d1b582')+
-            p('M42 8 Q50 4 58 8 L59 47 L50 57 L41 47Z','#a65852',3)+
-            p('M14 51 Q50 42 86 51 L82 64 Q50 54 18 64Z','#c6a46c',3));
-        // 13. Low-profile rectangular rubber bumper cap.
-        make('native-rubber','Bumper',
-            p('M23 18 Q50 7 77 18 L90 35 L90 65 L77 83 Q50 94 23 83 L10 65 L10 35Z','#5d646a')+
-            p('M27 25 Q50 17 73 25 L81 39 V61 L73 75 Q50 83 27 75 L19 61 V39Z','#939da0',3)+
-            p('M35 34 H65 Q73 34 73 42 V58 Q73 66 65 66 H35 Q27 66 27 58 V42 Q27 34 35 34Z','#747d82',3)+
-            l('M50 37 V63',3));
-        // 14. Simple protective dome, flat muted blue faceplate.
-        make('native-dome','Blue Dome',
-            p('M13 46 Q13 11 50 9 Q87 11 87 46 L83 66 Q72 87 50 90 Q28 87 17 66Z','#65869f')+
-            flat('M20 41 Q22 17 50 16 Q68 16 77 30 Q48 21 20 41Z','#8daabd')+
-            p('M16 54 Q50 43 84 54 L79 72 Q50 85 21 72Z','#b5c6ca',3)+
-            l('M25 59 Q50 51 75 59',3));
-        // 15. Layered lamellar armor in three broad overlapping plates.
-        make('native-lamellar','Lamellar',
-            p('M50 9 L73 19 L85 42 L87 67 L73 85 L50 78 L27 85 L13 67 L15 42 L27 19Z','#77858b')+
-            p('M26 23 L50 13 L74 23 L78 38 L50 47 L22 38Z','#a1b0b0',3)+
-            p('M16 41 L50 50 L84 41 L86 55 L50 64 L14 55Z','#8e9da0',3)+
-            p('M15 60 L50 69 L85 60 L75 78 L50 73 L25 78Z','#b4c0bb',3));
-        // 16. Two overlapping flat stone slabs with a central brace.
-        make('native-slate','Slate Guard',
-            p('M19 18 L49 11 L81 18 L89 49 L78 81 L51 88 L22 81 L11 49Z','#747889')+
-            p('M24 23 L44 17 L47 73 L24 75 L17 47Z','#9297a6',3)+
-            p('M76 23 L56 17 L53 73 L76 75 L83 47Z','#9297a6',3)+
-            p('M44 15 H56 L60 55 L55 82 H45 L40 55Z','#b4b6bd',3));
-        // 17. Natural beetle armor with broad smooth wing cases.
-        make('native-beetle','Beetle Shell',
-            p('M50 9 Q78 9 85 34 L88 56 Q81 86 50 90 Q19 86 12 56 L15 34 Q22 9 50 9Z','#536c60')+
-            p('M25 23 Q50 12 75 23 L78 35 Q50 44 22 35Z','#789281',3)+
-            p('M49 40 Q22 34 19 56 Q23 77 49 84Z','#91a98b',3)+
-            p('M51 40 Q78 34 81 56 Q77 77 51 84Z','#78947a',3));
-        // 18. Simple round shield dome, cross brace, no decorative FX.
-        make('native-round','Round Guard',
-            e(50,49,41,41,'#747f89')+
-            e(50,49,33,33,'#a8b1b2',3)+
-            p('M44 17 H56 V43 H82 V55 H56 V81 H44 V55 H18 V43 H44Z','#697e8d',3)+
-            e(50,49,10,10,'#c4cdca',3));
-        // 19. Reinforced cloth hood with chunky shoulderless rim.
-        make('native-cloth','Quilted Cap',
-            p('M18 33 Q28 10 50 9 Q72 10 82 33 L87 60 L77 83 L65 78 L59 62 H41 L35 78 L23 83 L13 60Z','#8b8d76')+
-            flat('M22 31 Q33 16 50 15 Q67 16 78 31 L70 36 Q50 26 30 36Z','#a8aa91')+
-            l('M30 19 L70 56 M70 19 L30 56',3)+
-            p('M14 54 Q50 45 86 54 L82 65 Q50 55 18 65Z','#b4b49a',3));
-        // 20. Thick layered shell with an unmistakable offset forehead plate.
-        make('native-bulwark','Bulwark',
-            p('M15 25 L31 11 L68 11 L85 25 L89 55 L78 82 L60 88 L50 78 L40 88 L22 82 L11 55Z','#66727e')+
-            p('M22 23 L50 15 L78 23 L81 43 L50 51 L19 43Z','#9aabb1',3)+
-            p('M14 48 L35 54 L39 75 L26 80 L18 66Z','#8295a1',3)+
-            p('M86 48 L65 54 L61 75 L74 80 L82 66Z','#8295a1',3)+
-            p('M41 54 H59 L63 70 L50 82 L37 70Z','#b5c3c4',3));
+        // Characterful protective hats, using the supplied Bush/Spike/Winter
+        // examples as visual references: thick dark ink, broad facial features,
+        // warm muted colors, readable silhouette and a hat opening where apt.
+        const dot=(x,y,r,f)=>flat('M'+(x-r)+' '+y+' a'+r+' '+r+' 0 1 0 '+(2*r)+' 0 a'+r+' '+r+' 0 1 0 '+(-2*r)+' 0Z',f);
+        const eye=(x,y,r=5)=>dot(x,y,r,'#293337')+dot(x-1.3,y-1.5,1.35,'#f8f2dc');
+        const pupil=(x,y)=>eye(x,y,4.6);
+        const line=(d,col,w=2)=>'<path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="'+w+'" stroke-linecap="round" stroke-linejoin="round"/>';
+        // 1. Bear-shaped padded headgear, rounded ears and soft muzzle.
+        make('guard-bear','Grizzly Guard',
+            e(23,24,13,14,'#8e6d52')+e(77,24,13,14,'#8e6d52')+
+            e(23,24,6,7,'#c9a580',2.8)+e(77,24,6,7,'#c9a580',2.8)+
+            p('M14 43 Q17 17 50 16 Q83 17 86 43 L83 73 Q50 88 17 73Z','#a78561')+
+            p('M35 41 Q50 35 65 41 L75 62 Q71 78 50 78 Q29 78 25 62Z','#e7c9a0',3)+
+            pupil(34,39)+pupil(66,39)+p('M42 54 Q50 48 58 54 L54 61 H46Z','#3c3833',2.8)+
+            l('M50 61 V66 M43 68 Q50 72 57 68',2.4)+p('M16 73 Q50 82 84 73 L82 84 Q50 93 18 84Z','#775b47',3.5));
+        // 2. Rhino hide and blunt horn, a wide protective facial plate.
+        make('guard-rhino','Rhino Hide',
+            p('M24 28 L14 12 Q31 11 38 29 M76 28 L86 12 Q69 11 62 29','#849294')+
+            p('M50 15 Q80 15 87 39 L84 69 Q50 90 16 69 L13 39 Q20 15 50 15Z','#86989c')+
+            p('M22 48 Q50 36 78 48 L82 68 Q50 82 18 68Z','#adb8b4',3.4)+
+            p('M41 49 Q35 27 50 9 Q65 27 59 49 Q50 54 41 49Z','#e4d8bc',3.5)+
+            eye(29,40)+eye(71,40)+e(39,64,3,2,'#53666a',1.8)+e(61,64,3,2,'#53666a',1.8)+
+            p('M16 72 Q50 80 84 72 L82 84 Q50 92 18 84Z','#697e84',3.5));
+        // 3. Pangolin face in a fan of large overlapping protective scales.
+        make('guard-pangolin','Pangolin',
+            p('M50 5 L63 19 L80 13 L80 31 L93 38 L86 54 L91 69 L72 86 L50 92 L28 86 L9 69 L14 54 L7 38 L20 31 L20 13 L37 19Z','#9c8461')+
+            p('M30 15 Q50 10 70 15 L75 34 L50 48 L25 34Z','#c7ad7b',3.3)+
+            p('M12 38 L30 31 L44 48 L33 66 L14 57Z','#b89c70',3.3)+
+            p('M88 38 L70 31 L56 48 L67 66 L86 57Z','#b89c70',3.3)+
+            p('M29 52 Q50 40 71 52 L65 70 L50 81 L35 70Z','#e5cda0',3.5)+
+            pupil(39,57)+pupil(61,57)+dot(50,72,3.8,'#413c35')+
+            line('M23 77 Q50 88 77 77','#79674f',3));
+        // 4. Round defensive crab, its huge claws are protective side plates.
+        make('guard-crab','Shield Crab',
+            p('M25 42 Q5 42 5 25 Q8 11 23 10 L31 19 L21 27 L34 31 L34 44Z','#be7960')+
+            p('M75 42 Q95 42 95 25 Q92 11 77 10 L69 19 L79 27 L66 31 L66 44Z','#be7960')+
+            p('M21 45 L9 58 L20 65 L11 77 L29 82 M79 45 L91 58 L80 65 L89 77 L71 82','#a15e54',3.7)+
+            p('M17 51 Q20 25 50 25 Q80 25 83 51 L80 72 Q50 91 20 72Z','#c58268')+
+            p('M30 42 Q50 30 70 42 L73 63 Q50 77 27 63Z','#e7ae80',3.5)+
+            e(37,48,8,7,'#efe0b6',3)+e(63,48,8,7,'#efe0b6',3)+pupil(37,48)+pupil(63,48)+
+            line('M44 62 Q50 65 56 62','#7c4c48',2.5));
+        // 5. Frog knight: a rounded helmet, bulging eyes and a steel chin rim.
+        make('guard-frog','Frog Knight',
+            e(27,25,15,16,'#748e65')+e(73,25,15,16,'#748e65')+
+            p('M15 43 Q15 20 50 20 Q85 20 85 43 L87 65 Q50 84 13 65Z','#819c71')+
+            e(29,28,10,10,'#e1ddaa',3)+e(71,28,10,10,'#e1ddaa',3)+eye(29,29,5.6)+eye(71,29,5.6)+
+            p('M24 50 Q50 39 76 50 L77 62 Q50 71 23 62Z','#c2ce92',3)+
+            line('M36 55 Q50 60 64 55','#53684b',2.6)+
+            p('M14 66 Q50 76 86 66 L82 83 Q50 93 18 83Z','#8b9b9c',3.5));
+        // 6. A sturdy little stone guardian with mossy brows and a square jaw.
+        make('guard-golem','Moss Golem',
+            p('M17 23 L36 11 L64 11 L83 23 L90 49 L82 78 L65 88 H35 L18 78 L10 49Z','#92998c')+
+            p('M16 27 L36 15 L46 23 L40 37 L21 42Z','#6e9363',3)+
+            p('M84 27 L64 15 L54 23 L60 37 L79 42Z','#6e9363',3)+
+            p('M23 43 L42 39 L44 53 L26 57Z','#3b4543',3)+
+            p('M77 43 L58 39 L56 53 L74 57Z','#3b4543',3)+
+            flat('M29 45 L40 44 L39 49 L30 51Z','#c4d28a')+
+            flat('M71 45 L60 44 L61 49 L70 51Z','#c4d28a')+
+            p('M34 65 L50 58 L66 65 L64 76 H36Z','#b7bcb0',3)+
+            l('M43 69 H57',2.6)+line('M20 61 L27 71 M80 61 L73 71','#686f66',3));
+        // 7. A diving bell with wide glass and thick rubber rim.
+        make('guard-diver','Deep Diver',
+            p('M14 28 Q50 3 86 28 L90 63 L80 81 Q50 94 20 81 L10 63Z','#b89766')+
+            p('M9 35 H20 V66 H9 Q4 51 9 35Z','#806b4e',3)+
+            p('M91 35 H80 V66 H91 Q96 51 91 35Z','#806b4e',3)+
+            e(50,46,29,27,'#594e43',3.4)+e(50,46,23,21,'#789ba4',3)+
+            line('M36 35 Q43 28 51 29','#c0d8d6',4)+
+            p('M20 73 Q50 82 80 73 L78 85 Q50 94 22 85Z','#92754e',3)+
+            dot(25,27,2.4,'#e2cb92')+dot(75,27,2.4,'#e2cb92'));
+        // 8. Thick padded quilted hood with a curious animal-like face.
+        make('guard-mammoth','Mammoth Hood',
+            e(20,33,15,24,'#927b6b')+e(80,33,15,24,'#927b6b')+
+            p('M24 21 Q50 8 76 21 L84 54 L76 77 Q50 91 24 77 L16 54Z','#aa9380')+
+            p('M29 35 Q50 24 71 35 L74 61 L50 75 L26 61Z','#c6ac92',3.4)+
+            p('M24 55 Q10 67 19 85 Q29 84 35 66Z','#eee1c1',3)+
+            p('M76 55 Q90 67 81 85 Q71 84 65 66Z','#eee1c1',3)+
+            eye(36,43)+eye(64,43)+p('M44 49 Q50 45 56 49 L57 73 Q56 85 45 83 L40 76 L44 72Z','#aa9380',3)+
+            line('M46 63 L54 63 M46 70 L54 70','#75685e',2.2));
+        // 9. A cartoon tortoise with a central hexagonal shell and tiny head.
+        make('guard-tortoise','Tortoise',
+            p('M39 22 Q36 9 50 8 Q64 9 61 22Z','#a7b57b')+
+            p('M21 28 L9 25 L6 36 L19 45 M79 28 L91 25 L94 36 L81 45 M20 66 L10 75 L19 85 L33 77 M80 66 L90 75 L81 85 L67 77','#a7b57b',3.5)+
+            e(50,53,36,35,'#6f875e')+
+            p('M50 27 L68 39 L68 60 L50 74 L32 60 L32 39Z','#a9b97c',3.5)+
+            l('M50 27 V19 M32 39 L18 32 M68 39 L82 32 M32 60 L19 70 M68 60 L81 70 M50 74 V88',3)+
+            eye(46,15,2.5)+eye(54,15,2.5));
+        // 10. A wide samurai mask with a curved crest, distinct from Spike Gear.
+        make('guard-shogun','Jade Shogun',
+            p('M14 39 Q50 16 86 39 L88 70 L79 88 H21 L12 70Z','#46534c')+
+            p('M14 58 Q50 67 86 58 L84 70 Q50 79 16 70Z','#78936f',3)+
+            p('M18 72 Q50 81 82 72 L79 86 Q50 94 21 86Z','#5a7860',3)+
+            p('M13 13 Q31 39 50 31 Q69 39 87 13 Q80 46 50 51 Q20 46 13 13Z','#d4b366',3.6)+
+            p('M30 46 L70 46 L76 68 L64 79 H36 L24 68Z','#3d4846',3.5)+
+            line('M34 56 L45 59 M66 56 L55 59','#d7c58c',3.5)+
+            p('M44 68 H56 L54 73 H46Z','#9ba69b',2.2));
+        // 11. Broad kettle helm with a little sleepy face and a wooden liner.
+        make('guard-kettle','Kettle Knight',
+            p('M8 53 Q5 38 18 33 Q24 10 50 10 Q76 10 82 33 Q95 38 92 53 L84 68 Q50 79 16 68Z','#88949d')+
+            p('M23 34 Q50 23 77 34 L80 45 Q50 55 20 45Z','#b6c0c3',3)+
+            p('M12 51 Q50 62 88 51 L84 63 Q50 75 16 63Z','#657781',3)+
+            p('M26 66 Q50 74 74 66 L70 81 Q50 89 30 81Z','#b49d7d',3)+
+            line('M38 75 H44 M56 75 H62','#3f4544',3.5)+line('M31 22 Q39 15 48 15','#d7dddb',3));
+        // 12. Friendly armadillo rolled into a layered protective cap.
+        make('guard-rolled','Rollie',
+            p('M17 29 Q27 9 50 9 Q77 9 88 36 L89 66 Q76 88 45 90 Q20 87 10 68 L9 51Z','#a58d71')+
+            p('M22 26 Q43 12 70 22 L77 34 Q48 23 15 42Z','#c4ac87',3)+
+            p('M13 43 Q51 22 84 39 L87 52 Q51 37 10 57Z','#c4ac87',3)+
+            p('M11 59 Q46 39 87 56 L85 69 Q45 54 15 72Z','#b9a17f',3)+
+            p('M32 63 Q47 49 67 61 L72 79 L47 88 L27 77Z','#e0c3a0',3.5)+
+            p('M36 62 L30 47 L45 54 L47 64Z','#c6a785',3)+eye(45,69)+dot(31,76,3.6,'#3f3933'));
+        // 13. Viking shield-maiden cap with a broad face guard and short wings.
+        make('guard-norse','Shield Maiden',
+            p('M24 28 L8 11 L13 39 L25 50 M76 28 L92 11 L87 39 L75 50','#e5d7b6')+
+            p('M19 30 Q50 11 81 30 L88 62 L75 82 H25 L12 62Z','#7f94a5')+
+            p('M15 46 Q50 36 85 46 L82 61 Q50 53 18 61Z','#b4c0c3',3.5)+
+            p('M43 25 H57 L60 66 L50 76 L40 66Z','#afbdc1',3.4)+
+            p('M19 64 Q50 73 81 64 L78 83 Q50 91 22 83Z','#536c7d',3.4)+
+            dot(50,42,3.5,'#46565c')+dot(50,61,3.5,'#46565c'));
+        // 14. A mischievous raccoon inside a thick padded hood.
+        make('guard-raccoon','Raccoon Hood',
+            p('M18 31 L13 9 L40 20 L50 13 L60 20 L87 9 L82 31 Q91 50 84 70 L72 84 H28 L16 70 Q9 50 18 31Z','#66747a')+
+            p('M23 22 L30 29 L19 32Z','#b7b7ab',2.5)+p('M77 22 L70 29 L81 32Z','#b7b7ab',2.5)+
+            p('M25 35 Q50 20 75 35 L79 56 Q68 75 50 79 Q32 75 21 56Z','#dddcd0',3.4)+
+            p('M24 40 Q38 31 48 46 L40 58 Q25 60 24 40Z','#434b4c',3)+
+            p('M76 40 Q62 31 52 46 L60 58 Q75 60 76 40Z','#434b4c',3)+
+            dot(36,45,2.8,'#f4efd6')+dot(64,45,2.8,'#f4efd6')+
+            p('M44 61 H56 L50 67Z','#303438',2.3)+p('M17 73 Q50 81 83 73 L80 85 Q50 94 20 85Z','#485c63',3.3));
+        // 15. Thick ice block protecting a little face, no glow or gradients.
+        make('guard-ice','Ice Buddy',
+            p('M19 22 L39 9 L58 13 L80 8 L87 29 L94 49 L84 70 L79 88 L57 83 L37 91 L14 76 L18 56 L7 39Z','#d6e9e7')+
+            p('M27 27 L39 17 L51 23 L72 18 L82 33 L83 56 L72 74 L49 80 L24 69 L20 44Z','#8bb7c8',3.3)+
+            p('M31 40 Q50 26 69 40 L73 60 Q50 78 27 60Z','#a8d1d8',3)+
+            eye(39,48)+eye(61,48)+p('M42 60 Q50 55 58 60 L55 65 H45Z','#536e80',2.6)+
+            flat('M19 25 L37 13 L33 26 L20 40Z','#f1f5e8')+line('M74 23 L82 33','#f1f5e8',3.5));
+        // 16. A squat armored robot with broad cheek pads and two bright eyes.
+        make('guard-robot','Bunker Bot',
+            p('M22 12 H78 L89 29 L89 70 L75 88 H25 L11 70 L11 29Z','#77878e')+
+            p('M8 34 H23 L27 67 L16 78 L8 68Z','#a9b2b1',3.6)+p('M92 34 H77 L73 67 L84 78 L92 68Z','#a9b2b1',3.6)+
+            p('M28 26 H72 L77 40 L71 64 H29 L23 40Z','#36494f',3.4)+
+            p('M32 39 L44 36 L45 46 L34 49Z','#b5dfcd',2)+
+            p('M68 39 L56 36 L55 46 L66 49Z','#b5dfcd',2)+
+            p('M33 68 H67 L65 80 H35Z','#b8c2bd',3)+
+            line('M41 73 H59','#617479',2.4));
+        // 17. Bison helmet with thick curved horns and a broad woolly brow.
+        make('guard-bison','Bison',
+            p('M29 36 Q5 34 8 13 Q17 27 32 21Z','#e4cbaa')+
+            p('M71 36 Q95 34 92 13 Q83 27 68 21Z','#e4cbaa')+
+            p('M15 35 L22 24 L32 19 L42 14 L50 18 L58 14 L68 19 L78 24 L85 35 L88 62 L77 81 L50 90 L23 81 L12 62Z','#776052')+
+            p('M21 39 L32 25 L46 28 L50 22 L54 28 L68 25 L79 39 L70 52 L30 52Z','#96785e',3.2)+
+            p('M31 47 Q50 35 69 47 L76 65 Q69 80 50 80 Q31 80 24 65Z','#b89a7b',3.4)+
+            eye(36,49)+eye(64,49)+e(50,66,14,9,'#806859',3)+
+            dot(44,65,2.3,'#493f39')+dot(56,65,2.3,'#493f39'));
+        // 18. An old-fashioned firefighter cap with a bright shield badge.
+        make('guard-fire','Fire Rescue',
+            p('M10 55 Q8 42 21 37 Q22 14 50 11 Q78 14 79 37 Q92 42 90 55 L86 73 Q50 89 14 73Z','#a65350')+
+            p('M23 38 Q30 17 50 17 Q70 17 77 38 L70 47 H30Z','#c56a5a',3.4)+
+            p('M39 23 L50 16 L61 23 L59 39 L50 46 L41 39Z','#d9b879',3)+
+            p('M12 53 Q50 65 88 53 L85 66 Q50 81 15 66Z','#864644',3.5)+
+            p('M26 70 Q50 79 74 70 L71 82 Q50 90 29 82Z','#d5ac84',3)+
+            eye(39,75,3.4)+eye(61,75,3.4));
+        // 19. A ladybug shell with round spots and a tiny smiling face.
+        make('guard-ladybug','Ladybug Armor',
+            p('M31 25 Q24 12 17 12 M69 25 Q76 12 83 12','none',3.7)+
+            dot(17,12,4,'#394346')+dot(83,12,4,'#394346')+
+            p('M22 34 Q50 7 78 34 L86 58 Q83 85 50 90 Q17 85 14 58Z','#bd655a')+
+            p('M33 26 Q50 15 67 26 L71 39 Q50 52 29 39Z','#505b5b',3.5)+
+            eye(40,31,3.8)+eye(60,31,3.8)+
+            l('M50 46 V87',3.5)+
+            dot(29,55,7,'#495153')+dot(71,55,7,'#495153')+
+            dot(35,75,6,'#495153')+dot(65,75,6,'#495153')+
+            line('M22 43 Q20 52 22 59','#d68a74',3.2));
+        // 20. A soft woolly ram with curved, rounded horn guards.
+        make('guard-ram','Ram Guard',
+            p('M31 22 Q6 9 6 36 Q6 52 22 57 Q35 57 36 44 Q24 47 20 36 Q19 28 31 31Z','#c7ab82',3.8)+
+            p('M69 22 Q94 9 94 36 Q94 52 78 57 Q65 57 64 44 Q76 47 80 36 Q81 28 69 31Z','#c7ab82',3.8)+
+            p('M22 28 Q20 17 34 17 Q42 5 50 13 Q58 5 66 17 Q80 17 78 28 L85 59 Q82 79 66 86 H34 Q18 79 15 59Z','#d5d1b7')+
+            p('M31 37 Q50 25 69 37 L75 61 Q68 78 50 81 Q32 78 25 61Z','#a99780',3.5)+
+            eye(37,49)+eye(63,49)+p('M43 62 Q50 58 57 62 L50 68Z','#53483f',2.5)+
+            l('M50 68 V72 M45 74 Q50 77 55 74',2)+
+            line('M11 30 Q12 21 20 22 M89 30 Q88 21 80 22','#e5cfaa',2.5));
         // Five material-inspired extras, kept in the same game-native
         // flat sprite language, rather than photorealistic illustrations.
         make('native-steel-real','Steel',
@@ -2852,7 +2909,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.67',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.68',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -3122,13 +3179,36 @@
     window.addEventListener('keyup',e=>{
         if(hatToggleTarget(e)&&['Enter',' '].includes(e.key)){e.preventDefault();e.stopImmediatePropagation();}
     },true);
+    // Retired Pumpkin's Curse stays in the game's internal DOM/state but
+    // is never presented as a purchasable/equippable item in our shop.
+    function retiredHatName(name){
+        const normalized=String(name||'').trim().toLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g,' ');
+        return ["pumpkin's curse","pumpkins curse","pumpkin curse","pumpkin hat","pumpkin","chapéu de abóbora","chapeu de abobora"].includes(normalized);
+    }
+    let retiredHatObserver=null,retiredHatContent=null;
+    function observeRetiredHatShop(content){
+        if(retiredHatContent===content)return;
+        retiredHatObserver?.disconnect();retiredHatContent=content;
+        retiredHatObserver=new MutationObserver(()=>hideRetiredHatRows(content));
+        retiredHatObserver.observe(content,{childList:true,subtree:true,characterData:true});
+    }
+    function hideRetiredHatRows(content){
+        if(!content)return;
+        for(const row of content.querySelectorAll('.menu-item')){
+            const retired=retiredHatName(row.querySelector('.header')?.textContent);
+            if(retired){
+                if(!row.hasAttribute('data-aio-retired-hat'))row.setAttribute('data-aio-retired-hat','');
+            }else if(row.hasAttribute('data-aio-retired-hat'))row.removeAttribute('data-aio-retired-hat');
+        }
+    }
     function setupHatShop(){
         const menu=get('hat-menu'),content=get('hat_menu_content');
         if(!menu||!content||!menu.contains(content)){hideHatHover();return;}
-        updateHatHover();
+        hideRetiredHatRows(content);updateHatHover();
         if(!get('aio-hat-shop-style')){
             const style=document.createElement('style');style.id='aio-hat-shop-style';
             style.textContent=`
+                html #hat-menu#hat-menu#hat-menu .menu-item[data-aio-retired-hat]{display:none!important;pointer-events:none!important;}
                 html #hat-menu#hat-menu.aio-hat-large {
                     position:fixed!important; left:50%!important; top:50%!important;
                     right:auto!important; bottom:auto!important; margin:0!important;
@@ -3328,6 +3408,7 @@
         }
         paintHatShop();nxHatShopUi();
         if(!winterUiObserver)observeWinterHatUi();
+        observeRetiredHatShop(content);
     }
 
     // In-game Slate appearance. Reference selectors: W-MOD, Sploop.io Plus, spikeMod.
