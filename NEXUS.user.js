@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.61
+// @version      3.9.62
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -127,28 +127,44 @@
         if(drag.moved)save();
     }
     function installPeerHatDrag(el){
-        const swallow=e=>{e.preventDefault();e.stopImmediatePropagation();};
-        el.addEventListener('pointerdown',e=>{
-            if(e.button!==0||peerHatDrag)return;
+        const swallow=e=>{if(e.cancelable)e.preventDefault();e.stopImmediatePropagation();};
+        const inside=e=>e.target===el||el.contains(e.target);
+        // Capture at window level so dragging remains responsive outside the
+        // panel, even if setPointerCapture fails or the native game uses
+        // delegated mouse listeners.
+        const begin=e=>{
+            if(!el.isConnected||el.hidden||!inside(e))return;
             swallow(e);
+            if(e.button!==0||peerHatDrag)return;
             const r=el.getBoundingClientRect();
             peerHatDrag={id:e.pointerId,dx:e.clientX-r.left,dy:e.clientY-r.top,moved:false};
             try{el.setPointerCapture(e.pointerId);}catch{}
             el.style.cursor='grabbing';
-        });
-        el.addEventListener('pointermove',e=>{
+        };
+        const move=e=>{
             if(peerHatDrag?.id!==e.pointerId)return;
             swallow(e);
+            if(e.pointerType==='mouse'&&e.buttons===0){finishPeerHatDrag();return;}
             const r=el.getBoundingClientRect(),p=peerHatClamp(e.clientX-peerHatDrag.dx,e.clientY-peerHatDrag.dy,r.width,r.height,window.innerWidth,window.innerHeight);
             cfg.peerHatPosition=p;peerHatDrag.moved=true;
             el.style.left=p.x+'px';el.style.top=p.y+'px';
-        });
-        for(const event of ['pointerup','pointercancel','lostpointercapture'])el.addEventListener(event,e=>{
+        };
+        const end=e=>{
             if(peerHatDrag?.id!==e.pointerId)return;
             swallow(e);finishPeerHatDrag();
-        });
-        for(const event of ['mousedown','mouseup','click','contextmenu'])el.addEventListener(event,swallow);
-        el.addEventListener('dblclick',e=>{swallow(e);finishPeerHatDrag();delete cfg.peerHatPosition;save();positionPeerHatList();});
+        };
+        const blockMouse=e=>{if(peerHatDrag||(!el.hidden&&inside(e)))swallow(e);};
+        const reset=e=>{
+            if(el.hidden||!inside(e))return;
+            swallow(e);finishPeerHatDrag();delete cfg.peerHatPosition;save();positionPeerHatList();
+        };
+        window.addEventListener('pointerdown',begin,true);
+        window.addEventListener('pointermove',move,true);
+        window.addEventListener('pointerup',end,true);
+        window.addEventListener('pointercancel',end,true);
+        el.addEventListener('lostpointercapture',end);
+        for(const event of ['mousedown','mousemove','mouseup','click','contextmenu'])window.addEventListener(event,blockMouse,true);
+        window.addEventListener('dblclick',reset,true);
         window.addEventListener('resize',()=>{if(!peerHatDrag)positionPeerHatList();});
         window.addEventListener('blur',finishPeerHatDrag);
     }
@@ -187,10 +203,10 @@
     function renderPeerHatList(now){
         if(!document.body||blocked()||!peerConfig()||automationBlocked()||peerSocket?.readyState!==1){clearPeerHatList();return;}
         const rows=peerHatRows(playerDirections,nexusPeers,peerPlayerNames.get(ws),now,myId);
-        if(!rows.length){clearPeerHatList();return;}
+        if(!rows.length){if(!peerHatDrag)clearPeerHatList();return;}
         if(!peerHatList?.isConnected){
             peerHatList=document.createElement('div');peerHatList.id='aio-peer-hat-list';
-            peerHatList.style.cssText='position:fixed;left:6px;top:30px;z-index:10001;pointer-events:auto;cursor:grab;touch-action:none;user-select:none;color:#fff;font:700 13px/1.45 system-ui,Arial,sans-serif;text-shadow:0 1px 2px #17242c,1px 0 #17242c,-1px 0 #17242c;white-space:pre-line;max-width:45vw;overflow:hidden;text-overflow:ellipsis;';
+            peerHatList.style.cssText='position:fixed;left:6px;top:30px;z-index:2147483645;pointer-events:auto;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;box-sizing:border-box;min-width:100px;padding:8px 12px;background:rgba(35,45,53,.94);border:1px solid #637681;border-radius:8px;box-shadow:0 3px 12px rgba(0,0,0,.32);color:#fff;font:700 13px/1.45 system-ui,Arial,sans-serif;text-shadow:0 1px 2px #17242c;white-space:pre-line;max-width:min(70vw,420px);max-height:70vh;overflow:hidden;text-overflow:ellipsis;';
             peerHatList.title='Drag to move · Double-click to reset';
             installPeerHatDrag(peerHatList);
             document.body.append(peerHatList);peerHatListText='';
@@ -2621,7 +2637,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.61',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.62',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
