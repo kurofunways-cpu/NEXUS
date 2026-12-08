@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.88
+// @version      3.9.89
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -890,6 +890,7 @@
         }
     }
     function toggleMenu() {
+        if(typeof nxPadShopHeld==='function'&&nxPadShopHeld()&&!opened)return;
         const home = get('homepage'), gear = get('top-wrap-left');
         if (!home || visible(get('pop-progress-loss'))) return;
         if (visible(get('pop-ui'))) { if (visible(get('pop-settings'))) toggleSettings(); return; }
@@ -4904,6 +4905,7 @@
         if (!e.repeat) {
             for (const k of Object.keys(actions)) {
                 if (e.code !== cfg[k]) continue;
+                if(k==='menuKey'&&nxPadShopHeld()){consume(e);return;}
                 if (k === 'settingsKey' && ['hat-menu','clan-menu','pop-progress-loss'].some(id=>visible(get(id)))) return;
                 consume(e); actions[k](); return;
             }
@@ -5177,7 +5179,7 @@
         return true;
     }
     function creatorManualConflict(manual){
-        if(foodKeyDown)return true;
+        if(foodKeyDown||nxPadState?.buildType==='food')return true;
         const selection=holdOneManual;
         if(!selection)return false;
         return manual||!creatorIsBuildSelection([selection.op,selection.id]);
@@ -5876,7 +5878,7 @@ function nxMobileInit(){
 
     // Gamepad support: local input only; no new relay data or credentials.
     const nxPadDefaults={enabled:true,buttonHud:true,custom:false,localAimSync:true,visualOffset:0,dead:.24,mx:0,my:1,ax:2,ay:3,moveY:false,aimY:false,primary:0,secondary:1,heal:2,build:3,spike:4,trap:5,hold1:-1,hold2:-1,mappingRevision:2,mill:6,attack:7,settings:8,menu:9,shop:10,auto:11,up:12,down:13,left:14,right:15,slot:3};
-    const nxPadActions={primary:'Primary / confirm',secondary:'Secondary / back',heal:'Heal',build:'Select build slot',spike:'Select Spike',trap:'Select Trap',hold1:'Hold 1',hold2:'Hold 2',mill:'Auto PowerMill',attack:'Attack (hold)',settings:'Settings',menu:'Main menu',shop:'Hat Shop',auto:'Auto attack',up:'D-pad up',down:'D-pad down',left:'D-pad left',right:'D-pad right'};
+    const nxPadActions={primary:'Primary / confirm',secondary:'Secondary / back',heal:'Select Food',build:'Select build slot',spike:'Select Spike',trap:'Select Trap',hold1:'Hold 1',hold2:'Hold 2',mill:'Auto PowerMill',attack:'Attack (hold)',settings:'Settings',menu:'Main menu',shop:'Hat Shop',auto:'Auto attack',up:'D-pad up',down:'D-pad down',left:'D-pad left',right:'D-pad right'};
     let nxPadVisualStats={draws:0,lastAt:0,lastNative:0,lastApplied:0,swing:0,kind:''},nxPadLastAttackAt=-Infinity;
     let nxPadState=null,nxPadUIAt=0,nxPadDevice='',nxPadRaw='',nxPadStatus='Press a controller button to detect it.',nxPadLearn=null,nxPadLife=-1;
     const nxPadNames=['A','B','X','Y','LB','RB','LT','RT','Select / Back','Start','L3','R3','D-pad ↑','D-pad ↓','D-pad ←','D-pad →','Home'];
@@ -5894,7 +5896,7 @@ function nxMobileInit(){
     function nxPadButtonMessage(ids,c,buildType){
         return ids.map(id=>{
             const k=nxPadActionKeys.find(k=>c[k]===id);
-            const action=k==='attack'?(buildType?'Place '+(buildType==='spike'?'Spike':'Trap'):'Attack'):k?nxPadActions[k]:'Unassigned';
+            const action=k==='attack'?(buildType==='food'?'Eat Food':buildType?'Place '+(buildType==='spike'?'Spike':'Trap'):'Attack'):k?nxPadActions[k]:'Unassigned';
             return nxPadName(id)+' · '+action;
         }).join('   |   ');
     }
@@ -6045,6 +6047,7 @@ function nxMobileInit(){
             const b=p.buttons[c[k]];
             result[k]=!!b&&(b.pressed||b.value>=.55);
         }
+        if(result.shop){result.menu=false;result.settings=false;}
         return result;
     }
     // Menu navigation tracks the actual native DOM node, not document focus.
@@ -6138,21 +6141,50 @@ function nxMobileInit(){
         }else if(confirm)nxPadActivate(nodes[index]);
     }
     // Gamepad shop is a direct local UI action, never a keyboard shortcut.
+    let nxPadShopOwned=false,nxPadShopObserver=null,nxPadShopUntil=0;
+    function nxPadShopHeld(){
+        if(nxPadShopOwned||performance.now()<nxPadShopUntil)return true;
+        const s=nxPadState,c=nxPadConfig();
+        if(!c.enabled||!s||c.shop<0||document.hidden)return false;
+        try{const b=navigator.getGamepads()?.[s.index]?.buttons[c.shop];return !!b&&(b.pressed||b.value>=.55);}catch{return false;}
+    }
+    function nxPadDismissHomeForShop(){
+        const home=get('homepage'),shop=get('hat-menu');
+        if(!alive||automationBlocked()||!home||home.contains(shop)||!visible(home))return;
+        if(opened)toggleMenu();
+        else home.style.display='none';
+    }
+    function nxPadReleaseShop(){
+        nxPadShopOwned=false;nxPadShopObserver?.disconnect();nxPadShopObserver=null;
+    }
     function nxPadToggleShop(){
         const shop=get('hat-menu');
-        if(!shop||!alive||document.hidden||visible(get('pop-ui'))||visible(get('homepage'))||visible(get('clan-menu'))||automationBlocked())return false;
+        if(!shop||!alive||document.hidden||visible(get('pop-ui'))||visible(get('clan-menu'))||automationBlocked())return false;
         const was=visible(shop);
+        nxPadShopUntil=performance.now()+350;
         if(!was){
+            // Shop wins even if a controller also emitted the menu shortcut
+            // just before the Gamepad API reported the button press.
+            nxPadDismissHomeForShop();
             stop();cancelMill();
-            shop.style.display='flex';
-            shop.style.pointerEvents='auto';
+            shop.style.display='flex';shop.style.pointerEvents='auto';
             setupHatShop();
+            nxPadShopOwned=visible(shop);
+            const home=get('homepage');
+            if(nxPadShopOwned&&home&&!home.contains(shop)&&typeof MutationObserver==='function'){
+                nxPadShopObserver?.disconnect();
+                nxPadShopObserver=new MutationObserver(()=>{
+                    if(!alive||!visible(shop)){nxPadReleaseShop();return;}
+                    if(nxPadShopOwned)nxPadDismissHomeForShop();
+                });
+                nxPadShopObserver.observe(home,{attributes:true,attributeFilter:['style','class','hidden']});
+                nxPadShopObserver.observe(shop,{attributes:true,attributeFilter:['style','class','hidden']});
+            }
+            nxPadDismissHomeForShop();
         }else{
-            shop.style.display='none';
-            hideHatHover();
+            nxPadReleaseShop();shop.style.display='none';hideHatHover();
         }
-        nxPadClearNav();
-        return visible(shop)!==was;
+        nxPadClearNav();return visible(shop)!==was;
     }
     function nxPadNavStyle(){
         if(get('nx-pad-nav-style')||!document.documentElement)return;
@@ -6164,13 +6196,13 @@ function nxMobileInit(){
     // 4 = Spike, 7 = Trap/Boost slot. No attack packet is sent by LB/RB.
     function nxPadBuildSlot(kind){return kind==='spike'?4:kind==='trap'?7:null;}
     function nxPadSelectBuild(s,kind,triggerHeld){
-        const slot=nxPadBuildSlot(kind);
-        if(slot===null||!alive||blocked()||automationBlocked()||creatorPending||millJob||ws?.readyState!==1||ws.bufferedAmount>=2048)return false;
+        const slot=nxPadBuildSlot(kind),food=kind==='food'?(inventory.includes(12)?12:inventory.includes(10)?10:null):null;
+        if((kind==='food'?food===null:slot===null)||!alive||blocked()||automationBlocked()||creatorPending||millJob||ws?.readyState!==1||ws.bufferedAmount>=2048)return false;
         if(holdOneDown)stopHoldOne();
         if(s.attackOwned||attacking){if(!nxPadSend(ws,18))return false;s.attackOwned=false;}
         if(autoAttacking&&!nxPadSend(ws,23,0))return false;
         s.attackWaitRelease=!!triggerHeld;
-        if(!nxPadSend(ws,0,slot))return false;
+        if(!(kind==='food'?nxPadSend(ws,2,food):nxPadSend(ws,0,slot)))return false;
         s.buildType=kind;return true;
     }
     function nxPadHold(s,buttons,edge,now){
@@ -6197,7 +6229,7 @@ function nxMobileInit(){
         const section=document.createElement('section');section.dataset.aioGroup='Gamepad';section.id='nx-gamepad-panel';
         const title=document.createElement('h3');title.className='aio-skin-heading';title.textContent='Gamepad';
         const status=document.createElement('p');status.id='nx-gamepad-status';status.className='aio-hat-selected';
-        const info=document.createElement('p');info.textContent='Left stick: Move / navigate • Right stick: Aim. In menus, D-pad or left stick moves the highlighted selection, A confirms, B goes back. L3 opens Hat Shop. LB selects Spike, RB selects Trap, RT places the selected item. Tap a button beside an action, then press the desired button on your controller. If already assigned, the two bindings swap. Tap the same row again to cancel.';
+        const info=document.createElement('p');info.textContent='Left stick: Move / navigate • Right stick: Aim. In menus, D-pad or left stick moves the highlighted selection, A confirms, B goes back. L3 opens Hat Shop. LB selects Spike, RB selects Trap, X selects Food, RT uses the selected item. Tap a button beside an action, then press the desired button on your controller. If already assigned, the two bindings swap. Tap the same row again to cancel.';
         const live=document.createElement('p');live.id='nx-gamepad-pressed';live.style.cssText='font-size:13px;font-weight:600;overflow-wrap:anywhere;';live.textContent='Pressed: none';
         const inputs={};
         const row=(parent,label,input)=>{const r=document.createElement('label');r.className='aio-row';r.append(document.createTextNode(label),input);parent.append(r);};
@@ -6280,7 +6312,7 @@ function nxMobileInit(){
         if(!p){nxPadStop(nxPadState);nxPadState=null;if(nxPadMenuDiagnostics())setText(get('nx-gamepad-pressed'),'Pressed: none');nxPadDevice=nxPadRaw='';nxPadStatus='No controller detected. Press a button after connecting.';nxPadUpdateUI();return;}
         if(!nxPadState||nxPadState.index!==p.index||nxPadState.id!==p.id){nxPadStop(nxPadState);nxPadState={index:p.index,id:p.id,prev:{},armed:false,gameArmed:false,socket:ws,moveOwned:0,attackOwned:false,holdOwned:null,lastAim:null};}
         const s=nxPadState;
-        if(s.socket!==ws||nxPadLife!==creatorLife){nxPadStop(s);s.buildType=null;s.socket=ws;nxPadLife=creatorLife;}
+        if(s.socket!==ws||nxPadLife!==creatorLife){nxPadStop(s);nxPadReleaseShop();s.buildType=null;s.socket=ws;nxPadLife=creatorLife;}
         let pressed=[];
         if(nxPadLearn||(now-nxPadUIAt>=250&&nxPadMenuDiagnostics())){
             for(let i=0;i<p.buttons.length;i++){const b=p.buttons[i];if(b.pressed||b.value>=.55)pressed.push(i);}
@@ -6313,7 +6345,8 @@ function nxMobileInit(){
             nxPadNotice(s,p,c,false);nxPadHideHud();
             const was=s.armed;nxPadStop(s,false);s.armed=was;
             nxPadNavStyle();
-            if(editing()&&edge('secondary')){document.activeElement?.blur();}
+            if(edge('shop')&&!dialog&&!settings&&!visible(get('clan-menu'))&&alive){nxPadToggleShop();}
+            else if(editing()&&edge('secondary')){document.activeElement?.blur();}
             else if(dialog){if(edge('secondary')&&typeof dialog.close==='function'){dialog.close();nxPadClearNav();}else nxPadMenu(dialog,b,edge,mx,my,now);}
             else if(settings){if(edge('settings')||edge('secondary')){capture=null;toggleSettings();nxPadClearNav();}else nxPadMenu(get('pop-settings'),b,edge,mx,my,now);}
             else if(visible(get('hat-menu'))){if(edge('shop')||edge('secondary'))nxPadToggleShop();else nxPadMenu(get('hat-menu'),b,edge,mx,my,now);}
@@ -6355,8 +6388,8 @@ function nxMobileInit(){
             if((s.lastAim!==val&&now-(s.aimSentAt||0)>=25||mismatch&&now-(s.aimSentAt||0)>=120)&&nxPadSend(ws,13,...a)){s.lastAim=val;s.aimSentAt=now;}
         }
         const direction=s.visualAim?nxPadCachedAim(s.visualAim):aim||serverAim;
-        const selecting=edge('spike')||edge('trap');
-        if(selecting)nxPadSelectBuild(s,edge('spike')?'spike':'trap',b.attack);
+        const selecting=edge('spike')||edge('trap')||edge('heal');
+        if(selecting)nxPadSelectBuild(s,edge('spike')?'spike':edge('trap')?'trap':'food',b.attack);
         else{
             if(edge('primary')&&nxPadSend(ws,0,0))s.buildType=null;
             if(edge('secondary')&&nxPadSend(ws,0,1))s.buildType=null;
@@ -6367,7 +6400,6 @@ function nxMobileInit(){
         if(b.attack&&!selecting&&!s.attackWaitRelease&&!s.attackOwned&&direction&&!attacking&&!creatorPending){
             if(nxPadSend(ws,19,...direction))s.attackOwned=true;
         }else if(!b.attack&&s.attackOwned){nxPadSend(ws,18);s.attackOwned=false;}
-        if(edge('heal'))manualHealOnce();
         if(edge('mill'))toggleMill();
         if(edge('auto')&&!s.buildType&&!selecting)nxPadSend(ws,23,autoAttacking?0:1);
         nxPadHold(s,b,edge,now);
