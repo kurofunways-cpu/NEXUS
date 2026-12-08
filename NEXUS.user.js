@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.77
+// @version      3.9.78
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -2249,7 +2249,7 @@
         const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),9000);
         try{
             const response=await fetch(url,{...options,credentials:'omit',cache:'no-store',signal:controller.signal});
-            if(!response.ok){let detail;try{detail=(await response.json()).error;}catch{}throw Error(typeof detail==='string'?detail:'Community store unavailable');}
+            if(!response.ok){let detail;try{detail=(await response.json()).error;}catch{}const error=Error(typeof detail==='string'?detail:'Community store unavailable');error.status=response.status;throw error;}
             const raw=await response.text();
             if(raw.length>100000)throw Error('Invalid response');
             return JSON.parse(raw);
@@ -2270,9 +2270,16 @@
         cfg.communitySkins=saved;save();
         if(!on){nxHatShopUi();patchWinterHatUi();publishPeerPosition(performance.now());}
     }
+    // Forget a deleted public texture locally, including any equipped copy.
+    function nxCommunityForget(id){
+        const owned=nxCommunityOwned().find(x=>x.id===id);
+        nxCommunityCache.delete(id);nxHatImages.delete(id);winterHatImages.delete(id);
+        nxCommunityRetry.set(id,Date.now()+60000);
+        if(owned)nxCommunitySetOwned(owned,false);
+    }
     function nxCommunityCacheRecord(meta,png){
         if(typeof png!=='string'||png.length>90000||!/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(png))throw Error('Invalid PNG');
-        const record={...meta,src:'data:image/png;base64,'+png,community:true,expires:Date.now()+600000};
+        const record={...meta,src:'data:image/png;base64,'+png,community:true,expires:Date.now()+60000};
         nxCommunityCache.delete(meta.id);nxCommunityCache.set(meta.id,record);
         while(nxCommunityCache.size>100){
             const id=nxCommunityCache.keys().next().value;
@@ -2288,11 +2295,13 @@
                     const base=await nxCommunityBase(),data=await nxCommunityFetch(base+'/skins/'+job.id);
                     const meta=nxCommunityMeta(data);
                     if(!meta||meta.id!==job.id)throw Error('Invalid skin');
+                    if((nxCommunityRetry.get(job.id)||0)>Date.now()){job.resolve(null);return;}
                     const record=nxCommunityCacheRecord(meta,data.png);
                     nxCommunityRetry.delete(job.id);job.resolve(record);
                     if(cfg.hatSkins?.[record.hat]===record.id||record.hat===14&&cfg.winterHatSkin===record.id){nxHatShopUi();patchWinterHatUi();}
-                }catch{
-                    nxCommunityRetry.set(job.id,Date.now()+30000);
+                }catch(error){
+                    if(error?.status===404)nxCommunityForget(job.id);
+                    else nxCommunityRetry.set(job.id,Date.now()+30000);
                     while(nxCommunityRetry.size>150)nxCommunityRetry.delete(nxCommunityRetry.keys().next().value);
                     job.resolve(null);
                 }finally{nxCommunityJobs.delete(job.id);nxCommunityActive--;nxCommunityDrain();}
@@ -2964,7 +2973,31 @@
                     copy.onerror=()=>{if(token===loading)status.textContent='Could not open skin';};
                     copy.src=record.src;
                 });
-                tile.append(img,label,toggle,edit);grid.append(tile);
+                tile.append(img,label,toggle,edit);
+                if(secretAuthorized&&secretToken()){
+                    const del=button('Delete from store');
+                    del.style.cssText='color:#f0a3a3;border-color:#95666b';
+                    del.title='Permanently remove this public skin for everyone';
+                    del.addEventListener('click',async()=>{
+                        const token=secretToken();
+                        if(!secretAuthorized||!/^[a-f0-9]{64}$/.test(token)){status.textContent='Unlock Secret first';return;}
+                        if(!window.confirm('Delete "'+meta.label+'" from the public store for everyone?'))return;
+                        del.disabled=true;status.textContent='Deleting…';
+                        try{
+                            const result=await secretRequest('skin-remove',{token,id:meta.id});
+                            if(!result.ok){
+                                if(result.status===401){void secretValidate();throw Error('Secret session expired');}
+                                if(result.status===404||result.status===405)throw Error('Relay update required');
+                                throw Error('Could not delete skin');
+                            }
+                            nxCommunityForget(meta.id);
+                            entries=entries.filter(x=>x.id!==meta.id);
+                            onChange();render();await refresh();status.textContent='Skin deleted from store';
+                        }catch(e){status.textContent=e.message;}finally{del.disabled=false;}
+                    });
+                    tile.append(del);
+                }
+                grid.append(tile);
                 nxCommunityLoad(meta.id).then(record=>{if(img.isConnected&&record?.hat===meta.hat)img.src=record.src;});
             }
             if(loaded&&!items.length)grid.append(make('span','aio-hat-selected','No community skins yet'));
@@ -3551,7 +3584,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.77',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.78',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 

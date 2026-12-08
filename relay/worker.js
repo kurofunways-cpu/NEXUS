@@ -108,7 +108,7 @@ async function skinCatalogRequest(req,env,storage){
   return reply(result.status,result.data);
 }
 
-const secretRoutes=new Set(['/secret/login','/secret/session','/secret/logout','/secret/module']);
+const secretRoutes=new Set(['/secret/login','/secret/session','/secret/logout','/secret/module','/secret/skin-remove']);
 const secretHeaders=origin=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Cache-Control':'no-store','Vary':'Origin','Content-Type':'application/json'});
 const secretResponse=(origin,status,data)=>new Response(JSON.stringify(data),{status,headers:secretHeaders(origin)});
 const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
@@ -145,6 +145,19 @@ async function secretAuth(req,env,storage){
     return true;
   });
   if(!valid)return reply(401);
+  if(path==='/secret/skin-remove'){
+    if(!communityId(body.id))return reply(400);
+    const admin=env.NEXUS_SKIN_ADMIN_TOKEN;
+    if(typeof admin!=='string'||admin.length<32)return reply(503);
+    // Only the auth object may forward the operator credential; never
+    // return it to the browser or accept a client-side "admin" flag.
+    const catalog=env.ROOMS.get(env.ROOMS.idFromName('nexus-community-skins-v1'));
+    const target=new URL('/skins/remove',req.url);
+    const result=await catalog.fetch(new Request(target,{method:'POST',headers:{'Origin':origin,'Authorization':'Bearer '+admin,'Content-Type':'application/json'},body:JSON.stringify({id:body.id})}));
+    if(!result.ok)return reply(result.status);
+    const data=await result.json();
+    return reply(data.ok===true?200:502,{ok:data.ok===true});
+  }
   if(path==='/secret/module'){
     const key=env.NEXUS_MODULE_KEY;
     if(typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))return reply(503);
