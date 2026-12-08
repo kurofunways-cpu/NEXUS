@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.54
+// @version      3.9.55
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -168,18 +168,9 @@
     }
     function peerRealHatName(id){
         if(id===0)return 'No Hat';
-        if(id===14)return 'Winter Hat';
         if(id>=1&&id<=11)return HAT_BUY_CATALOG[id-1][0];
-        // Resolve seasonal IDs from the native shop artwork, never the chosen skin.
-        const items=get('hat_menu_content')?.querySelectorAll('.menu-item')||[];
-        for(const item of items){
-            const name=item.querySelector('.header')?.textContent.trim();
-            if(!HAT_BUY_CATALOG.some(([n])=>n===name))continue;
-            for(const image of item.querySelectorAll('img')){
-                const match=(image.getAttribute('src')||'').match(/(?:^|\/)hat_(\d+)\.(?:webp|png)(?:[?#].*)?$/i);
-                if(match&&Number(match[1])===id)return name;
-            }
-        }
+        const session=ws&&hatSessions.get(ws),winter=session&&confirmedWinterHatId(session,hatBuyList(get('hat_menu_content')));
+        if(winter!==null&&winter!==undefined&&id===winter)return 'Winter Hat';
         return 'Hat #'+id;
     }
     function peerHatRows(targets,peers,names,now,self){
@@ -729,7 +720,7 @@
             if (now-lastPlayerTick>1000) clearSince=null;
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
-            lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
+            lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y,hat:scan.hat}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
             if(scan&&secretAuthorized)creatorTimingPacket(now,document.hidden);else creatorTimingLast=null;
             updateMillTravel(now);observeManual(now);settleMill(now);
             creatorClown=!!scan?.clown;
@@ -1489,7 +1480,7 @@
         return a;
     }
     const nxHatCatalog=new Map([[1,nxBushArtwork()],[14,[]]]);
-    const nxHatImages=new Map(),nxHatBitmapIds=new WeakMap();
+    const nxHatImages=new Map(),nxHatBitmapSources=new WeakMap(),nxNativeHatAssets=new Map();
     function nxHatChoice(id){
         const skins=nxHatCatalog.get(id)||[];
         return skins.find(x=>x.id===cfg.hatSkins?.[id])||null;
@@ -1499,14 +1490,53 @@
         if(!nxHatImages.has(skin.id)){const image=new Image();image.src=skin.src;nxHatImages.set(skin.id,image);}
         return nxHatImages.get(skin.id);
     }
-    function nxHatAssetId(img){
-        if(!img||typeof img!=='object')return null;
-        if(nxHatBitmapIds.has(img))return nxHatBitmapIds.get(img);
-        const source=img.currentSrc||img.src||'';
-        const match=typeof source==='string'&&source.match(/(?:^|\/)hat_(\d+)\.(?:png|webp)(?:[?#].*)?$/i);
-        const id=match?Number(match[1]):null;
-        return nxHatCatalog.has(id)?id:null;
+    // Protocol IDs and image filenames are independent. Learn the actual
+    // asset from the native shop row identified by its exact equipment name.
+    function nxAssetKey(raw){
+        if(typeof raw!=='string'||!raw)return null;
+        try{
+            const u=new URL(raw,document.baseURI);
+            return /^https?:$/.test(u.protocol)&&/\.(?:png|webp|svg|jpe?g)$/i.test(u.pathname)?u.origin+u.pathname:null;
+        }catch{return null;}
     }
+    function nxHatSource(img){
+        if(!img||typeof img!=='object')return null;
+        return nxHatBitmapSources.get(img)||nxAssetKey(img.currentSrc||img.src||'');
+    }
+    function nxHatRowIcon(row){
+        const imgs=[...row.querySelectorAll('img')].filter(el=>!el.closest('button,.hat_action_button,.action'));
+        const candidates=imgs.map(el=>({el,raw:el.currentSrc||el.getAttribute('src'),background:false})).filter(v=>nxAssetKey(v.raw));
+        if(candidates.length===1)return candidates[0];
+        if(candidates.length)return null;
+        const backgrounds=[...row.querySelectorAll('[style]')].filter(el=>!el.closest('button,.hat_action_button,.action')).map(el=>{
+            const match=(el.style.backgroundImage||'').match(/^url\(\s*(['"]?)(.*?)\1\s*\)$/i);
+            return {el,raw:match?.[2],background:true};
+        }).filter(v=>nxAssetKey(v.raw));
+        return backgrounds.length===1?backgrounds[0]:null;
+    }
+    function nxReadNativeHatRows(content){
+        const entries=new Map(),ambiguous=new Set();
+        if(!content)return entries;
+        for(const row of content.querySelectorAll('.menu-item')){
+            const name=row.querySelector('.header')?.textContent.trim().toLowerCase();
+            const family=NX_HAT_FAMILIES.find(f=>f[1].toLowerCase()===name);
+            const icon=family&&nxHatRowIcon(row);
+            if(!family||!icon)continue;
+            const id=family[0];
+            if(entries.has(id)){entries.delete(id);ambiguous.add(id);continue;}
+            if(!ambiguous.has(id))entries.set(id,{...icon,key:nxAssetKey(icon.raw),row});
+        }
+        const counts=new Map();
+        for(const v of entries.values())counts.set(v.key,(counts.get(v.key)||0)+1);
+        for(const [id,v] of entries)if(counts.get(v.key)!==1)entries.delete(id);
+        return entries;
+    }
+    function nxHatAssetId(img){
+        const key=nxHatSource(img);if(!key)return null;
+        for(const [id,entry] of nxNativeHatAssets)if(entry.key===key&&nxHatCatalog.has(id))return id;
+        return null;
+    }
+    function nxNativeOriginal(id){return nxNativeHatAssets.get(id)?.raw||null;}
     function nxHatDraw(ctx,img,args){
         const id=nxHatAssetId(img);
         if(id===null||id===14||!nxHatChoice(id))return null;
@@ -1519,24 +1549,39 @@
             const [x,y,dw,dh]=dest,m=ctx.getTransform(),scale=Math.sqrt(Math.abs(m.a*m.d-m.b*m.c));
             const cx=x+dw/2,cy=y+dh/2,now=performance.now();
             const wearer=resolveWinterWearer(playerDirections,ownPosition,m.a*cx+m.c*cy+m.e,m.b*cx+m.d*cy+m.f,ctx.canvas.width,ctx.canvas.height,scale,myId,now,winterPositionHistory,winterRenderTracks);
-            if(!wearer||wearer.id!==myId)return null;
+            if(!wearer||wearer.id!==myId||ownPosition.hat!==id)return null;
         }
         const image=nxHatImage(id),w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
         if(!image?.complete||!image.naturalWidth||!w||!h)return null;
         const mapped=args.length===2?[...args,w,h]:args.length===4?args:args.length===8?[args[0]*image.naturalWidth/w,args[1]*image.naturalHeight/h,args[2]*image.naturalWidth/w,args[3]*image.naturalHeight/h,...args.slice(4)]:null;
         return mapped?{image,args:mapped}:null;
     }
+    const nxMarkedHatIcons=new Set();
     function nxHatShopUi(){
         let style=get('aio-nx-hat-style');
         if(!style){style=document.createElement('style');style.id='aio-nx-hat-style';(document.head||document.documentElement).append(style);}
-        const css=[];
-        for(const [id] of NX_HAT_FAMILIES){
+        const content=get('hat_menu_content'),entries=nxReadNativeHatRows(content);
+        if(content&&content.querySelector('.menu-item')){
+            nxNativeHatAssets.clear();
+            for(const [id,entry] of entries)nxNativeHatAssets.set(id,entry);
+        }
+        const css=[],active=new Set();
+        for(const [id,entry] of entries){
             if(id===14)continue;
             const skin=nxHatChoice(id);if(!skin)continue;
-            const selector='#hat-menu img[src*="hat_'+id+'." i],#hat-menu img[srcset*="hat_'+id+'." i]';
-            css.push(selector+'{content:url('+JSON.stringify(skin.src)+')!important;object-fit:contain!important}');
+            const el=entry.el,mark='nx-hat-'+id;
+            if(el.getAttribute('data-nx-native-hat')!==mark)el.setAttribute('data-nx-native-hat',mark);
+            active.add(el);nxMarkedHatIcons.add(el);
+            const selector='#hat-menu [data-nx-native-hat="'+mark+'"]',url='url('+JSON.stringify(skin.src)+')';
+            css.push(selector+'{'+(entry.background?'background-image:'+url+'!important;background-size:contain!important;background-repeat:no-repeat!important':'content:'+url+'!important;object-fit:contain!important')+'}');
         }
+        for(const el of nxMarkedHatIcons)if(!active.has(el)){el.removeAttribute('data-nx-native-hat');nxMarkedHatIcons.delete(el);}
         const value=css.join('\n');if(style.textContent!==value)style.textContent=value;
+        for(const image of document.querySelectorAll('#aio-hat-skins img[data-nx-original]')){
+            const src=nxNativeOriginal(Number(image.dataset.nxOriginal));
+            if(src){if(image.getAttribute('src')!==src)image.setAttribute('src',src);image.style.visibility='visible';}
+            else {image.removeAttribute('src');image.style.visibility='hidden';}
+        }
     }
 
     const winterHatImages=new Map(), winterHatBitmaps=new WeakSet();
@@ -1567,9 +1612,9 @@
         window.createImageBitmap=function(source,...args){
             const result=Reflect.apply(originalBitmap,this,[source,...args]);
             if(args.length>1)return result;
-            const id=nxHatAssetId(source),winter=isWinterHatSource(source);
-            if(id===null&&!winter)return result;
-            return result.then(bitmap=>{if(winter)winterHatBitmaps.add(bitmap);if(id!==null)nxHatBitmapIds.set(bitmap,id);return bitmap;});
+            const key=nxHatSource(source),winter=isWinterHatSource(source);
+            if(!key&&!winter)return result;
+            return result.then(bitmap=>{if(winter)winterHatBitmaps.add(bitmap);if(key)nxHatBitmapSources.set(bitmap,key);return bitmap;});
         };
     }
 
@@ -1798,7 +1843,7 @@
                 card.classList.toggle('aio-skin-active',selected===skin.id);card.setAttribute('aria-pressed',String(selected===skin.id));
                 const image=document.createElement('img');image.alt=skin.label;image.draggable=false;image.loading='lazy';image.decoding='async';
                 if(skin.src)image.src=skin.src;
-                else {const native=get('hat_menu_content')?.querySelector('img[src*="hat_'+active+'."]');if(native)image.src=native.getAttribute('src');else image.style.visibility='hidden';}
+                else {image.dataset.nxOriginal=String(active);const src=nxNativeOriginal(active);if(src)image.src=src;else image.style.visibility='hidden';}
                 const label=document.createElement('span');label.textContent=skin.label;
                 if(skin.realistic){card.style.borderColor='#9b8964';card.title='Realistic material illustration';}
                 card.append(image,label);card.addEventListener('click',e=>{
@@ -2251,7 +2296,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.54',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.55',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2264,7 +2309,7 @@
     const HAT_BUY_CATALOG=[
         ['Bush Hat',250],['Berserker Gear',5000],['Jungle Gear',3000],['Crystal Gear',5000],
         ['Spike Gear',1000],['Immunity Gear',4000],['Boost Hat',1500],['Apple Hat',150],
-        ['Scuba Gear',4000],['Hood',3500],['Demolist',4000],['Winter Hat',700],["Pumpking's Curse",1000]
+        ['Scuba Gear',4000],['Hood',3500],['Demolist',4000],['Winter Hat',700]
     ];
     const hatSessions=new WeakMap();
     const HAT_SEND_GAP=180,HAT_RETRY_MIN=3500,HAT_RETRY_MAX=30000;
@@ -2299,33 +2344,35 @@
     }
     function hatBuyList(content){
         if(!content)return null;
-        const items=[...content.querySelectorAll('.menu-item')];
-        if(items.length!==HAT_BUY_CATALOG.length)return null;
-        const out=[];
-        for(let i=0;i<items.length;i++){
-            const item=items[i],header=item.querySelector('.header'),button=item.querySelector('.hat_action_button');
-            const [name,price]=HAT_BUY_CATALOG[i];
-            if(!header||!button||header.textContent.trim().toLowerCase()!==name.toLowerCase())return null;
-            const state=button.textContent.trim().toUpperCase();
+        const out=new Map(),duplicate=new Set();
+        for(const item of content.querySelectorAll('.menu-item')){
+            const header=item.querySelector('.header'),button=item.querySelector('.hat_action_button');
+            const i=HAT_BUY_CATALOG.findIndex(([name])=>name.toLowerCase()===header?.textContent.trim().toLowerCase());
+            if(i<0||!button)continue;
+            const name=HAT_BUY_CATALOG[i][0],price=HAT_BUY_CATALOG[i][1],state=button.textContent.trim().toUpperCase();
             if(state==='BUY'){
-                const priceNode=item.querySelector('.hat_price_tag,.pricing');
-                const raw=priceNode?.textContent.trim().replace(/[,\s]/g,'');
-                if(!raw||!/^[0-9]+$/.test(raw)||Number(raw)!==price)return null;
-            }else if(!['EQUIP','UNEQUIP','EQUIPPED'].includes(state))return null;
-            out.push({id:i+1,state});
+                const raw=item.querySelector('.hat_price_tag,.pricing')?.textContent.trim().replace(/[,\s]/g,'');
+                if(!raw||!/^[0-9]+$/.test(raw)||Number(raw)!==price)continue;
+            }else if(!['EQUIP','UNEQUIP','EQUIPPED'].includes(state))continue;
+            if(out.has(name)){out.delete(name);duplicate.add(name);}
+            if(!duplicate.has(name))out.set(name,state);
         }
         return out;
     }
-    function hatSessionCatalog(s){
-        // Prefer a complete server-provided catalog if the known first eleven
-        // IDs agree. Otherwise retain the current thirteen-slot store order.
-        const ids=[...s.states.keys()].sort((a,b)=>a-b);
-        return ids.length===13&&ids.slice(0,11).every((id,i)=>id===i+1)?ids:Array.from({length:13},(_,i)=>i+1);
+    function confirmedWinterHatId(s,list){
+        // Do not infer the seasonal equipment ID from a sprite filename.
+        if(!list||list.size!==HAT_BUY_CATALOG.length||!list.has('Winter Hat'))return null;
+        const ids=[...s.states.keys()];
+        if(ids.length!==12||!Array.from({length:11},(_,i)=>i+1).every(id=>s.states.has(id)))return null;
+        const extras=ids.filter(id=>id>11);
+        return extras.length===1?extras[0]:null;
     }
     function hatPurchasePlan(s,list,now){
-        const ids=hatSessionCatalog(s),owned=new Set(),missing=[],unknown=[];
-        for(let i=0;i<ids.length;i++){
-            const id=ids[i],state=s.states.get(id),dom=list?.[i]?.state;
+        const winter=confirmedWinterHatId(s,list),owned=new Set(),missing=[],unknown=[];
+        const entries=HAT_BUY_CATALOG.map(([name],i)=>[i<11?i+1:winter,name]);
+        for(const [id,name] of entries){
+            if(id===null){unknown.push(name);continue;}
+            const state=s.states.get(id),dom=list?.get(name);
             if(state===1||state===2||(state!==0&&dom&&dom!=='BUY')){
                 owned.add(id);s.attempts.delete(id);
             }else if(state===0||dom==='BUY')missing.push(id);
@@ -2349,8 +2396,8 @@
         if(automationBlocked()){setText(status,'Waiting for a match');return;}
         const list=hatBuyList(get('hat_menu_content'));
         const plan=hatPurchasePlan(s,list,now);
-        if(plan.owned.size===13){setText(status,'All 13 hats purchased · this server');return;}
-        const progress=plan.owned.size+'/13 hats confirmed';
+        if(plan.owned.size===HAT_BUY_CATALOG.length){setText(status,'All 12 hats purchased · this server');return;}
+        const progress=plan.owned.size+'/12 hats confirmed';
         if(!plan.missing.length){setText(status,progress+' · waiting for shop data');return;}
         if(creatorPending||millJob||socket.bufferedAmount>=2048||now<s.manualUntil||now<s.nextSend){
             setText(status,progress+' · waiting');return;
@@ -2607,7 +2654,7 @@
             if(top&&top.parentElement===menu)top.after(control);
             else menu.prepend(control);
         }
-        paintHatShop();
+        paintHatShop();nxHatShopUi();
         if(!winterUiObserver)observeWinterHatUi();
     }
 
