@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.83
+// @version      3.9.84
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -5875,12 +5875,50 @@ function nxMobileInit(){
 
 
     // Gamepad support: local input only; no new relay data or credentials.
-    const nxPadDefaults={enabled:true,custom:false,localAimSync:true,visualOffset:0,dead:.24,mx:0,my:1,ax:2,ay:3,moveY:false,aimY:false,primary:0,secondary:1,heal:2,build:3,hold1:4,hold2:5,mill:6,attack:7,settings:8,menu:9,auto:11,up:12,down:13,left:14,right:15,slot:3};
-    const nxPadActions={primary:'Primary / confirm',secondary:'Secondary / back',heal:'Heal',build:'Build slot',hold1:'Hold 1',hold2:'Hold 2',mill:'Auto PowerMill',attack:'Attack (hold)',settings:'Settings',menu:'Main menu',auto:'Auto attack',up:'D-pad up',down:'D-pad down',left:'D-pad left',right:'D-pad right'};
+    const nxPadDefaults={enabled:true,custom:false,localAimSync:true,visualOffset:0,dead:.24,mx:0,my:1,ax:2,ay:3,moveY:false,aimY:false,primary:0,secondary:1,heal:2,build:3,spike:4,trap:5,hold1:-1,hold2:-1,mappingRevision:2,mill:6,attack:7,settings:8,menu:9,auto:11,up:12,down:13,left:14,right:15,slot:3};
+    const nxPadActions={primary:'Primary / confirm',secondary:'Secondary / back',heal:'Heal',build:'Select build slot',spike:'Place Spike',trap:'Place Trap',hold1:'Hold 1',hold2:'Hold 2',mill:'Auto PowerMill',attack:'Attack (hold)',settings:'Settings',menu:'Main menu',auto:'Auto attack',up:'D-pad up',down:'D-pad down',left:'D-pad left',right:'D-pad right'};
     let nxPadVisualStats={draws:0,lastAt:0,lastNative:0,lastApplied:0,swing:0,kind:''},nxPadLastAttackAt=-Infinity;
     let nxPadState=null,nxPadUIAt=0,nxPadDevice='',nxPadRaw='',nxPadStatus='Press a controller button to detect it.',nxPadLearn=null,nxPadLife=-1;
+    const nxPadNames=['A','B','X','Y','LB','RB','LT','RT','Select / Back','Start','L3','R3','D-pad ↑','D-pad ↓','D-pad ←','D-pad →','Home'];
+    function nxPadMigrate(saved){
+        const c=Object.assign({},nxPadDefaults,saved||{});
+        if(saved?.mappingRevision!==2){
+            for(const k of Object.keys(nxPadActions))if(k!=='spike'&&k!=='trap'&&(c[k]===4||c[k]===5))c[k]=-1;
+            c.spike=4;c.trap=5;c.mappingRevision=2;
+        }
+        return c;
+    }
+    function nxPadName(i){
+        return i<0?'Unassigned':nxPadNames[i]||'Button '+(i+1);
+    }
+    function nxPadRemap(c,k,id){
+        if(!Object.prototype.hasOwnProperty.call(nxPadActions,k)||!Number.isInteger(id)||id< -1||id>63)return c;
+        const out={...c,mappingRevision:2};
+        const old=out[k];
+        if(id>=0&&old!==id){
+            const conflicts=Object.keys(nxPadActions).filter(a=>a!==k&&out[a]===id);
+            for(const a of conflicts)out[a]=-1;
+            if(conflicts.length===1&&old>=0&&!Object.keys(nxPadActions).some(a=>a!==k&&out[a]===old))out[conflicts[0]]=old;
+        }
+        out[k]=id;return out;
+    }
+    function nxPadRefreshBindings(){
+        const c=nxPadConfig();
+        for(const e of document.querySelectorAll('#nx-gamepad-panel [data-nx-pad-bind]')){
+            const k=e.dataset.nxPadBind,learning=nxPadLearn?.k===k;
+            const label=learning?'Press a button…':nxPadName(c[k]);
+            setText(e,label);e.setAttribute('aria-pressed',String(learning));
+        }
+    }
+    function nxPadAssign(k,id){
+        nxPadStop(nxPadState);
+        cfg.nxGamepad=nxPadRemap(nxPadConfig(),k,id);save();nxPadRefreshBindings();
+    }
+    function nxPadCancelLearn(){
+        nxPadLearn=null;nxPadRefreshBindings();
+    }
     function nxPadConfig(){
-        const c=Object.assign({},nxPadDefaults,cfg.nxGamepad||{});
+        const c=nxPadMigrate(cfg.nxGamepad);
         for(const k of Object.keys(nxPadActions))if(!Number.isInteger(c[k])||c[k]<-1||c[k]>63)c[k]=nxPadDefaults[k];
         for(const k of ['mx','my','ax','ay'])if(!Number.isInteger(c[k])||c[k]<0||c[k]>15)c[k]=nxPadDefaults[k];
         c.dead=Math.max(.10,Math.min(.65,Number(c.dead)||.24));
@@ -5965,6 +6003,27 @@ function nxMobileInit(){
             if(!a.matches('select,input[type=range]'))a.click();
         }
     }
+    // Single deliberate placement per press, using the inventory's actual
+    // owned item IDs (never substitute a weapon if the structure is locked).
+    function nxPadBuildId(kind,items){
+        const ids=kind==='spike'?[7,20]:kind==='trap'?[9]:[];
+        return ids.find(id=>items.includes(id))??null;
+    }
+    function nxPadPlace(kind,direction){
+        const id=nxPadBuildId(kind,inventory),socket=ws,restore=heldItem;
+        if(id===null||!direction||!alive||blocked()||automationBlocked()||creatorPending||millJob||batchPending||restorePending||
+            holdOneDown||!Number.isInteger(restore)||!inventory.includes(restore)||socket?.readyState!==1||socket.bufferedAmount>=2048)return false;
+        const d=direction.slice(),wasAttack=attacking,wasAuto=autoAttacking;
+        manualPriority();
+        try{
+            if(wasAuto)send(23,0);
+            send(18);send(2,id);
+            try{send(19,...d);}finally{send(18);send(2,restore);send(13,...d);}
+            if(wasAuto)send(23,1);
+            if(wasAttack)send(nativeAttackKind,...d);
+            return true;
+        }catch{return false;}
+    }
     function nxPadHold(s,buttons,edge,now){
         if(s.holdOwned){
             const name=s.holdOwned==='Digit1'?'hold1':'hold2';
@@ -5989,36 +6048,50 @@ function nxMobileInit(){
         const section=document.createElement('section');section.dataset.aioGroup='Gamepad';section.id='nx-gamepad-panel';
         const title=document.createElement('h3');title.className='aio-skin-heading';title.textContent='Gamepad';
         const status=document.createElement('p');status.id='nx-gamepad-status';status.className='aio-hat-selected';
-        const raw=document.createElement('p');raw.id='nx-gamepad-raw';raw.style.cssText='font:12px/1.5 system-ui;overflow-wrap:anywhere;white-space:pre-wrap;';
-        const info=document.createElement('p');info.textContent='Connect in native controller mode. Left stick moves, right stick aims. Press a button to detect. Release all controls before play. D-pad navigates menus; A confirms; B backs out of settings. Touch is still needed for text and file inputs.';
-        section.append(title,status,raw,info);
-        const row=(label,input)=>{const r=document.createElement('label');r.className='aio-row';r.append(document.createTextNode(label),input);section.append(r);};
+        const info=document.createElement('p');info.textContent='Left stick: Move • Right stick: Aim. Tap a button beside an action, then press the desired button on your controller. If already assigned, the two bindings swap. Tap the same row again to cancel.';
+        const live=document.createElement('p');live.id='nx-gamepad-pressed';live.style.cssText='font-size:13px;font-weight:600;overflow-wrap:anywhere;';live.textContent='Pressed: none';
         const inputs={};
-        for(const [k,label] of [['enabled','Enable gamepad'],['custom','Enable non-standard controller mapping'],['moveY','Invert movement Y'],['aimY','Invert aim Y'],['localAimSync','Sync local avatar with right stick']]){
-            const e=document.createElement('input');e.type='checkbox';e.checked=!!nxPadConfig()[k];e.onchange=()=>nxPadSet(k,e.checked);inputs[k]=e;row(label,e);
+        const row=(parent,label,input)=>{const r=document.createElement('label');r.className='aio-row';r.append(document.createTextNode(label),input);parent.append(r);};
+        const toggle=(parent,k,label)=>{const e=document.createElement('input');e.type='checkbox';e.checked=!!nxPadConfig()[k];e.onchange=()=>{nxPadCancelLearn();nxPadSet(k,e.checked);};inputs[k]=e;row(parent,label,e);};
+        section.append(title,status);toggle(section,'enabled','Enable gamepad');section.append(info,live);
+        const names=['primary','secondary','attack','heal','spike','trap','mill','auto','build','settings','menu','hold1','hold2','up','down','left','right'];
+        const map=document.createElement('div');map.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:6px;max-width:100%;';
+        for(const k of names){
+            const r=document.createElement('div');r.className='aio-row';r.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:44px;padding:4px 6px;border:1px solid #62717b;border-radius:6px;box-sizing:border-box;';
+            const label=document.createElement('span');label.textContent=nxPadActions[k];label.style.cssText='flex:1;min-width:0;overflow-wrap:anywhere;';
+            const e=document.createElement('button');e.type='button';e.className='aio-bind';e.dataset.nxPadBind=k;e.textContent=nxPadName(nxPadConfig()[k]);e.setAttribute('aria-label','Change '+nxPadActions[k]);e.style.cssText='min-width:82px;min-height:44px;max-width:55%;white-space:normal;';
+            e.onclick=()=>{
+                if(nxPadLearn?.k===k){nxPadCancelLearn();nxPadStatus='Mapping cancelled.';nxPadUpdateUI(true);return;}
+                nxPadStop(nxPadState);nxPadLearn={k,el:e,ready:false};nxPadStatus='Release buttons, then press a button for '+nxPadActions[k]+'.';nxPadRefreshBindings();nxPadUpdateUI(true);
+            };
+            const clear=document.createElement('button');clear.type='button';clear.className='aio-bind';clear.textContent='×';clear.title='Unassign '+nxPadActions[k];clear.setAttribute('aria-label',clear.title);clear.style.cssText='min-width:36px;min-height:44px;padding:4px;';
+            clear.onclick=()=>{nxPadCancelLearn();nxPadAssign(k,-1);nxPadStatus=nxPadActions[k]+' unassigned.';nxPadUpdateUI(true);};
+            r.append(label,e,clear);map.append(r);
         }
-        const dead=document.createElement('input');dead.type='range';dead.min='.10';dead.max='.65';dead.step='.01';dead.value=nxPadConfig().dead;dead.onchange=()=>nxPadSet('dead',Number(dead.value));inputs.dead=dead;row('Stick dead zone',dead);
+        section.append(map);
+        const cancel=document.createElement('button');cancel.type='button';cancel.className='aio-bind';cancel.textContent='Cancel remapping';cancel.onclick=()=>{nxPadCancelLearn();nxPadStatus='Mapping cancelled.';nxPadUpdateUI(true);};section.append(cancel);
+        const reset=document.createElement('button');reset.type='button';reset.className='aio-bind';reset.textContent='Reset controller to defaults';reset.onclick=()=>{
+            nxPadCancelLearn();nxPadStop(nxPadState);cfg.nxGamepad={...nxPadDefaults};save();nxPadRefreshBindings();
+            for(const [k,e] of Object.entries(inputs)){if(e.type==='checkbox')e.checked=!!nxPadDefaults[k];else e.value=nxPadDefaults[k];}
+            nxPadStatus='Default buttons restored: LB = Spike, RB = Trap.';nxPadUpdateUI(true);
+        };
+        section.append(reset);
+        const advanced=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Advanced / controller diagnostics';summary.style.cssText='padding:12px 0;cursor:pointer;';advanced.append(summary);section.append(advanced);
+        for(const [k,label] of [['custom','Enable non-standard controller mapping'],['moveY','Invert movement Y'],['aimY','Invert aim Y'],['localAimSync','Sync local avatar with right stick']])toggle(advanced,k,label);
+        const dead=document.createElement('input');dead.type='range';dead.min='.10';dead.max='.65';dead.step='.01';dead.value=nxPadConfig().dead;dead.onchange=()=>nxPadSet('dead',Number(dead.value));inputs.dead=dead;row(advanced,'Stick dead zone',dead);
         const select=(k,label,min,max)=>{
             const e=document.createElement('select');e.setAttribute('aria-label',label);
-            for(let i=min;i<=max;i++){const o=document.createElement('option');o.value=i;o.textContent=i<0?'Off':String(i);e.append(o);}
-            e.value=nxPadConfig()[k];e.onchange=()=>nxPadSet(k,Number(e.value));inputs[k]=e;row(label,e);return e;
+            for(let i=min;i<=max;i++){const o=document.createElement('option');o.value=i;o.textContent=String(i);e.append(o);}
+            e.value=nxPadConfig()[k];e.onchange=()=>nxPadSet(k,Number(e.value));inputs[k]=e;row(advanced,label,e);
         };
         for(const [k,l] of [['mx','Move X axis'],['my','Move Y axis'],['ax','Aim X axis'],['ay','Aim Y axis']])select(k,l,0,15);
         select('slot','Build slot (3–12)',3,12);
         const offset=document.createElement('select');offset.setAttribute('aria-label','Visual aim correction');
         for(const n of [-180,-90,0,90,180]){const o=document.createElement('option');o.value=n;o.textContent=n+'°';offset.append(o);}
-        offset.value=nxPadConfig().visualOffset;offset.onchange=()=>nxPadSet('visualOffset',Number(offset.value));inputs.visualOffset=offset;row('Visual aim correction (only appearance)',offset);
-        const diagnostic=document.createElement('p');diagnostic.id='nx-gamepad-visual';diagnostic.style.cssText='font:12px/1.5 system-ui;overflow-wrap:anywhere;';section.append(diagnostic);
-        for(const [k,label] of Object.entries(nxPadActions)){
-            const e=select(k,label,-1,63),learn=document.createElement('button');learn.type='button';learn.className='aio-bind';learn.textContent='Learn '+label;
-            learn.onclick=()=>{nxPadStop(nxPadState);nxPadLearn={k,el:e,ready:false};nxPadStatus='Release all buttons, then press the desired button.';nxPadUpdateUI(true);};
-            section.append(learn);
-        }
-        const reset=document.createElement('button');reset.type='button';reset.className='aio-bind';reset.textContent='Reset gamepad mapping';reset.onclick=()=>{
-            nxPadLearn=null;nxPadStop(nxPadState);cfg.nxGamepad={...nxPadDefaults};save();
-            for(const [k,e] of Object.entries(inputs)){if(e.type==='checkbox')e.checked=!!nxPadDefaults[k];else e.value=nxPadDefaults[k];}
-        };
-        section.append(reset);status.textContent=nxPadStatus;raw.textContent=nxPadDevice;return section;
+        offset.value=nxPadConfig().visualOffset;offset.onchange=()=>nxPadSet('visualOffset',Number(offset.value));inputs.visualOffset=offset;row(advanced,'Visual aim correction (only appearance)',offset);
+        const raw=document.createElement('p');raw.id='nx-gamepad-raw';raw.style.cssText='font:12px/1.5 system-ui;overflow-wrap:anywhere;white-space:pre-wrap;';
+        const diagnostic=document.createElement('p');diagnostic.id='nx-gamepad-visual';diagnostic.style.cssText='font:12px/1.5 system-ui;overflow-wrap:anywhere;';advanced.append(raw,diagnostic);
+        status.textContent=nxPadStatus;raw.textContent=nxPadDevice;return section;
     }
     function nxPadUpdateUI(force=false){
         const now=performance.now();if(!force&&now-nxPadUIAt<250)return;nxPadUIAt=now;
@@ -6036,19 +6109,23 @@ function nxMobileInit(){
         let pads;try{pads=typeof navigator.getGamepads==='function'?navigator.getGamepads():null;}catch{}
         if(!pads){nxPadStop(nxPadState);nxPadStatus='Gamepad API unavailable in this browser.';nxPadUpdateUI();return;}
         const p=Array.from(pads).find(p=>p?.connected&&p.index===nxPadState?.index)||Array.from(pads).find(p=>p?.connected);
-        if(!p){nxPadStop(nxPadState);nxPadState=null;nxPadDevice=nxPadRaw='';nxPadStatus='No controller detected. Press a button after connecting.';nxPadUpdateUI();return;}
+        if(!p){nxPadStop(nxPadState);nxPadState=null;setText(get('nx-gamepad-pressed'),'Pressed: none');nxPadDevice=nxPadRaw='';nxPadStatus='No controller detected. Press a button after connecting.';nxPadUpdateUI();return;}
         if(!nxPadState||nxPadState.index!==p.index||nxPadState.id!==p.id){nxPadStop(nxPadState);nxPadState={index:p.index,id:p.id,prev:{},armed:false,gameArmed:false,socket:ws,moveOwned:0,attackOwned:false,holdOwned:null,lastAim:null};}
         const s=nxPadState;
         if(s.socket!==ws||nxPadLife!==creatorLife){nxPadStop(s);s.socket=ws;nxPadLife=creatorLife;}
         const pressed=Array.from(p.buttons).flatMap((b,i)=>b.pressed||b.value>=.55?[i]:[]);
         nxPadDevice=p.id+' | '+(p.mapping||'non-standard')+' | '+p.axes.length+' axes, '+p.buttons.length+' buttons';
         nxPadRaw='Axes: '+Array.from(p.axes).map((v,i)=>i+':'+Number(v).toFixed(2)).join('  ')+'\nButtons: '+(pressed.join(', ')||'none');
+        setText(get('nx-gamepad-pressed'),'Pressed: '+(pressed.length?pressed.map(nxPadName).join(' + '):'none'));
         if(nxPadLearn){
             nxPadStop(s);
-            if(!nxPadLearn.el.isConnected){nxPadLearn=null;return;}
+            if(!nxPadLearn.el.isConnected||!visible(get('pop-settings'))||cfg.slateTab!=='gamepad'){nxPadCancelLearn();return;}
             if(!pressed.length)nxPadLearn.ready=true;
-            else if(nxPadLearn.ready){const {k,el}=nxPadLearn;nxPadLearn=null;nxPadSet(k,pressed[0]);el.value=pressed[0];nxPadStatus='Mapped button '+pressed[0]+'. Release all controls.';}
-            nxPadUpdateUI();return;
+            else if(nxPadLearn.ready&&pressed.length===1){
+                const {k}=nxPadLearn,id=pressed[0];nxPadLearn=null;
+                nxPadAssign(k,id);nxPadStatus=nxPadActions[k]+' → '+nxPadName(id)+'. Saved.';
+            }
+            nxPadUpdateUI(true);return;
         }
         if(p.mapping!=='standard'&&!c.custom){nxPadStop(s);nxPadStatus='Non-standard controller: enable custom mapping and inspect the axes/buttons.';nxPadUpdateUI();return;}
         const [mx,my]=nxPadVector(p.axes[c.mx],(c.moveY?-1:1)*(p.axes[c.my]??0),c.dead);
@@ -6104,6 +6181,8 @@ function nxMobileInit(){
         if(edge('primary'))nxPadSend(ws,0,0);
         if(edge('secondary'))nxPadSend(ws,0,1);
         if(edge('build'))nxPadSend(ws,0,c.slot);
+        if(edge('spike'))nxPadPlace('spike',direction);
+        else if(edge('trap'))nxPadPlace('trap',direction);
         if(edge('heal'))manualHealOnce();
         if(edge('mill'))toggleMill();
         if(edge('auto'))nxPadSend(ws,23,autoAttacking?0:1);
