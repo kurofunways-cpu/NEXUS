@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.65
+// @version      3.9.66
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -498,7 +498,7 @@
                     upgradeReceive(m[1]);
                 } else if (socket === ws && m[0] === 19) {
                     const mode=upgradeMode,server=get('server-select')?.value,wasAlive=alive;
-                    resetLife(); opened = false; serverPlayPendingUntil=0;syncUI();
+                    endHatLife(socket);resetLife(); opened = false; serverPlayPendingUntil=0;syncUI();
                     if(wasAlive)upgradeQueueRespawn(socket,mode,server);
                 }
                 return;
@@ -788,7 +788,7 @@
         if(p&&this===ws&&holdSpinActive&&!holdSpinBeforeNativePacket(p))return;
         const result = originalSend.call(this,data);
         if (p && this === ws) {
-            if(p[0]===5&&p.length===2){const session=hatSessions.get(this);if(session)session.manualUntil=performance.now()+500;}
+            if(p[0]===5&&p.length===2)noteNativeHatRequest(this,p[1],performance.now());
             if (p[0] === 14 && p.length === 2) {
                 upgradeChosen(p[1]);
                 if (p[1] === POWERMILL) power = true;
@@ -2803,7 +2803,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.65',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.66',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -2812,23 +2812,55 @@
     // Sandbox purchases are ordinary hat requests (client packet 5).
     // Store confirmations (server packet 5, ID/state pairs) are authoritative.
     // Protocol: Sploop.io Socket API, GreasyFork 550560; Sploop++ 486388.
-    // Keep ownership and retry schedules per game socket, not per life.
+    // Reset ownership on each spawn/death, retain only verified item identity per socket.
     const HAT_BUY_CATALOG=[
         ['Bush Hat',250],['Berserker Gear',5000],['Jungle Gear',3000],['Crystal Gear',5000],
         ['Spike Gear',1000],['Immunity Gear',4000],['Boost Hat',1500],['Apple Hat',150],
         ['Scuba Gear',4000],['Hood',3500],['Demolist',4000],['Winter Hat',700]
     ];
     const hatSessions=new WeakMap();
-    const HAT_SEND_GAP=180,HAT_RETRY_MIN=3500,HAT_RETRY_MAX=30000;
+    const HAT_SEND_GAP=420,HAT_RETRY_MIN=3500,HAT_RETRY_MAX=30000,HAT_ACK_WAIT=1600,HAT_SPAWN_SETTLE=1100,HAT_DOM_SETTLE=450;
     function hatSession(socket){
         let s=hatSessions.get(socket);
-        if(!s){s={mode:null,started:false,states:new Map(),attempts:new Map(),nextSend:0,manualUntil:0};hatSessions.set(socket,s);}
+        if(!s){s={mode:null,started:false,states:new Map(),attempts:new Map(),nextSend:0,manualUntil:0,spawnAt:0,pending:null,dom:new Map(),winterId:null,manualHat:null};hatSessions.set(socket,s);}
         return s;
     }
-    function startHatSession(socket,mode){
+    function resetHatOwnership(s,now){
+        s.states.clear();s.attempts.clear();s.dom.clear();s.pending=null;
+        s.nextSend=now+HAT_SPAWN_SETTLE;s.manualUntil=0;s.manualHat=null;
+    }
+    function endHatLife(socket){
+        const s=hatSessions.get(socket);if(!s)return;
+        resetHatOwnership(s,performance.now());s.started=false;
+    }
+    function startHatSession(socket,mode,now=performance.now()){
         const s=hatSession(socket);
-        if(!s.started||mode!==null)s.mode=mode;
-        s.started=true;
+        // Initial store packets on a new socket may arrive before spawn.
+        // On repeated spawns never inherit the preceding life cache.
+        if(s.started)resetHatOwnership(s,now);
+        s.mode=mode;s.started=true;s.spawnAt=now;s.dom.clear();
+        s.pending=null;s.attempts.clear();s.manualHat=null;s.manualUntil=0;
+        s.nextSend=now+HAT_SPAWN_SETTLE;
+    }
+    function noteNativeHatRequest(socket,id,now){
+        const s=hatSessions.get(socket);if(!s)return;
+        s.manualUntil=Math.max(s.manualUntil,now+1800);
+        s.nextSend=Math.max(s.nextSend,now+HAT_SEND_GAP);
+        // Learn seasonal identity only from the actual native request for
+        // a real user gesture, not a guessed sprite number.
+        if(s.manualHat?.name==='Winter Hat'&&now-s.manualHat.at<=900&&id>11&&id<=64)s.winterId=id;
+        s.manualHat=null;
+    }
+    function recordHatDom(s,list,now){
+        if(!list||now-s.spawnAt<HAT_SPAWN_SETTLE){s.dom.clear();return;}
+        for(const [name,state] of list){
+            const old=s.dom.get(name);
+            if(!old||old.state!==state)s.dom.set(name,{state,since:now});
+        }
+        for(const name of s.dom.keys())if(!list.has(name))s.dom.delete(name);
+    }
+    function stableHatDom(s,name,now){
+        const d=s.dom.get(name);return d&&now-d.since>=HAT_DOM_SETTLE?d.state:null;
     }
     function decodeHatStore(p){
         if(p[0]!==5||p.length<3||(p.length-1)%2||p.length>65)return null;
@@ -2844,8 +2876,15 @@
         const pairs=decodeHatStore(p);if(!pairs)return;
         const s=hatSession(socket);
         for(const [id,state] of pairs){
+            const previous=s.states.get(id);
             s.states.set(id,state);
-            if(state===1||state===2)s.attempts.delete(id);
+            if(state===1||state===2){
+                s.attempts.delete(id);
+                if(s.pending?.id===id)s.pending=null;
+            }else if(previous===1||previous===2){
+                // Server revoked ownership: discard old confirmation and retry.
+                s.attempts.delete(id);s.dom.clear();
+            }
         }
         if(socket===ws&&alive&&cfg.autoBuyHats)queueMicrotask(autoBuyHatTick);
     }
@@ -2868,22 +2907,33 @@
     }
     function confirmedWinterHatId(s,list){
         // Do not infer the seasonal equipment ID from a sprite filename.
-        if(!list||list.size!==HAT_BUY_CATALOG.length||!list.has('Winter Hat'))return null;
+        if(!list||!list.has('Winter Hat'))return null;
+        if(Number.isInteger(s.winterId)&&s.winterId>11&&s.winterId<=64)return s.winterId;
+        if(list.size!==HAT_BUY_CATALOG.length)return null;
         const ids=[...s.states.keys()];
         if(ids.length!==12||!Array.from({length:11},(_,i)=>i+1).every(id=>s.states.has(id)))return null;
         const extras=ids.filter(id=>id>11);
-        return extras.length===1?extras[0]:null;
+        if(extras.length!==1)return null;
+        s.winterId=extras[0];return s.winterId;
     }
     function hatPurchasePlan(s,list,now){
         const winter=confirmedWinterHatId(s,list),owned=new Set(),missing=[],unknown=[];
         const entries=HAT_BUY_CATALOG.map(([name],i)=>[i<11?i+1:winter,name]);
         for(const [id,name] of entries){
             if(id===null){unknown.push(name);continue;}
-            const state=s.states.get(id),dom=list?.get(name);
-            if(state===1||state===2||(state!==0&&dom&&dom!=='BUY')){
+            const state=s.states.get(id),dom=stableHatDom(s,name,now);
+            // Never resend an owned hat's toggle from an obsolete BUY label.
+            if(state===1||state===2){
                 owned.add(id);s.attempts.delete(id);
-            }else if(state===0||dom==='BUY')missing.push(id);
-            else unknown.push(id);
+            }else if(state===0){
+                missing.push(id);
+            }else if(dom==='BUY')missing.push(id);
+            else if(dom&&dom!=='BUY'){
+                // Native UI fallback only once stable in this life. If an
+                // unconfirmed request exists, wait for real store feedback.
+                if(!s.attempts.has(id))owned.add(id);
+                else unknown.push(id);
+            }else unknown.push(id);
         }
         const ready=missing.filter(id=>now>=(s.attempts.get(id)?.next??0));
         ready.sort((a,b)=>(s.attempts.get(a)?.count??0)-(s.attempts.get(b)?.count??0));
@@ -2901,28 +2951,93 @@
         if(s.mode===null){setText(status,'Waiting for game mode');return;}
         if(s.mode!=='sandbox'){setText(status,'Sandbox only');return;}
         if(automationBlocked()){setText(status,'Waiting for a match');return;}
+        if(now-s.spawnAt<HAT_SPAWN_SETTLE){setText(status,'Waiting for shop data');return;}
         const list=hatBuyList(get('hat_menu_content'));
+        recordHatDom(s,list,now);
+        // The native player's currently equipped hat is positive ownership
+        // evidence, not an instruction to toggle it again.
+        if(ownPosition&&now-lastPlayerTick<=1000&&ownPosition.hat>0&&ownPosition.hat<=64&&s.states.get(ownPosition.hat)!==0){
+            s.states.set(ownPosition.hat,2);s.attempts.delete(ownPosition.hat);
+            if(s.pending?.id===ownPosition.hat)s.pending=null;
+        }
         const plan=hatPurchasePlan(s,list,now);
+        if(s.pending&&now>=s.pending.until)s.pending=null;
         if(plan.owned.size===HAT_BUY_CATALOG.length){setText(status,'All 12 hats purchased · this server');return;}
         const progress=plan.owned.size+'/12 hats confirmed';
         if(!plan.missing.length){setText(status,progress+' · waiting for shop data');return;}
-        if(creatorPending||millJob||socket.bufferedAmount>=2048||now<s.manualUntil||now<s.nextSend){
+        if(creatorPending||millJob||s.pending||socket.bufferedAmount>=2048||now<s.manualUntil||now<s.nextSend||hatShopUserInteracting()){
             setText(status,progress+' · waiting');return;
         }
         if(!plan.ready.length){setText(status,progress+' · retrying missing hats automatically');return;}
         const id=plan.ready[0],count=(s.attempts.get(id)?.count??0)+1;
         s.nextSend=now+HAT_SEND_GAP;
         s.attempts.set(id,{count,next:now+Math.min(HAT_RETRY_MAX,HAT_RETRY_MIN*2**Math.min(count-1,4))});
+        s.pending={id,until:now+HAT_ACK_WAIT};
         try{
             if(socket===ws&&alive&&socket.readyState===1&&cfg.autoBuyHats){
                 send(5,id);
                 setText(status,progress+' · '+(count===1?'buying':'retrying')+' hat '+id);
             }
-        }catch{setText(status,progress+' · waiting to retry');}
+        }catch{s.pending=null;setText(status,progress+' · waiting to retry');}
     }
     function retryMissingHats(){
         const s=ws&&hatSessions.get(ws);
         if(s){s.attempts.clear();s.nextSend=0;}
+    }
+
+    let hatHoverRow=null,hatHoverPoint=null,hatHoverLabel=null;
+    function hatShopUserInteracting(){
+        return !!(hatHoverRow?.isConnected&&visible(get('hat-menu'))&&hatHoverPoint&&hatHoverPoint.action);
+    }
+    function hideHatHover(){
+        hatHoverRow=null;hatHoverPoint=null;
+        if(hatHoverLabel)hatHoverLabel.hidden=true;
+    }
+    function updateHatHover(){
+        const menu=get('hat-menu'),row=hatHoverRow,point=hatHoverPoint;
+        if(!menu||!visible(menu)||!row?.isConnected||!menu.contains(row)||!point){hideHatHover();return;}
+        const rect=row.getBoundingClientRect();
+        if(point.x<rect.left||point.x>rect.right||point.y<rect.top||point.y>rect.bottom){hideHatHover();return;}
+        const name=row.querySelector('.header')?.textContent.trim();
+        if(!name){hideHatHover();return;}
+        if(!hatHoverLabel?.isConnected){
+            hatHoverLabel=document.createElement('div');hatHoverLabel.id='aio-native-hat-hover';
+            hatHoverLabel.style.cssText='position:fixed;z-index:2147483646;pointer-events:none;background:#35424a;color:#fff;padding:6px 10px;border:1px solid #71838e;border-radius:5px;font:700 13px/1.3 system-ui,Arial,sans-serif;white-space:nowrap;box-shadow:0 2px 6px #0005;';
+            document.body.append(hatHoverLabel);
+        }
+        if(hatHoverLabel.textContent!==name)hatHoverLabel.textContent=name;
+        hatHoverLabel.hidden=false;
+        const menuRect=menu.getBoundingClientRect(),box=hatHoverLabel.getBoundingClientRect(),w=box.width,h=box.height;
+        // Prefer beside the full shop HUD. On narrow screens place beside
+        // the hovered item without covering its native action button.
+        let x=menuRect.right+8;
+        if(x+w>innerWidth-4)x=menuRect.left-w-8;
+        if(x<4)x=rect.right+8+w<=innerWidth-4?rect.right+8:rect.left-w-8;
+        let y=rect.top+(rect.height-h)/2;
+        if(x<4){x=point.x+14;if(x+w>innerWidth-4)x=point.x-w-14;y=rect.bottom+5;if(y+h>innerHeight-4)y=rect.top-h-5;}
+        hatHoverLabel.style.left=Math.max(4,Math.min(innerWidth-w-4,x))+'px';
+        hatHoverLabel.style.top=Math.max(4,Math.min(innerHeight-h-4,y))+'px';
+    }
+    window.addEventListener('pointermove',e=>{
+        if(e.pointerType==='touch'||!(e.target instanceof Element)){hideHatHover();return;}
+        const row=e.target.closest('#hat-menu #hat_menu_content .menu-item');
+        if(!row){hideHatHover();return;}
+        hatHoverRow=row;hatHoverPoint={x:e.clientX,y:e.clientY,action:!!e.target.closest('.hat_action_button')};updateHatHover();
+    },{capture:true,passive:true});
+    window.addEventListener('blur',hideHatHover);
+    window.addEventListener('resize',updateHatHover);
+    // Pause automated buying before the native mouseup/click handler sends
+    // its request. Observe only, never replace the game's action handlers.
+    for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','touchstart','touchend']){
+        window.addEventListener(type,e=>{
+            if(!e.isTrusted||!(e.target instanceof Element))return;
+            const button=e.target.closest('#hat-menu #hat_menu_content .hat_action_button');
+            const row=button?.closest('.menu-item'),session=ws&&hatSessions.get(ws);
+            if(!row||!session)return;
+            const now=performance.now(),name=row.querySelector('.header')?.textContent.trim();
+            session.manualUntil=Math.max(session.manualUntil,now+1800);
+            session.manualHat={name,at:now};
+        },{capture:true,passive:true});
     }
 
     // Hat shop: preserve the original item nodes, prices, and purchase/equip events.
@@ -2960,7 +3075,8 @@
     },true);
     function setupHatShop(){
         const menu=get('hat-menu'),content=get('hat_menu_content');
-        if(!menu||!content||!menu.contains(content))return;
+        if(!menu||!content||!menu.contains(content)){hideHatHover();return;}
+        updateHatHover();
         if(!get('aio-hat-shop-style')){
             const style=document.createElement('style');style.id='aio-hat-shop-style';
             style.textContent=`
