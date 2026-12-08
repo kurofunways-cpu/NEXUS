@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.49
+// @version      3.9.50
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -1851,7 +1851,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.49',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.50',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -1860,21 +1860,22 @@
     // Sandbox purchases are ordinary hat requests (client packet 5).
     // Store confirmations (server packet 5, ID/state pairs) are authoritative.
     // Protocol: Sploop.io Socket API, GreasyFork 550560; Sploop++ 486388.
-    // Keep ownership and the attempted batch per game socket, not per life.
+    // Keep ownership and retry schedules per game socket, not per life.
     const HAT_BUY_CATALOG=[
         ['Bush Hat',250],['Berserker Gear',5000],['Jungle Gear',3000],['Crystal Gear',5000],
         ['Spike Gear',1000],['Immunity Gear',4000],['Boost Hat',1500],['Apple Hat',150],
         ['Scuba Gear',4000],['Hood',3500],['Demolist',4000],['Winter Hat',700],["Pumpking's Curse",1000]
     ];
     const hatSessions=new WeakMap();
+    const HAT_SEND_GAP=180,HAT_RETRY_MIN=3500,HAT_RETRY_MAX=30000;
     function hatSession(socket){
         let s=hatSessions.get(socket);
-        if(!s){s={sandbox:false,started:false,states:new Map(),attempted:new Set(),sentAt:0,manualUntil:0,done:false,fault:false};hatSessions.set(socket,s);}
+        if(!s){s={mode:null,started:false,states:new Map(),attempts:new Map(),nextSend:0,manualUntil:0};hatSessions.set(socket,s);}
         return s;
     }
     function startHatSession(socket,mode){
         const s=hatSession(socket);
-        if(!s.started||mode!==null)s.sandbox=mode==='sandbox';
+        if(!s.started||mode!==null)s.mode=mode;
         s.started=true;
     }
     function decodeHatStore(p){
@@ -1890,7 +1891,10 @@
     function observeHatStore(socket,p){
         const pairs=decodeHatStore(p);if(!pairs)return;
         const s=hatSession(socket);
-        for(const [id,state] of pairs)s.states.set(id,state);
+        for(const [id,state] of pairs){
+            s.states.set(id,state);
+            if(state===1||state===2)s.attempts.delete(id);
+        }
         if(socket===ws&&alive&&cfg.autoBuyHats)queueMicrotask(autoBuyHatTick);
     }
     function hatBuyList(content){
@@ -1918,46 +1922,53 @@
         const ids=[...s.states.keys()].sort((a,b)=>a-b);
         return ids.length===13&&ids.slice(0,11).every((id,i)=>id===i+1)?ids:Array.from({length:13},(_,i)=>i+1);
     }
-    function hatPurchasePlan(s,list){
-        const ids=hatSessionCatalog(s);
-        const owned=new Set(ids.filter(id=>s.states.get(id)===1||s.states.get(id)===2));
-        if(list)for(let i=0;i<list.length;i++)if(list[i].state!=='BUY'&&s.states.get(ids[i])!==0)owned.add(ids[i]);
-        return {owned,remaining:ids.filter(id=>!owned.has(id)),batch:ids.filter(id=>!owned.has(id)&&!s.attempted.has(id))};
+    function hatPurchasePlan(s,list,now){
+        const ids=hatSessionCatalog(s),owned=new Set(),missing=[],unknown=[];
+        for(let i=0;i<ids.length;i++){
+            const id=ids[i],state=s.states.get(id),dom=list?.[i]?.state;
+            if(state===1||state===2||(state!==0&&dom&&dom!=='BUY')){
+                owned.add(id);s.attempts.delete(id);
+            }else if(state===0||dom==='BUY')missing.push(id);
+            else unknown.push(id);
+        }
+        const ready=missing.filter(id=>now>=(s.attempts.get(id)?.next??0));
+        ready.sort((a,b)=>(s.attempts.get(a)?.count??0)-(s.attempts.get(b)?.count??0));
+        return {owned,missing,unknown,ready};
     }
     function autoBuyHatTick(now=performance.now()){
         const status=get('aio-auto-hat-status');
         if(!cfg.autoBuyHats){setText(status,'Disabled');return;}
-        if(!ws||ws.readyState!==1){setText(status,'Waiting for a match');return;}
-        const s=hatSessions.get(ws);
-        if(!s?.started){setText(status,'Waiting for a match');return;}
-        if(!s.sandbox){setText(status,'Sandbox only');return;}
-        if(s.done){setText(status,'All 13 hats purchased · this server');return;}
+        const socket=ws;
+        if(!socket||socket.readyState!==1){setText(status,'Waiting for a match');return;}
+        const s=hatSessions.get(socket);
+        if(!s?.started||!alive){setText(status,'Waiting for a match');return;}
+        // Wait for late native mode initialization, without reinterpreting a known mode.
+        if(s.mode===null&&!opened&&performance.now()>switchIntentUntil)s.mode=currentMode();
+        if(s.mode===null){setText(status,'Waiting for game mode');return;}
+        if(s.mode!=='sandbox'){setText(status,'Sandbox only');return;}
         if(automationBlocked()){setText(status,'Waiting for a match');return;}
-        if(creatorPending||millJob||ws.bufferedAmount>=2048)return;
         const list=hatBuyList(get('hat_menu_content'));
-        const complete=Array.from({length:13},(_,i)=>i+1).every(id=>s.states.has(id));
-        if(!list&&!complete){setText(status,'Waiting for supported shop layout or server catalog');return;}
-        const plan=hatPurchasePlan(s,list);
-        if(!plan.remaining.length){s.done=true;s.fault=false;setText(status,'All 13 hats purchased · this server');return;}
-        if(s.attempted.size&&now-s.sentAt<3500){setText(status,plan.owned.size+'/13 hats confirmed');return;}
-        if(s.attempted.size){s.fault=true;}
-        if(s.fault){setText(status,plan.owned.size+'/13 hats confirmed · toggle to retry missing hats');return;}
-        if(now<s.manualUntil)return;
-        // Only one batch per connection, including across death and respawn.
-        // Server confirmation, not fabricated UI state, determines success.
-        s.sentAt=now;
+        const plan=hatPurchasePlan(s,list,now);
+        if(plan.owned.size===13){setText(status,'All 13 hats purchased · this server');return;}
+        const progress=plan.owned.size+'/13 hats confirmed';
+        if(!plan.missing.length){setText(status,progress+' · waiting for shop data');return;}
+        if(creatorPending||millJob||socket.bufferedAmount>=2048||now<s.manualUntil||now<s.nextSend){
+            setText(status,progress+' · waiting');return;
+        }
+        if(!plan.ready.length){setText(status,progress+' · retrying missing hats automatically');return;}
+        const id=plan.ready[0],count=(s.attempts.get(id)?.count??0)+1;
+        s.nextSend=now+HAT_SEND_GAP;
+        s.attempts.set(id,{count,next:now+Math.min(HAT_RETRY_MAX,HAT_RETRY_MIN*2**Math.min(count-1,4))});
         try{
-            for(const id of plan.batch){
-                if(!alive||ws.readyState!==1||!s.sandbox||!cfg.autoBuyHats)break;
-                s.attempted.add(id);
+            if(socket===ws&&alive&&socket.readyState===1&&cfg.autoBuyHats){
                 send(5,id);
+                setText(status,progress+' · '+(count===1?'buying':'retrying')+' hat '+id);
             }
-            setText(status,'Buying '+plan.batch.length+' hats…');
-        }catch{s.fault=true;}
+        }catch{setText(status,progress+' · waiting to retry');}
     }
     function retryMissingHats(){
         const s=ws&&hatSessions.get(ws);
-        if(s&&!s.done&&s.fault){s.attempted.clear();s.fault=false;s.sentAt=0;}
+        if(s){s.attempts.clear();s.nextSend=0;}
     }
 
     // Hat shop: preserve the original item nodes, prices, and purchase/equip events.
@@ -3589,7 +3600,7 @@
             automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
             automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
             const autoHats=document.createElement('div');autoHats.className='aio-appearance-card';
-            autoHats.innerHTML='<div class="aio-appearance-title">Hat purchases</div><div class="aio-appearance-desc">Sandbox only. Buy unowned hats in one batch per server connection. Confirmed purchases persist after death. Purchases reduce your score.</div><label class="aio-row">Auto buy all hats (Sandbox) <input id="aio-auto-hat-buy" type="checkbox"></label><div id="aio-auto-hat-status" style="font:11px system-ui;color:#92b5c7">Disabled</div>';
+            autoHats.innerHTML='<div class="aio-appearance-title">Hat purchases</div><div class="aio-appearance-desc">Sandbox only. Buy missing hats automatically, retry unconfirmed purchases with backoff and check ownership after reconnecting. Purchases reduce your score.</div><label class="aio-row">Auto buy all hats (Sandbox) <input id="aio-auto-hat-buy" type="checkbox"></label><div id="aio-auto-hat-status" style="font:11px system-ui;color:#92b5c7">Disabled</div>';
             automation.append(autoHats);
             autoHats.querySelector('#aio-auto-hat-buy').checked=!!cfg.autoBuyHats;
             autoHats.querySelector('#aio-auto-hat-buy').addEventListener('change',e=>{cfg.autoBuyHats=e.target.checked;if(cfg.autoBuyHats)retryMissingHats();save();queueMicrotask(autoBuyHatTick);});
