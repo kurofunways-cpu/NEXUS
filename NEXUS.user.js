@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.69
+// @version      3.9.70
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -3161,7 +3161,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.69',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.70',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -3435,7 +3435,7 @@
     // is never presented as a purchasable/equippable item in our shop.
     function retiredHatName(name){
         const normalized=String(name||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase().replace(/[’‘`´]/g,"'").replace(/\s+/g,' ');
-        return /^(?:pumpkin(?:\s*\x27?s)?\s+curse|pumpkin hat|pumpkin|chapeu de abobora)(?:\s*[:\-–—].*)?$/.test(normalized);
+        return /^(?:pumpking?(?:\s*\x27?s)?\s+curse|pumpking? hat|pumpking?|chapeu de abobora)(?:\s*[:\-–—].*)?$/.test(normalized);
     }
     let retiredHatObserver=null,retiredHatContent=null;
     function observeRetiredHatShop(content){
@@ -3447,7 +3447,9 @@
     function hideRetiredHatRows(content){
         if(!content)return;
         for(const row of content.querySelectorAll('.menu-item')){
-            const retired=retiredHatName(row.querySelector('.header')?.textContent||row.querySelector('img')?.alt);
+            const name=row.querySelector('.header')?.textContent;
+            const desc=row.querySelector('.description')?.textContent.trim().toLowerCase().replace(/\s+/g,' ');
+            const retired=retiredHatName(name)||retiredHatName(row.querySelector('img')?.alt)||desc==='its curse makes you kill';
             if(retired){
                 if(!row.hasAttribute('data-aio-retired-hat')){
                     row.setAttribute('data-aio-retired-hat','');
