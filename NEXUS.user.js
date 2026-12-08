@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.50
+// @version      3.9.51
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -106,6 +106,61 @@
     let peerRetryAt=0, peerLastSent=0, peerStatus='Disabled';
     let peerRoomTag='', peerSent=0, peerReceived=0, peerAccepted=0, peerRoomCount=null, peerLastAck=0;
     const nexusPeers=new Map(), nexusArrows=new Map();
+    const peerPlayerNames=new WeakMap();
+    let peerHatList=null,peerHatListText='';
+    const PEER_HAT_DISTANCE=280;
+    function rememberPeerPlayerNames(socket,m){
+        if(!isGameSocket(socket)||(m[0]!==32&&m[0]!==33))return;
+        let names=peerPlayerNames.get(socket);
+        if(!names){names=new Map();peerPlayerNames.set(socket,names);}
+        if(m[0]===33){if(!Array.isArray(m[3]))return;names.clear();}
+        const rows=m[0]===32?[[m[1],m[2]]]:m[3];
+        for(const row of rows){
+            if(!Array.isArray(row)||!Number.isInteger(row[0])||row[0]<0||row[0]>255)continue;
+            if(typeof row[1]!=='string'){names.delete(row[0]);continue;}
+            const name=row[1].replace(/[\x00-\x1f\x7f]/g,'').trim().slice(0,40);
+            if(name)names.set(row[0],name);else names.delete(row[0]);
+        }
+    }
+    function peerRealHatName(id){
+        if(id===0)return 'No Hat';
+        if(id===14)return 'Winter Hat';
+        if(id>=1&&id<=11)return HAT_BUY_CATALOG[id-1][0];
+        // Resolve seasonal IDs from the native shop artwork, never the chosen skin.
+        const items=get('hat_menu_content')?.querySelectorAll('.menu-item')||[];
+        for(const item of items){
+            const name=item.querySelector('.header')?.textContent.trim();
+            if(!HAT_BUY_CATALOG.some(([n])=>n===name))continue;
+            for(const image of item.querySelectorAll('img')){
+                const match=(image.getAttribute('src')||'').match(/(?:^|\/)hat_(\d+)\.(?:webp|png)(?:[?#].*)?$/i);
+                if(match&&Number(match[1])===id)return name;
+            }
+        }
+        return 'Hat #'+id;
+    }
+    function peerHatRows(targets,peers,names,now,self){
+        const matches=matchNexusPlayers(targets,peers,now,self);
+        return [...matches].filter(([key,t])=>validGamePlayerId(peers.get(key)?.gameId)&&t.id!==self&&t.distance<=PEER_HAT_DISTANCE&&names?.has(t.globalId))
+            .map(([,t])=>({name:names.get(t.globalId),hat:peerRealHatName(t.hat),distance:t.distance}))
+            .sort((a,b)=>a.distance-b.distance||a.name.localeCompare(b.name));
+    }
+    function clearPeerHatList(){
+        if(peerHatList){peerHatList.hidden=true;peerHatList.textContent='';}
+        peerHatListText='';
+    }
+    function renderPeerHatList(now){
+        if(!document.body||blocked()||!peerConfig()||automationBlocked()||peerSocket?.readyState!==1){clearPeerHatList();return;}
+        const rows=peerHatRows(playerDirections,nexusPeers,peerPlayerNames.get(ws),now,myId);
+        if(!rows.length){clearPeerHatList();return;}
+        if(!peerHatList?.isConnected){
+            peerHatList=document.createElement('div');peerHatList.id='aio-peer-hat-list';
+            peerHatList.style.cssText='position:fixed;left:6px;top:30px;z-index:10001;pointer-events:none;color:#fff;font:700 13px/1.45 system-ui,Arial,sans-serif;text-shadow:0 1px 2px #17242c,1px 0 #17242c,-1px 0 #17242c;white-space:pre-line;max-width:45vw;overflow:hidden;text-overflow:ellipsis;';
+            document.body.append(peerHatList);peerHatListText='';
+        }
+        const value=rows.map(r=>r.name+' — '+r.hat).join('\n');
+        if(value!==peerHatListText){peerHatList.textContent=value;peerHatListText=value;}
+        peerHatList.hidden=false;
+    }
     const PEER_DIRECTORY='https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/relay/config.json';
     let publishedRelay='', directoryReady=false, directoryBusy=false, directoryNext=0, directoryFailed=false;
     function validRelay(value){
@@ -155,7 +210,7 @@
     }
     function clearPeerArrows(){
         for(const a of nexusArrows.values())a.remove();
-        nexusArrows.clear();
+        nexusArrows.clear();clearPeerHatList();
     }
     function disconnectPeers(){
         peerEpoch++;peerConnectPending=false;
@@ -203,6 +258,7 @@
     }
     function renderNexusArrows(now){
         for(const [id,p] of nexusPeers)if(now-p.at>3500)nexusPeers.delete(id);
+        renderPeerHatList(now);
         if(blocked()||!peerConfig()||!document.body||automationBlocked()){clearPeerArrows();return;}
         const active=new Set(),positions=[];
         const matches=matchNexusPlayers(playerDirections,nexusPeers,now,myId);
@@ -375,6 +431,7 @@
             if (typeof e.data === 'string') {
                 let m; try { m = JSON.parse(e.data); } catch { return; }
                 if (!Array.isArray(m)) return;
+                rememberPeerPlayerNames(socket,m);
                 if (m[0] === 35 && Array.isArray(m[4])) {
                     ws = socket; resetLife(); alive = true; preferredDone=true; myId = Number(m[1]);creatorMode=currentMode();
                     serverPlayPendingUntil=0;if(serverListPanel)serverListPanel.hidden=true;
@@ -406,7 +463,7 @@
         for (let i = 1; i + 18 < p.length; i += 19) {
             if (p[i] !== 0) continue;
             const id = p[i+2] | (p[i+3] << 8);
-            const pos = { x: p[i+4] | (p[i+5] << 8), y: p[i+6] | (p[i+7] << 8), item: p[i+10], hat: p[i+11], angle: p[i+9], health: p[i+13]*100/255, clown:!!(p[i+8]&128) };
+            const pos = { globalId:p[i+1], x: p[i+4] | (p[i+5] << 8), y: p[i+6] | (p[i+7] << 8), item: p[i+10], hat: p[i+11], angle: p[i+9], health: p[i+13]*100/255, clown:!!(p[i+8]&128) };
             if (p[i+8] & 2 || p[i+13] === 0) {
                 if (id === self) own = null;
                 else others.delete(id);
@@ -419,7 +476,7 @@
         const directions = [];
         for (const [id,pos] of others) {
             const dx = pos.x - own.x, dy = pos.y - own.y;
-            directions.push({ id, x:pos.x, y:pos.y, angle: Math.atan2(dy,dx), distance: Math.hypot(dx,dy), item:pos.item,hat:pos.hat });
+            directions.push({ id, globalId:pos.globalId, x:pos.x, y:pos.y, angle: Math.atan2(dy,dx), distance: Math.hypot(dx,dy), item:pos.item,hat:pos.hat });
         }
         directions.sort((a,b)=>a.distance-b.distance || a.id-b.id);
         return { count: others.size, directions, item: own.item, hat:own.hat, angle: own.angle, x:own.x, y:own.y, health:own.health,clown:own.clown };
@@ -637,7 +694,7 @@
             holdOneAdvance(now);publishPeerPosition(now);
             upgradeReplay();
             if(document.hidden&&now-backgroundServiceAt>=250){backgroundServiceAt=now;if(cfg.autoBuyHats)autoBuyHatTick(now);if(cfg.nexusPeers&&cfg.nexusBackground)peerTick();}
-            if(!document.hidden){recordWinterPositions(now);if(nexusPeers.size)renderNexusArrows(now);renderPlayerArrow();syncUI();}
+            if(!document.hidden){recordWinterPositions(now);renderNexusArrows(now);renderPlayerArrow();syncUI();}
             autoMill(); }
     }
     window.WebSocket = new Proxy(window.WebSocket, {
@@ -1851,7 +1908,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.50',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.51',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
