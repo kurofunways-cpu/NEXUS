@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.82
+// @version      3.9.83
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -4532,13 +4532,16 @@
         if(Math.abs(matrix.e)<1&&Math.abs(matrix.f)<1)return null;
         return {x,y,at:now,started,follow};
     }
-    function nxPadLocalRotation(nativeAngle,visual,track){
-        // Infer the sprite's cardinal orientation from the first observed
-        // native rotation, even when the previous touch angle was stale.
+    function nxPadLocalRotation(nativeAngle,visual,track,animating){
+        // Keep the calibrated idle orientation. During an attack apply the
+        // change in the original rotation as a relative swing, rather than
+        // replacing every native frame with the same absolute heading.
         const raw=spinAngleDiff(nativeAngle,visual.base);
         const cardinal=Math.round(raw/(Math.PI/2))*Math.PI/2;
         const offset=track?.offset??cardinal;
-        return {angle:spinAngleDiff(visual.angle+offset+visual.offset,0),offset};
+        const nativeBase=animating&&Number.isFinite(track?.nativeBase)?track.nativeBase:nativeAngle;
+        const swing=animating?spinAngleDiff(nativeAngle,nativeBase):0;
+        return {angle:spinAngleDiff(visual.angle+offset+visual.offset+swing,0),offset,nativeBase,swing};
     }
     function installLocalSpinRenderer(){
         const proto=window.CanvasRenderingContext2D?.prototype;
@@ -4566,13 +4569,13 @@
                 if(performance.now()-lastPlayerTick>1000)return rotate.call(this,angle);
                 const now=performance.now(),previous=padTracks.get(this),pivot=nxPadLocalPivot(matrix,this.canvas.width,this.canvas.height,ownPosition,playerDirections,previous,now,padAim.started);
                 if(!pivot)return rotate.call(this,angle);
-                const result=nxPadLocalRotation(angle,padAim,pivot.follow||previous?.started===padAim.started?previous:null);
-                // Keep native relative animation (swing) when a base-angle
-                // sample is available, but don't reject an arbitrary idle heading.
-                padTracks.set(this,{...pivot,offset:result.offset});
+                const animating=attacking||autoAttacking||!!nxPadState?.attackOwned||now-nxPadLastAttackAt<450;
+                const current=previous?.started===padAim.started?previous:null;
+                const result=nxPadLocalRotation(angle,padAim,current,animating);
+                padTracks.set(this,{...pivot,offset:result.offset,nativeBase:result.nativeBase});
                 const out=rotate.call(this,result.angle);
                 modified.set(this,{native:angle,applied:result.angle,after:this.getTransform()});
-                nxPadVisualStats.draws++;nxPadVisualStats.lastAt=now;nxPadVisualStats.lastNative=angle;nxPadVisualStats.lastApplied=result.angle;nxPadVisualStats.kind='rotate';
+                nxPadVisualStats.draws++;nxPadVisualStats.lastAt=now;nxPadVisualStats.lastNative=angle;nxPadVisualStats.lastApplied=result.angle;nxPadVisualStats.swing=result.swing;nxPadVisualStats.kind='rotate';
                 return out;
             }
             if(!holdSpinActive||!alive||!ownPosition||document.hidden)return rotate.call(this,angle);
@@ -5874,8 +5877,8 @@ function nxMobileInit(){
     // Gamepad support: local input only; no new relay data or credentials.
     const nxPadDefaults={enabled:true,custom:false,localAimSync:true,visualOffset:0,dead:.24,mx:0,my:1,ax:2,ay:3,moveY:false,aimY:false,primary:0,secondary:1,heal:2,build:3,hold1:4,hold2:5,mill:6,attack:7,settings:8,menu:9,auto:11,up:12,down:13,left:14,right:15,slot:3};
     const nxPadActions={primary:'Primary / confirm',secondary:'Secondary / back',heal:'Heal',build:'Build slot',hold1:'Hold 1',hold2:'Hold 2',mill:'Auto PowerMill',attack:'Attack (hold)',settings:'Settings',menu:'Main menu',auto:'Auto attack',up:'D-pad up',down:'D-pad down',left:'D-pad left',right:'D-pad right'};
-    let nxPadVisualStats={draws:0,lastAt:0,lastNative:0,lastApplied:0,kind:''};
-    let nxPadState=null,nxPadUIAt=0,nxPadDevice='',nxPadRaw='',nxPadStatus='Press a controller button to detect it.',nxPadLearn=null,nxPadLastPoll=0,nxPadPaused=false,nxPadLife=-1;
+    let nxPadVisualStats={draws:0,lastAt:0,lastNative:0,lastApplied:0,swing:0,kind:''},nxPadLastAttackAt=-Infinity;
+    let nxPadState=null,nxPadUIAt=0,nxPadDevice='',nxPadRaw='',nxPadStatus='Press a controller button to detect it.',nxPadLearn=null,nxPadLife=-1;
     function nxPadConfig(){
         const c=Object.assign({},nxPadDefaults,cfg.nxGamepad||{});
         for(const k of Object.keys(nxPadActions))if(!Number.isInteger(c[k])||c[k]<-1||c[k]>63)c[k]=nxPadDefaults[k];
@@ -5932,6 +5935,7 @@ function nxMobileInit(){
         if(s.holdOwned&&holdOneDown&&holdOneSocket===s.socket&&holdOneCode===s.holdOwned)stopHoldOne();
         s.holdOwned=null;s.holdStart=null;
         if(s.attackOwned){nxPadSend(s.socket,18);s.attackOwned=false;}
+        nxPadLastAttackAt=-Infinity;
         if(s.moveOwned){nxPadSend(s.socket,15);s.moveOwned=0;}
         s.lastAim=null;s.visualAim=null;s.nativeAimAt=0;s.nativeAimPoint=null;s.armed=false;s.gameArmed=false;
         if(forget)s.prev={};
@@ -6024,11 +6028,11 @@ function nxMobileInit(){
         const deg=a=>Math.round(a*180/Math.PI)+'°';
         setText(get('nx-gamepad-visual'),'Local visual sync: '+(nxPadConfig().localAimSync?'ON':'OFF')+
             ' | Aim: '+(visual?deg(visual.angle):'idle')+' | Avatar draws: '+nxPadVisualStats.draws+
-            (nxPadVisualStats.draws?' | Last: '+nxPadVisualStats.kind+' '+deg(nxPadVisualStats.lastNative)+' → '+deg(nxPadVisualStats.lastApplied):''));
+            (nxPadVisualStats.draws?' | Last: '+nxPadVisualStats.kind+' '+deg(nxPadVisualStats.lastNative)+' → '+deg(nxPadVisualStats.lastApplied)+' | Swing: '+deg(nxPadVisualStats.swing):''));
     }
     function nxPadPoll(){
         const c=nxPadConfig(),now=performance.now();
-        if(document.hidden||nxPadPaused||!c.enabled){nxPadStop(nxPadState);nxPadStatus=c.enabled?'Gamepad paused.':'Gamepad disabled.';nxPadUpdateUI();return;}
+        if(!nxPadForeground(document.hidden,nxMobileIsTouch(),document.hasFocus())||!c.enabled){nxPadStop(nxPadState);nxPadStatus=c.enabled?'Gamepad paused.':'Gamepad disabled.';nxPadUpdateUI();return;}
         let pads;try{pads=typeof navigator.getGamepads==='function'?navigator.getGamepads():null;}catch{}
         if(!pads){nxPadStop(nxPadState);nxPadStatus='Gamepad API unavailable in this browser.';nxPadUpdateUI();return;}
         const p=Array.from(pads).find(p=>p?.connected&&p.index===nxPadState?.index)||Array.from(pads).find(p=>p?.connected);
@@ -6050,7 +6054,7 @@ function nxMobileInit(){
         const [mx,my]=nxPadVector(p.axes[c.mx],(c.moveY?-1:1)*(p.axes[c.my]??0),c.dead);
         const [ax,ay]=nxPadVector(p.axes[c.ax],(c.aimY?-1:1)*(p.axes[c.ay]??0),c.dead);
         const b=nxPadButtons(p,c),neutral=!Object.values(b).some(Boolean)&&!mx&&!my&&!ax&&!ay;
-        if(!s.armed){if(neutral){s.armed=true;s.prev=b;}nxPadStatus='Connected — release controls to activate.';nxPadUpdateUI();return;}
+        if(!s.armed){if(!neutral){s.prev=b;nxPadStatus='Connected — release controls to activate.';nxPadUpdateUI();return;}s.armed=true;s.prev=b;}
         const edge=k=>b[k]&&!s.prev[k];
         const dialog=document.querySelector('dialog[open]');
         const settings=visible(get('pop-settings'))&&visible(get('pop-ui'));
@@ -6066,7 +6070,7 @@ function nxMobileInit(){
             }else if(visible(get('hat-menu'))&&!editing())nxPadMenu(get('hat-menu'),b,edge);
             s.prev=b;nxPadUpdateUI();return;
         }
-        if(!s.gameArmed){s.prev=b;if(neutral)s.gameArmed=true;nxPadUpdateUI();return;}
+        if(!s.gameArmed){s.prev=b;if(!neutral){nxPadStatus='Connected — release controls to resume.';nxPadUpdateUI();return;}s.gameArmed=true;}
         if(edge('settings')||edge('menu')){nxPadStop(s,false);s.prev=b;if(edge('settings'))toggleSettings();else toggleMenu();nxPadUpdateUI();return;}
         const mask=nxPadMask(mx,my,b.up,b.down,b.left,b.right);
         if(mask&&(!s.moveOwned||mask!==s.moveOwned||movement!==mask&&now-(s.moveAt||0)>100)){
@@ -6093,6 +6097,7 @@ function nxMobileInit(){
             s.nativeAimAt=now;
         }
         const direction=aim||serverAim;
+        if(b.attack||s.attackOwned||autoAttacking)nxPadLastAttackAt=now;
         if(b.attack&&!s.attackOwned&&direction&&!attacking&&!creatorPending){
             if(nxPadSend(ws,19,...direction))s.attackOwned=true;
         }else if(!b.attack&&s.attackOwned){nxPadSend(ws,18);s.attackOwned=false;}
@@ -6105,13 +6110,50 @@ function nxMobileInit(){
         nxPadHold(s,b,edge,now);
         s.prev=b;nxPadUpdateUI();
     }
+    function nxPadForeground(hidden,touch,focused){
+        // Mobile browsers can report a visible game page as unfocused even
+        // after switching back from another app. Visibility is authoritative
+        // on touch devices; desktop still requires window focus.
+        return !hidden&&(touch||focused);
+    }
+    function nxPadSchedule(poll,release,report){
+        let timer=null,raf=null,epoch=0,running=false;
+        const cancel=()=>{
+            epoch++;
+            if(timer!==null){clearTimeout(timer);timer=null;}
+            if(raf!==null){cancelAnimationFrame(raf);raf=null;}
+        };
+        function queue(delay){
+            cancel();
+            const e=epoch;
+            timer=setTimeout(()=>{
+                timer=null;if(e!==epoch)return;
+                if(!document.hidden&&typeof requestAnimationFrame==='function'){
+                    raf=requestAnimationFrame(()=>{raf=null;if(e===epoch)run();});
+                }else run();
+            },delay);
+        }
+        function run(){
+            if(running)return;running=true;
+            try{poll();}catch(e){try{release();}finally{report(e);}}
+            finally{running=false;queue(document.hidden?500:nxPadState?20:150);}
+        }
+        const pause=()=>{cancel();release();queue(500);};
+        const resume=()=>{cancel();if(document.hidden){release();queue(500);}else queue(0);};
+        return {pause,resume};
+    }
     function nxPadInit(){
         if(typeof navigator.getGamepads!=='function'){nxPadStatus='Gamepad API unavailable in this browser.';return;}
         const release=()=>nxPadStop(nxPadState);
-        window.addEventListener('blur',()=>{nxPadPaused=true;release();});
-        window.addEventListener('focus',()=>{nxPadPaused=false;});
-        document.addEventListener('visibilitychange',()=>{nxPadPaused=document.hidden;if(document.hidden)release();});
-        window.addEventListener('gamepaddisconnected',e=>{if(nxPadState?.index===e.gamepad.index){release();nxPadState=null;}});
+        const driver=nxPadSchedule(nxPadPoll,release,e=>{nxPadStatus='Gamepad input error — '+String(e.message||e);nxPadUpdateUI(true);});
+        const wake=()=>driver.resume(),sleep=()=>driver.pause();
+        window.addEventListener('blur',sleep);
+        window.addEventListener('focus',wake);
+        window.addEventListener('pagehide',sleep);
+        window.addEventListener('pageshow',wake);
+        document.addEventListener('visibilitychange',()=>document.hidden?sleep():wake());
+        window.addEventListener('gamepadconnected',wake);
+        window.addEventListener('gamepaddisconnected',e=>{if(nxPadState?.index===e.gamepad.index){release();nxPadState=null;}wake();});
         window.addEventListener('keydown',e=>{if(e.isTrusted&&!e.repeat&&nxPadState?.armed&&!editing())release();},true);
         window.addEventListener('pointerdown',e=>{if(e.isTrusted&&nxPadState?.armed&&e.target?.closest?.('#game-canvas'))release();},true);
         // Real mouse/touch aim takes ownership back without affecting movement.
@@ -6124,8 +6166,7 @@ function nxMobileInit(){
         window.addEventListener('pointermove',manualAim,{capture:true,passive:true});
         window.addEventListener('mousemove',manualAim,{capture:true,passive:true});
         window.addEventListener('touchmove',manualAim,{capture:true,passive:true});
-        const loop=()=>{try{nxPadPoll();}catch(e){release();nxPadStatus='Gamepad input error — '+String(e.message||e);nxPadUpdateUI();}setTimeout(loop,document.hidden?500:nxPadState?25:200);};
-        setTimeout(loop,200);
+        driver.resume();
     }
 
     nxPadInit();
