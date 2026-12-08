@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.85
+// @version      3.9.86
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -4514,7 +4514,7 @@
     }
     function spinAngleDiff(a,b){return Math.atan2(Math.sin(a-b),Math.cos(a-b));}
     function spinMatrixEqual(a,b){
-        return ['a','b','c','d','e','f'].every(k=>Math.abs(a[k]-b[k])<0.0001);
+        return Math.abs(a.a-b.a)<.0001&&Math.abs(a.b-b.b)<.0001&&Math.abs(a.c-b.c)<.0001&&Math.abs(a.d-b.d)<.0001&&Math.abs(a.e-b.e)<.0001&&Math.abs(a.f-b.f)<.0001;
     }
     // Separate gamepad rendering from the legacy physical Hold 2 renderer.
     // The local pivot is already translated by the native canvas renderer.
@@ -4634,11 +4634,9 @@
         // transform rather than ctx.rotate(). Route only unit rotations
         // with zero translation through the same local-pivot guard.
         if(typeof transform==='function')proto.transform=function(a,b,c,d,e,f){
+            if(this.canvas?.id!=='game-canvas'||!(Math.abs(e)<1e-8&&Math.abs(f)<1e-8&&Math.abs(a-d)<1e-6&&Math.abs(b+c)<1e-6&&Math.abs(a*a+b*b-1)<1e-6))return transform.apply(this,arguments);
             const pad=nxPadVisualAim();
-            if(this.canvas?.id==='game-canvas'&&(pad||modified.has(this))&&
-                [a,b,c,d,e,f].every(Number.isFinite)&&Math.abs(e)<1e-8&&Math.abs(f)<1e-8&&
-                Math.abs(a-d)<1e-6&&Math.abs(b+c)<1e-6&&Math.abs(a*a+b*b-1)<1e-6&&
-                (Math.abs(b)>1e-8||Math.abs(a-1)>1e-8||!!pad)){
+            if((pad||modified.has(this))&&(Math.abs(b)>1e-8||Math.abs(a-1)>1e-8||!!pad)){
                 const count=nxPadVisualStats.draws;
                 const out=proto.rotate.call(this,Math.atan2(b,a));
                 if(nxPadVisualStats.draws!==count)nxPadVisualStats.kind='transform';
@@ -5877,11 +5875,49 @@ function nxMobileInit(){
 
 
     // Gamepad support: local input only; no new relay data or credentials.
-    const nxPadDefaults={enabled:true,custom:false,localAimSync:true,visualOffset:0,dead:.24,mx:0,my:1,ax:2,ay:3,moveY:false,aimY:false,primary:0,secondary:1,heal:2,build:3,spike:4,trap:5,hold1:-1,hold2:-1,mappingRevision:2,mill:6,attack:7,settings:8,menu:9,auto:11,up:12,down:13,left:14,right:15,slot:3};
+    const nxPadDefaults={enabled:true,buttonHud:true,custom:false,localAimSync:true,visualOffset:0,dead:.24,mx:0,my:1,ax:2,ay:3,moveY:false,aimY:false,primary:0,secondary:1,heal:2,build:3,spike:4,trap:5,hold1:-1,hold2:-1,mappingRevision:2,mill:6,attack:7,settings:8,menu:9,auto:11,up:12,down:13,left:14,right:15,slot:3};
     const nxPadActions={primary:'Primary / confirm',secondary:'Secondary / back',heal:'Heal',build:'Select build slot',spike:'Select Spike',trap:'Select Trap',hold1:'Hold 1',hold2:'Hold 2',mill:'Auto PowerMill',attack:'Attack (hold)',settings:'Settings',menu:'Main menu',auto:'Auto attack',up:'D-pad up',down:'D-pad down',left:'D-pad left',right:'D-pad right'};
     let nxPadVisualStats={draws:0,lastAt:0,lastNative:0,lastApplied:0,swing:0,kind:''},nxPadLastAttackAt=-Infinity;
     let nxPadState=null,nxPadUIAt=0,nxPadDevice='',nxPadRaw='',nxPadStatus='Press a controller button to detect it.',nxPadLearn=null,nxPadLife=-1;
     const nxPadNames=['A','B','X','Y','LB','RB','LT','RT','Select / Back','Start','L3','R3','D-pad ↑','D-pad ↓','D-pad ←','D-pad →','Home'];
+    const nxPadActionKeys=Object.keys(nxPadActions);
+    let nxPadHud=null,nxPadHudTimer=null;
+    function nxPadPressedEdges(buttons,previous,armed){
+        let edges=null;
+        for(let i=0;i<Math.max(buttons.length,previous.length);i++){
+            const b=buttons[i],down=!!b&&(b.pressed||b.value>=.55);
+            if(armed&&down&&!previous[i]){if(!edges)edges=[];edges.push(i);}
+            previous[i]=down;
+        }
+        return edges;
+    }
+    function nxPadButtonMessage(ids,c,buildType){
+        return ids.map(id=>{
+            const k=nxPadActionKeys.find(k=>c[k]===id);
+            const action=k==='attack'?(buildType?'Place '+(buildType==='spike'?'Spike':'Trap'):'Attack'):k?nxPadActions[k]:'Unassigned';
+            return nxPadName(id)+' · '+action;
+        }).join('   |   ');
+    }
+    function nxPadHideHud(){
+        if(nxPadHudTimer!==null){clearTimeout(nxPadHudTimer);nxPadHudTimer=null;}
+        if(nxPadHud&&!nxPadHud.hidden)nxPadHud.hidden=true;
+    }
+    function nxPadShowHud(message){
+        if(!document.body||document.hidden||!message)return;
+        if(!nxPadHud?.isConnected){
+            nxPadHud=document.createElement('div');nxPadHud.id='nx-gamepad-hud';nxPadHud.setAttribute('role','status');
+            nxPadHud.style.cssText='position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:50%;transform:translateX(-50%);z-index:2147483640;pointer-events:none;max-width:min(76vw,480px);box-sizing:border-box;padding:6px 12px;border:1px solid #71838e;border-radius:6px;background:#202b33ef;color:#edf3f5;font:600 13px/1.35 system-ui,sans-serif;text-align:center;overflow-wrap:anywhere;contain:layout paint style;';
+            document.body.append(nxPadHud);
+        }
+        setText(nxPadHud,message);nxPadHud.hidden=false;
+        if(nxPadHudTimer!==null)clearTimeout(nxPadHudTimer);
+        nxPadHudTimer=setTimeout(()=>{nxPadHudTimer=null;if(nxPadHud)nxPadHud.hidden=true;},1400);
+    }
+    function nxPadNotice(s,p,c,active){
+        if(!s.rawButtons)s.rawButtons=[];
+        const edges=nxPadPressedEdges(p.buttons,s.rawButtons,active&&s.gameArmed&&c.buttonHud);
+        if(edges)nxPadShowHud(nxPadButtonMessage(edges,c,s.buildType));
+    }
     function nxPadMigrate(saved){
         const c=Object.assign({},nxPadDefaults,saved||{});
         if(saved?.mappingRevision!==2){
@@ -5996,7 +6032,7 @@ function nxMobileInit(){
         nxPadLastAttackAt=-Infinity;
         if(s.moveOwned){nxPadSend(s.socket,15);s.moveOwned=0;}
         s.lastAim=null;s.visualAim=null;s.nativeAimAt=0;s.nativeAimPoint=null;s.rect=null;s.aimSentAt=0;s.attackWaitRelease=false;s.armed=false;s.gameArmed=false;
-        if(forget)s.prev={};
+        if(forget){s.prev={};s.rawButtons=[];nxPadHideHud();}
     }
     function nxPadSet(k,value){
         nxPadStop(nxPadState);
@@ -6004,14 +6040,14 @@ function nxMobileInit(){
     }
     function nxPadButtons(p,c){
         const result={};
-        for(const k of Object.keys(nxPadActions)){
+        for(const k of nxPadActionKeys){
             const b=p.buttons[c[k]];
             result[k]=!!b&&(b.pressed||b.value>=.55);
         }
         return result;
     }
     function nxPadMenu(root,buttons,edge){
-        if(!root)return;
+        if(!root||!(edge('up')||edge('left')||edge('down')||edge('right')||edge('primary')))return;
         const nodes=[...root.querySelectorAll('button,a[href],input[type=checkbox],input[type=radio],[role=button],select,input[type=range]')].filter(e=>!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&visible(e)&&!e.closest('[hidden],.aio-slate-hidden'));
         if(!nodes.length)return;
         const a=document.activeElement;let index=nodes.indexOf(a);
@@ -6065,7 +6101,7 @@ function nxMobileInit(){
         const inputs={};
         const row=(parent,label,input)=>{const r=document.createElement('label');r.className='aio-row';r.append(document.createTextNode(label),input);parent.append(r);};
         const toggle=(parent,k,label)=>{const e=document.createElement('input');e.type='checkbox';e.checked=!!nxPadConfig()[k];e.onchange=()=>{nxPadCancelLearn();nxPadSet(k,e.checked);};inputs[k]=e;row(parent,label,e);};
-        section.append(title,status);toggle(section,'enabled','Enable gamepad');section.append(info,live);
+        section.append(title,status);toggle(section,'enabled','Enable gamepad');toggle(section,'buttonHud','Show pressed buttons on screen');section.append(info,live);
         const names=['primary','secondary','attack','heal','spike','trap','mill','auto','build','settings','menu','hold1','hold2','up','down','left','right'];
         const map=document.createElement('div');map.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:6px;max-width:100%;';
         for(const k of names){
@@ -6116,13 +6152,31 @@ function nxMobileInit(){
             ' | Aim: '+(visual?deg(visual.angle):'idle')+' | Avatar draws: '+nxPadVisualStats.draws+
             (nxPadVisualStats.draws?' | Last: '+nxPadVisualStats.kind+' '+deg(nxPadVisualStats.lastNative)+' → '+deg(nxPadVisualStats.lastApplied)+' | Swing: '+deg(nxPadVisualStats.swing):''));
     }
+    let nxPadTouchAt=-Infinity,nxPadTouchValue=false;
+    function nxPadTouchCached(now){
+        if(now-nxPadTouchAt>=1000){nxPadTouchValue=nxMobileIsTouch();nxPadTouchAt=now;}
+        return nxPadTouchValue;
+    }
+    function nxPadAimStep(angle){return Math.round(angle/(Math.PI/360));}
+    function nxPadCachedAim(v){
+        const step=nxPadAimStep(v.angle);
+        if(v.byteStep!==step||!v.encoded){v.byteStep=step;v.encoded=nxPadAimBytes(v.angle);}
+        return v.encoded;
+    }
+    function nxPadNeedsPointer(s,v,now,sync){
+        if(now-(s.nativeAimAt||0)<(sync?150:33))return false;
+        if(!s.nativeAimPoint||s.rectWidth!==innerWidth||s.rectHeight!==innerHeight)return true;
+        const delta=Math.abs(spinAngleDiff(v.angle,s.nativeAimAngle??Infinity));
+        if(!Number.isFinite(delta)||delta>=(sync?Math.PI/90:Math.PI/360))return true;
+        return !sync&&Math.abs(v.magnitude-(s.nativeAimMagnitude??0))>.02;
+    }
     function nxPadPoll(){
         const c=nxPadConfig(),now=performance.now();
-        if(!nxPadForeground(document.hidden,nxMobileIsTouch(),document.hasFocus())||!c.enabled){nxPadStop(nxPadState);nxPadStatus=c.enabled?'Gamepad paused.':'Gamepad disabled.';nxPadUpdateUI();return;}
+        if(!nxPadForeground(document.hidden,nxPadTouchCached(now),document.hasFocus())||!c.enabled){nxPadStop(nxPadState);nxPadStatus=c.enabled?'Gamepad paused.':'Gamepad disabled.';nxPadUpdateUI();return;}
         let pads;try{pads=typeof navigator.getGamepads==='function'?navigator.getGamepads():null;}catch{}
         if(!pads){nxPadStop(nxPadState);nxPadStatus='Gamepad API unavailable in this browser.';nxPadUpdateUI();return;}
         let p=nxPadState&&pads[nxPadState.index];if(!p?.connected){p=null;for(let i=0;i<pads.length;i++)if(pads[i]?.connected){p=pads[i];break;}}
-        if(!p){nxPadStop(nxPadState);nxPadState=null;setText(get('nx-gamepad-pressed'),'Pressed: none');nxPadDevice=nxPadRaw='';nxPadStatus='No controller detected. Press a button after connecting.';nxPadUpdateUI();return;}
+        if(!p){nxPadStop(nxPadState);nxPadState=null;if(nxPadMenuDiagnostics())setText(get('nx-gamepad-pressed'),'Pressed: none');nxPadDevice=nxPadRaw='';nxPadStatus='No controller detected. Press a button after connecting.';nxPadUpdateUI();return;}
         if(!nxPadState||nxPadState.index!==p.index||nxPadState.id!==p.id){nxPadStop(nxPadState);nxPadState={index:p.index,id:p.id,prev:{},armed:false,gameArmed:false,socket:ws,moveOwned:0,attackOwned:false,holdOwned:null,lastAim:null};}
         const s=nxPadState;
         if(s.socket!==ws||nxPadLife!==creatorLife){nxPadStop(s);s.buildType=null;s.socket=ws;nxPadLife=creatorLife;}
@@ -6146,8 +6200,8 @@ function nxMobileInit(){
         if(p.mapping!=='standard'&&!c.custom){nxPadStop(s);nxPadStatus='Non-standard controller: enable custom mapping and inspect the axes/buttons.';nxPadUpdateUI();return;}
         const [mx,my]=nxPadVector(p.axes[c.mx],(c.moveY?-1:1)*(p.axes[c.my]??0),c.dead);
         const [ax,ay]=nxPadVector(p.axes[c.ax],(c.aimY?-1:1)*(p.axes[c.ay]??0),c.dead);
-        const b=nxPadButtons(p,c),neutral=!Object.values(b).some(Boolean)&&!mx&&!my&&!ax&&!ay;
-        if(!s.armed){if(!neutral){s.prev=b;nxPadStatus='Connected — release controls to activate.';nxPadUpdateUI();return;}s.armed=true;s.prev=b;}
+        const b=nxPadButtons(p,c),neutral=!mx&&!my&&!ax&&!ay&&!nxPadActionKeys.some(k=>b[k]);
+        if(!s.armed){nxPadNotice(s,p,c,false);if(!neutral){s.prev=b;nxPadStatus='Connected — release controls to activate.';nxPadUpdateUI();return;}s.armed=true;s.prev=b;}
         const edge=k=>b[k]&&!s.prev[k];
         const dialog=document.querySelector('dialog[open]');
         const settings=visible(get('pop-settings'))&&visible(get('pop-ui'));
@@ -6155,6 +6209,7 @@ function nxMobileInit(){
         const active=alive&&!overlay&&!capture&&ws?.readyState===1&&!automationBlocked();
         nxPadStatus='Connected — '+(active?'gameplay':'menus / paused')+(c.custom?' (custom mapping)':'');
         if(!active){
+            nxPadNotice(s,p,c,false);nxPadHideHud();
             const was=s.armed;nxPadStop(s,false);s.armed=was;
             if(dialog){if(edge('secondary')&&typeof dialog.close==='function')dialog.close();else nxPadMenu(dialog,b,edge);}
             else if(settings){if(edge('settings')||edge('secondary')){capture=null;toggleSettings();}else nxPadMenu(get('pop-settings'),b,edge);}
@@ -6163,7 +6218,8 @@ function nxMobileInit(){
             }else if(visible(get('hat-menu'))&&!editing())nxPadMenu(get('hat-menu'),b,edge);
             s.prev=b;nxPadUpdateUI();return;
         }
-        if(!s.gameArmed){s.prev=b;if(!neutral){nxPadStatus='Connected — release controls to resume.';nxPadUpdateUI();return;}s.gameArmed=true;}
+        if(!s.gameArmed){nxPadNotice(s,p,c,false);s.prev=b;if(!neutral){nxPadStatus='Connected — release controls to resume.';nxPadUpdateUI();return;}s.gameArmed=true;}
+        nxPadNotice(s,p,c,true);
         if(edge('settings')||edge('menu')){nxPadStop(s,false);s.prev=b;if(edge('settings'))toggleSettings();else toggleMenu();nxPadUpdateUI();return;}
         const mask=nxPadMask(mx,my,b.up,b.down,b.left,b.right);
         if(mask&&(!s.moveOwned||mask!==s.moveOwned||movement!==mask&&now-(s.moveAt||0)>100)){
@@ -6179,18 +6235,17 @@ function nxMobileInit(){
             s.visualAim.magnitude=magnitude;s.visualAim.active=true;
         }else if(s.visualAim)s.visualAim.active=false;
         if(s.visualAim){
-            const v=s.visualAim,a=nxPadAimBytes(v.angle),val=a[0]|a[1]<<8;
+            const v=s.visualAim,a=nxPadCachedAim(v),val=a[0]|a[1]<<8;
             // Local drawing uses the full analog angle; synthetic pointer
             // events are only occasional support for the native renderer.
-            if(now-(s.nativeAimAt||0)>=(c.localAimSync?100:33)){
-                const rect=nxPadCanvasRect(s,now),p=nxPadAimPoint(rect,v.angle,v.magnitude);
-                if(p&&(!s.nativeAimPoint||Math.hypot(p.x-s.nativeAimPoint.x,p.y-s.nativeAimPoint.y)>=2))nxPadNativeAim(s,v.angle,v.magnitude);
+            if(nxPadNeedsPointer(s,v,now,c.localAimSync)){
+                if(nxPadNativeAim(s,v.angle,v.magnitude)){s.nativeAimAngle=v.angle;s.nativeAimMagnitude=v.magnitude;}
                 s.nativeAimAt=now;
             }
             const mismatch=!aim||aim[0]!==a[0]||aim[1]!==a[1];
             if((s.lastAim!==val&&now-(s.aimSentAt||0)>=25||mismatch&&now-(s.aimSentAt||0)>=120)&&nxPadSend(ws,13,...a)){s.lastAim=val;s.aimSentAt=now;}
         }
-        const direction=s.visualAim?nxPadAimBytes(s.visualAim.angle):aim||serverAim;
+        const direction=s.visualAim?nxPadCachedAim(s.visualAim):aim||serverAim;
         const selecting=edge('spike')||edge('trap');
         if(selecting)nxPadSelectBuild(s,edge('spike')?'spike':'trap',b.attack);
         else{
