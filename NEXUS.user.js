@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.60
+// @version      3.9.61
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -2100,7 +2100,6 @@
         const section=document.createElement('section');section.id='aio-hat-skins';section.dataset.aioGroup='Hat skins';section.className='aio-appearance-section';
         const title=document.createElement('h3');title.className='aio-skin-heading';title.textContent='Hat skins';
         const tabs=document.createElement('div');tabs.className='aio-skin-tabs';tabs.style.cssText='display:flex;flex-wrap:wrap;gap:6px';
-        const desc=document.createElement('p');desc.className='aio-appearance-desc';desc.textContent='Bush Hat and Spike Gear: 20 illustrated designs and 5 material studies each. Winter Hat: original collection. Unfinished collections are hidden. New cosmetics sync with consenting NEXUS peers on the same server when the relay supports gear skins; no gameplay stats change.';
         const status=document.createElement('p');status.className='aio-hat-selected';
         const grid=document.createElement('div');grid.className='aio-skin-grid';
         let active=1;
@@ -2134,7 +2133,7 @@
         const fallback=document.createElement('label');fallback.className='aio-row';
         const check=document.createElement('input');check.type='checkbox';check.id='aio-winter-hat-others';check.checked=!!cfg.winterHatForOthers;
         fallback.append(document.createTextNode('Apply my Winter Hat skin to non-NEXUS players'),check);check.addEventListener('change',()=>{cfg.winterHatForOthers=check.checked;save();});
-        section.append(title,tabs,desc,status,grid,fallback);render();return section;
+        section.append(title,tabs,status,grid,fallback);render();return section;
     }
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',nxHatShopUi,{once:true});else nxHatShopUi();
     if(selectedWinterSkin().id!=='original')winterHatImage(selectedWinterSkin().id);
@@ -2622,7 +2621,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.60',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.61',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
