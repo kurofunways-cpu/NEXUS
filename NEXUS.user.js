@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.56
+// @version      3.9.57
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -102,7 +102,7 @@
 
     // Opt-in server-wide in-game coordinate sharing. No player keys, nicknames
     // or credentials are sent. Participants must use the same relay.
-    let ownPosition=null, peerSocket=null, peerKey='', peerEpoch=0, peerConnectPending=false;
+    let ownPosition=null, ownSpawnNickname='', peerSocket=null, peerKey='', peerEpoch=0, peerConnectPending=false;
     let peerRetryAt=0, peerLastSent=0, peerStatus='Disabled';
     let peerRoomTag='', peerSent=0, peerReceived=0, peerAccepted=0, peerRoomCount=null, peerLastAck=0;
     const nexusPeers=new Map(), nexusArrows=new Map();
@@ -176,8 +176,6 @@
     function peerHatRows(targets,peers,names,now,self){
         const matches=matchNexusPlayers(targets,peers,now,self);
         return [...matches].filter(([key,t])=>validGamePlayerId(peers.get(key)?.gameId)&&t.id!==self&&t.distance<=PEER_HAT_DISTANCE&&names?.has(t.globalId))
-            // Respect the actual equipped stealth hat; cosmetic choices do not affect this rule.
-            .filter(([,t])=>!['Bush Hat','Hood'].includes(peerRealHatName(t.hat)))
             .map(([,t])=>({name:names.get(t.globalId),hat:peerRealHatName(t.hat),distance:t.distance}))
             .sort((a,b)=>a.distance-b.distance||a.name.localeCompare(b.name));
     }
@@ -455,7 +453,7 @@
         secretModuleQuietSince=null;
         upgradeReset();
         creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;creatorFoodResult='idle';creatorFoodSerial=0;creatorFoodResultAt=0;creatorFoodServer=null;creatorFoodServerAt=0;creatorClown=false;creatorLastEatAt=-Infinity;creatorTimingLast=null;
-        ownPosition=null;disconnectPeers();resetWinterTracking();
+        ownPosition=null;ownSpawnNickname='';disconnectPeers();resetWinterTracking();
         for (const arrow of playerArrows.values()) arrow.remove();
         playerArrows.clear(); playerDirections = []; clearSince = null; hadPlayers = false;
         myId = null; nearby = null; lastPlayerTick = 0; alive = false; power = false;
@@ -474,7 +472,7 @@
                 if (!Array.isArray(m)) return;
                 rememberPeerPlayerNames(socket,m);
                 if (m[0] === 35 && Array.isArray(m[4])) {
-                    ws = socket; resetLife(); alive = true; preferredDone=true; myId = Number(m[1]);creatorMode=currentMode();
+                    ws = socket; resetLife(); alive = true; preferredDone=true; myId = Number(m[1]);ownSpawnNickname=String(get('nickname')?.value||'').trim();creatorMode=currentMode();
                     serverPlayPendingUntil=0;if(serverListPanel)serverListPanel.hidden=true;
                     upgradeMode=currentMode();startHatSession(socket,upgradeMode);
                     if(cfg.autoBuyHats)queueMicrotask(autoBuyHatTick);
@@ -520,7 +518,7 @@
             directions.push({ id, globalId:pos.globalId, x:pos.x, y:pos.y, angle: Math.atan2(dy,dx), distance: Math.hypot(dx,dy), item:pos.item,hat:pos.hat });
         }
         directions.sort((a,b)=>a.distance-b.distance || a.id-b.id);
-        return { count: others.size, directions, item: own.item, hat:own.hat, angle: own.angle, x:own.x, y:own.y, health:own.health,clown:own.clown };
+        return { count: others.size, directions, globalId:own.globalId, item: own.item, hat:own.hat, angle: own.angle, x:own.x, y:own.y, health:own.health,clown:own.clown };
     }
 
     // Match relay peers to visible native players one-to-one. The game ID is
@@ -722,7 +720,7 @@
             if (now-lastPlayerTick>1000) clearSince=null;
             nearby=scan?.count ?? null; playerDirections=scan?.directions ?? [];
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
-            lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y,hat:scan.hat}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
+            lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y,hat:scan.hat,globalId:scan.globalId}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
             if(scan&&secretAuthorized)creatorTimingPacket(now,document.hidden);else creatorTimingLast=null;
             updateMillTravel(now);observeManual(now);settleMill(now);
             creatorClown=!!scan?.clown;
@@ -1869,6 +1867,26 @@
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',nxHatShopUi,{once:true});else nxHatShopUi();
     if(selectedWinterSkin().id!=='original')winterHatImage(selectedWinterSkin().id);
 
+    // Conceal only the local avatar's overhead nickname, not the peer HUD,
+    // leaderboard, network nickname, or other players' labels.
+    function ownStealthNickname(now){
+        if(!alive||!ownPosition||now-lastPlayerTick>1000||now<lastPlayerTick||![1,10].includes(ownPosition.hat))return '';
+        return peerPlayerNames.get(ws)?.get(ownPosition.globalId)||ownSpawnNickname;
+    }
+    function ownStealthNameAt(label,nickname,x,y,w,h){
+        if(!nickname||String(label).trim()!==nickname||!Number.isFinite(x)||!Number.isFinite(y)||w<=0||h<=0)return false;
+        // The local avatar is camera-centred. Limit to its nameplate region.
+        const dx=Math.abs(x-w/2),dy=Math.abs(y-h/2);
+        return dx<=h*.042&&dy>=h*.015&&dy<=h*.15;
+    }
+    function hideOwnStealthText(ctx,text,x,y){
+        if(ctx.canvas?.id!=='game-canvas')return false;
+        const nick=ownStealthNickname(performance.now());
+        if(!nick||String(text).trim()!==nick)return false;
+        const b=hudBounds(ctx.getTransform(),x,y,0,0);
+        return !!b&&ownStealthNameAt(text,nick,b.x,b.y,ctx.canvas.width,ctx.canvas.height);
+    }
+
     function setupCanvasTheme(){
         const proto=window.CanvasRenderingContext2D?.prototype;
         if(!proto||proto.__nxSlateInstalled)return;
@@ -2222,6 +2240,15 @@
             }catch{info.result=null;return null;}
         }
         if(orig.drawImage)proto.drawImage=function(img,...args){
+            // Native name sprites may be cached on transparent canvases.
+            if(this.canvas?.id==='game-canvas'&&img){
+                const nick=ownStealthNickname(performance.now()),rec=nick&&spriteRecords.get(img);
+                if(rec&&!rec.mixed&&rec.w===img.width&&rec.h===img.height&&rec.draws.length&&rec.draws.every(d=>String(d.text).trim()===nick)){
+                    const d=args.length===2?[...args,img.width,img.height]:args.length===4?args:null;
+                    const b=d&&box(this,...d);
+                    if(b&&b.h<=this.canvas.height*.09&&ownStealthNameAt(nick,nick,b.x+b.w/2,b.y+b.h/2,this.canvas.width,this.canvas.height))return;
+                }
+            }
             const cosmetic=winterHatDraw(this,img,args)||nxHatDraw(this,img,args);
             if(cosmetic){hatSkinDraws++;return orig.drawImage.call(this,cosmetic.image,...cosmetic.args);}
             markSprite(this);
@@ -2259,6 +2286,7 @@
         for(const name of ['fillText','strokeText']){
             if(!orig[name])continue;
             proto[name]=function(text,x,y,...rest){
+                if(hideOwnStealthText(this,text,x,y))return;
                 recordText(this,name,text,x,y,rest);
                 if(active(this)&&(typeof text==='string'||typeof text==='number')&&String(text).length<=120){
                     const b=box(this,x,y,0,0),W=this.canvas.width,H=this.canvas.height;
@@ -2298,7 +2326,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.56',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:'3.9.57',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
