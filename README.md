@@ -8,7 +8,7 @@ Userscript para Sploop.io.
 
 Este é o link permanente do script completo na branch `main`. Abra-o no navegador com um gerenciador de userscripts instalado.
 
-- [Metadados de atualização automática](https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/NEXUS.meta.js)
+- [Metadados de atualização automática](https://github.com/kurofunways-cpu/NEXUS/raw/refs/heads/main/NEXUS.meta.js)
 - [Histórico de alterações](https://github.com/kurofunways-cpu/NEXUS/commits/main/)
 - [Repositório](https://github.com/kurofunways-cpu/NEXUS)
 
@@ -22,3 +22,7 @@ Este é o link permanente do script completo na branch `main`. Abra-o no navegad
 - Distinguir testes simulados de testes realizados no jogo real.
 
 A versão atual deve ser consultada em `NEXUS.meta.js`.
+
+### Atualização manual
+
+Se o gerenciador oferecer Reinstalar em vez de Atualizar, conferir a versão instalada no painel e usar a função de verificar atualizações do gerenciador. O endereço direto de instalação continua sendo o link permanente acima; o `@updateURL` aponta para os metadados e o `@downloadURL` para o script completo, ambos no formato GitHub `/raw/refs/heads/main/`.
