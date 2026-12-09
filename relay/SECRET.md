@@ -8,3 +8,20 @@ The existing userscript runs in the game page with @grant none. Its persistent t
 
 ## Integrated private module (NEXUS 3.9.23+)
 Add a separate Cloudflare Secret `NEXUS_MODULE_KEY` containing the 64-character random hex key supplied privately to the creator. Never commit that key. Deploy the updated Worker. The repository stores only `creator-module.enc.json` (AES-256-GCM, gzip-compressed source, authenticated associated data `NEXUS.creator.module.v1`). The userscript fetches the key after session verification and loads the module on page reload; disable the legacy standalone add-on. The authenticated client can inspect the decrypted module, and a copied key can decrypt the published bundle; rotate the key and re-encrypt if compromised. Browser CSP may block dynamic execution. No changes to the existing relay bindings are required.
+
+
+## Secret hot-update host (3.9.123+)
+
+Update Secret refreshes the entire encrypted extension, not only Auto Heal. Explicit updates can be installed in a match once any pending food or placement action finishes. Automatic updates still wait for a quiet moment. The currently active module and its UI remain in place if a candidate fails to mount. No Worker deployment is required.
+
+The legacy mount(section), tick(frame), runtime.api=1 interface remains compatible. New modules also receive a versioned API as the factory argument, the second mount argument and the second tick argument. Mount synchronously into the provided container. Do not mount directly into the game's settings root. The host owns the entire module container and removes it on replacement or logout.
+
+Host API version 2:
+- api.active(): true only for the currently installed authorized extension.
+- api.game.state(): immutable current state (life, frame, time, self, players, inventory, held item, HP, food, resources, attack state, busy state). May return null when unauthorized/disposed.
+- api.on('snapshot'|'reset'|'packet', callback): managed subscriptions; packet is a read-only copy of known gameplay packet types 2, 5, 8, 15, 20, 34 and 36. Snapshot callbacks run after the built-in private tick.
+- api.listen(target, type, callback, options), api.timeout(callback, ms), api.interval(callback, ms), api.cleanup(fn): return a cleanup function; registered resources are automatically released when the module is replaced or logged out. Callbacks run only while the scope is active.
+- api.game.send(array): authenticated, guarded, rate-limited non-latching game controls. Supports direction (13 + two bytes), known item selection (2 + inventory ID), slot selection (0 + slot 0–19), and hat selection (5 + byte ID). Returns false during conflicting actions, stale state, inactive scope or malformed input. No arbitrary socket, token, or encryption-key access is provided. Existing runtime direction and food interfaces remain available.
+- Optional module.dispose(api) is called when retired. Do not leave unmanaged timers, global hooks or DOM nodes behind; use the managed API or explicitly clean up any resources.
+
+Publish new private source only as the encrypted bundle and monotonically increasing release manifest. Features using this host can be hot-updated without a userscript update. A new capability that requires changes to closed-over base-script internals may still require an update to the base script. The managed lifecycle is not a security sandbox for arbitrary JavaScript. Live game and browser compatibility must be tested separately.

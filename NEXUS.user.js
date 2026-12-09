@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.122
+// @version      3.9.123
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.122';
+    const NX_VERSION='3.9.123';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -499,6 +499,7 @@
     function resetLife() {
         creatorDirectionClear(false);
         nxAiBodyPending.clear();
+        secretLastScan=null;
         nxSkidReset();
         secretModuleQuietSince=null;
         upgradeReset();
@@ -511,6 +512,7 @@
         aim = serverAim = null; millJob = null; inventory = []; restorePending = null; attacking = autoAttacking = false;
         manualUntil=0;batchPending=null;millFailures=0;retryAt=0;millCount=null;counterSignature=null;lastAttemptMove=0;restoreFault=false;
         millLastPosition=millLastTry=millTravel=null;millEstimate=0;millResourceAt=0;stop();
+        secretModuleScope?.emit('reset',secretGameState());
     }
     function bind(socket) {
         if (bound.has(socket)) return;
@@ -826,6 +828,7 @@
     }
     let backgroundServiceAt=-Infinity;
     function handleBinary(p) {
+        if(secretModuleScope?.has('packet')&&[2,5,8,15,20,34,36].includes(p[0]))secretModuleScope.emit('packet',Object.freeze(Array.from(p)));
         if(p[0]===15)nxSkidPingPacket(p);
         if(p[0]===20)nxSkidTrack(p);
         if(p[0]===34){upgradeOffer=null;return;}
@@ -846,6 +849,7 @@
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
             if(scan)ownNameplateState={hat:scan.hat,globalId:scan.globalId};
             lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y,hat:scan.hat,globalId:scan.globalId}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
+            secretLastScan=scan;
             if(scan&&secretAuthorized)creatorTimingPacket(now,document.hidden);else creatorTimingLast=null;
             updateMillTravel(now);observeManual(now);settleMill(now);
             creatorClown=!!scan?.clown;
@@ -856,6 +860,7 @@
             const finishingFood=creatorPending;
             if(finishingFood&&!finishingFood.manual)creatorRuntimePacket(finishingFood,scan,now);
             if(!finishingFood)creatorFrame(scan,now);
+            if(secretModuleScope?.has('snapshot'))secretModuleScope.emit('snapshot',secretGameState());
             holdOneAdvance(now);publishPeerPosition(now);
             upgradeReplay();
             if(document.hidden&&now-backgroundServiceAt>=250){backgroundServiceAt=now;if(cfg.autoBuyHats)autoBuyHatTick(now);if(cfg.nexusPeers&&cfg.nexusBackground)peerTick();}
@@ -4713,7 +4718,7 @@
     const SECRET_ENDPOINT='https://nexus-peer-relay.kurofunways.workers.dev/secret/';
     const SECRET_STORAGE='NEXUS.creator.session.v1';
     let secretAuthorized=false,secretBusy=false,secretEpoch=0;
-    let secretModule=null,secretModuleAttempt=null,secretModuleStatus='Waiting for private module',secretModuleRevision=0,secretModuleVersion='',secretModuleStaged=null,secretModuleQuietSince=null;
+    let secretModule=null,secretModuleScope=null,secretLastScan=null,secretModuleAttempt=null,secretModuleStatus='Waiting for private module',secretModuleRevision=0,secretModuleVersion='',secretModuleStaged=null,secretModuleQuietSince=null;
     let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null,creatorFoodResult='idle',creatorFoodSerial=0,creatorFoodResultAt=0,creatorFoodServer=null,creatorFoodServerAt=0,creatorClown=false,creatorLastEatAt=-Infinity;
     const creatorTiming={foreground:{n:0,total:0,maxLate:0,maxGap:0},background:{n:0,total:0,maxLate:0,maxGap:0}};
     let creatorTimingLast=null;
@@ -4901,7 +4906,7 @@
         const detail={life,frame,now,health:scan.health,clown:scan.clown,food:creatorFood,foodResult:creatorFoodResult,foodSerial:creatorFoodSerial,foodResultAt:creatorFoodResultAt,foodServer:creatorFoodServer,foodServerAt:creatorFoodServerAt,runtimeApi:1,selfHat:scan.hat,holdMs:creatorFoodHoldMs(),hidden:document.hidden,packetGap:timing.recentGap||0,actualHold:timing.recentHold||0,mode:creatorMode||currentMode(),
             inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,hat:p.hat,distance:p.distance})),
             useItem:(id,cost)=>creatorRuntimeRate(scan,performance.now())&&creatorUseItem(id,cost,frame,life,socket)};
-        try{secretModule.tick(detail);}catch{secretModuleSetStatus('Private module runtime error');secretModule=null;secretModuleRevision=0;}
+        try{secretModule.tick(detail,secretModuleScope?.api);}catch{secretDropCurrent();secretModuleSetStatus('Private module runtime error; retry Update Secret');}
     }
     function manualHealOnce(){
         const id=inventory.includes(12)?12:inventory.includes(10)?10:null;
@@ -5006,10 +5011,98 @@
         secretModuleStatus=text;
         const el=get('nx-creator-module-status');if(el&&el.textContent!==text)el.textContent=text;
     }
-    function secretMountModule(section){
-        if(!secretAuthorized||!section||!secretModule)return false;
+    // Versioned host for encrypted extensions. No private feature policy,
+    // credential, raw socket or mutable game-state reference is exposed here.
+    function secretGameState(){
+        const scan=secretLastScan;
+        return Object.freeze({life:creatorLife,frame:snapshot,now:performance.now(),alive,hidden:document.hidden,
+            mode:creatorMode,health:scan?.health??null,clown:!!scan?.clown,heldItem,
+            self:ownPosition?Object.freeze({...ownPosition,id:myId}):null,
+            players:Object.freeze(playerDirections.map(p=>Object.freeze({...p}))),
+            inventory:Object.freeze(inventory.slice()),food:creatorFood,wood,stone,
+            attacking,autoAttacking,busy:!!(creatorPending||millJob||manualSelection)});
+    }
+    function secretGameplayPacket(packet,items){
+        if(!Array.isArray(packet)||!packet.every(v=>Number.isInteger(v)&&v>=0&&v<=255))return false;
+        const op=packet[0],value=packet[1];
+        // Non-latching controls only. Use existing runtime callbacks for
+        // healing/direction; held input needs a separately owned lifecycle.
+        if(op===13)return packet.length===3;
+        if(op===2)return packet.length===2&&items.includes(value);
+        if(op===0)return packet.length===2&&value<=19;
+        if(op===5)return packet.length===2&&value<=255;
+        return false;
+    }
+    function secretCreateScope(){
+        let disposed=false,scope;
+        const cleanups=new Set(),handlers=new Map();
+        const active=()=>!disposed&&secretAuthorized&&secretModuleScope===scope;
+        const safe=fn=>{try{fn();}catch(e){console.warn('[NEXUS] Private extension callback failed',e?.name||'Error');}};
+        function own(fn){
+            if(typeof fn!=='function')throw TypeError('Expected cleanup function');
+            if(disposed){safe(fn);return ()=>{};}
+            cleanups.add(fn);
+            return ()=>{if(cleanups.delete(fn))safe(fn);};
+        }
+        function listen(target,type,fn,options){
+            if(disposed||!target?.addEventListener||typeof fn!=='function')return ()=>{};
+            const wrapped=e=>{if(active())safe(()=>fn(e));};
+            target.addEventListener(type,wrapped,options);
+            return own(()=>target.removeEventListener(type,wrapped,options));
+        }
+        function timer(fn,ms,repeat=false){
+            if(disposed||typeof fn!=='function'||!Number.isFinite(ms))return ()=>{};
+            let release;
+            const fire=()=>{if(!repeat)release?.();if(active())safe(fn);};
+            const delay=Math.max(repeat?16:0,Math.min(2147483647,ms));
+            const id=repeat?setInterval(fire,delay):setTimeout(fire,delay);
+            release=own(()=>repeat?clearInterval(id):clearTimeout(id));
+            return release;
+        }
+        function on(type,fn){
+            if(disposed||!['snapshot','reset','packet'].includes(type)||typeof fn!=='function')return ()=>{};
+            if(!handlers.has(type))handlers.set(type,new Set());
+            const set=handlers.get(type);set.add(fn);
+            return own(()=>set.delete(fn));
+        }
+        let lastSend=-Infinity,burst=0;
+        function sendGameplay(packet){
+            if(!active()||!secretGameplayPacket(packet,inventory)||!alive||!ownPosition||
+                performance.now()-lastPlayerTick>1000||ws?.readyState!==1||ws.bufferedAmount>=2048||
+                creatorPending||millJob||holdOneDown||qOneDown||foodKeyDown||manualSelection||capture||
+                nxPadState?.buildType||blocked()||automationBlocked())return false;
+            const now=performance.now();
+            if(now-lastSend>=100){lastSend=now;burst=0;}if(burst>=4)return false;
+            try{ws.send(new Uint8Array(packet));burst++;return true;}catch{return false;}
+        }
+        const api=Object.freeze({version:2,active,cleanup:own,listen,on,
+            timeout:(fn,ms)=>timer(fn,ms),interval:(fn,ms)=>timer(fn,ms,true),
+            game:Object.freeze({state:()=>!disposed&&secretAuthorized?secretGameState():null,send:sendGameplay})});
+        scope={api,panel:null,has:type=>active()&&!!handlers.get(type)?.size,
+            emit(type,value){if(!active())return;for(const fn of [...(handlers.get(type)||[])])if(active())safe(()=>fn(value));},
+            dispose(){if(disposed)return;disposed=true;for(const fn of [...cleanups].reverse())if(cleanups.delete(fn))safe(fn);handlers.clear();scope.panel?.remove();scope.panel=null;}};
+        return scope;
+    }
+    function secretDisposeModule(module,scope){
+        try{if(typeof module?.dispose==='function')module.dispose(scope?.api);}catch{}
+        scope?.dispose();
+    }
+    function secretDropCurrent(){
+        creatorDirectionClear(true);
+        const old=secretModule,scope=secretModuleScope;
+        secretModule=null;secretModuleScope=null;secretModuleRevision=0;secretModuleVersion='';
+        secretDisposeModule(old,scope);
+    }
+    function secretDropStaged(){
+        const next=secretModuleStaged;secretModuleStaged=null;
+        if(next)secretDisposeModule(next.module,next.scope);
+    }
+    function secretBuildModulePanel(module,scope){
+        if(!secretAuthorized||!module||!scope)return null;
+        if(scope.panel)return scope.panel;
+        const section=document.createElement('div');section.dataset.nxPrivateModule='1';
         try{
-            secretModule.mount(section);
+            module.mount(section,scope.api);
             if(!section.querySelector('#nx-heal-mode')){
                 const row=document.createElement('label');row.className='aio-row';row.style.cssText='flex-wrap:wrap;';
                 const title=document.createElement('span');title.textContent='Healing method';
@@ -5043,53 +5136,75 @@
                 const heal=section.querySelector('#nx-private-heal');
                 (heal||section).append(row);
             }
-            return true;
-        }catch{secretModuleSetStatus('Private module UI error');return false;}
+            scope.panel=section;return section;
+        }catch{section.remove();return null;}
+    }
+    function secretMountModule(section){
+        if(!section||!secretAuthorized||!secretModuleScope)return false;
+        const panel=secretBuildModulePanel(secretModule,secretModuleScope);
+        if(!panel){secretModuleSetStatus('Private module UI error');return false;}
+        if(panel.parentNode!==section)section.append(panel);
+        creatorTimingUI();return true;
     }
     const SECRET_RELEASE_ROOT='https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/';
-    const SECRET_INITIAL_RELEASE={revision:1,version:'1.0.8',commit:'c2715b745425b750f39f9dc20630afb9c3c84d25'};
+    const SECRET_INITIAL_RELEASE={revision:8,version:'1.0.16',commit:'e20b500342240714671a3c68d2761b000e3e42f1'};
     function secretReleaseValid(r){
         return !!r&&Number.isSafeInteger(r.revision)&&r.revision>=1&&typeof r.version==='string'&&/^\d+\.\d+\.\d+$/.test(r.version)&&typeof r.commit==='string'&&/^[a-f0-9]{40}$/.test(r.commit);
     }
     function secretApplyStaged(){
         const next=secretModuleStaged;
-        if(!secretAuthorized||!next||next.revision<=secretModuleRevision)return false;
-        if(creatorPending)return false;
-        if(secretModule&&alive&&(secretModuleQuietSince===null||performance.now()-secretModuleQuietSince<2000||performance.now()-lastPlayerTick>1000))return false;
-        const old=secretModule,section=document.querySelector('#aio-options [data-aio-group="Secret"]');
-        const detach=()=>{if(section)for(const id of ['nx-private-heal','nx-heal-mode','nx-heal-timing','nx-food-hold-ms'])section.querySelector('#'+id)?.remove();};
-        secretModule=next.module;
-        if(section){
-            detach();
-            if(!secretMountModule(section)){
-                detach();secretModule=old;secretModuleStaged=null;
-                if(old)secretMountModule(section);
-                secretModuleSetStatus('Update UI failed; '+(old?'previous module retained':'retry update'));return false;
-            }
+        if(!secretAuthorized||!next)return false;
+        if(next.revision<=secretModuleRevision){secretDropStaged();return false;}
+        // Explicit updates can apply in a live match, but never interrupt
+        // a food transaction or placement already owned by the old module.
+        if(creatorPending||millJob)return false;
+        if(!next.manual&&secretModule&&alive&&(secretModuleQuietSince===null||
+            performance.now()-secretModuleQuietSince<2000||performance.now()-lastPlayerTick>1000))return false;
+        const section=document.querySelector('#aio-options [data-aio-group="Secret"]');
+        const panel=secretBuildModulePanel(next.module,next.scope);
+        if(!panel){
+            secretDropStaged();secretModuleSetStatus('Update UI failed; '+(secretModule?'previous module retained':'retry Update Secret'));return false;
         }
+        try{if(section)section.append(panel);}catch{
+            secretDropStaged();secretModuleSetStatus('Update UI failed; previous module retained');return false;
+        }
+        const old=secretModule,oldScope=secretModuleScope;
+        creatorDirectionClear(true);
+        secretModule=next.module;secretModuleScope=next.scope;
         secretModuleRevision=next.revision;secretModuleVersion=next.version;secretModuleStaged=null;
+        secretDisposeModule(old,oldScope);
+        creatorTimingUI();
         secretModuleSetStatus('Private module '+next.version+' loaded (release '+next.revision+')');return true;
     }
     async function secretLoadModule(force=false){
-        if(!secretAuthorized||secretModuleAttempt)return;
-        if(secretModuleStaged){secretApplyStaged();if(secretModuleStaged)return;}
+        if(!secretAuthorized)return;
+        if(secretModuleAttempt){if(force)secretModuleAttempt.manual=true;return;}
+        if(secretModuleStaged){if(force)secretModuleStaged.manual=true;secretApplyStaged();if(secretModuleStaged)return;}
         const token=secretToken();if(!token)return;
-        const attempt={};secretModuleAttempt=attempt;
+        const attempt={manual:!!force};secretModuleAttempt=attempt;
         const current=()=>secretAuthorized&&secretModuleAttempt===attempt&&secretToken()===token;
         const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
         const opts={cache:'no-store',credentials:'omit',signal:controller.signal};
         if(!secretModule||force)secretModuleSetStatus('Checking private module…');
         try{
-            let release;
+            let release=null;
             try{
                 const manifest=await fetch(SECRET_RELEASE_ROOT+'main/relay/creator-release.json?t='+Date.now(),opts);
-                if(!manifest.ok)throw Error('Release unavailable');
-                release=await manifest.json();
-                if(!secretReleaseValid(release))throw Error('Invalid release');
-            }catch(e){if(secretModule||controller.signal.aborted)throw e;release=SECRET_INITIAL_RELEASE;}
+                if(manifest.ok){const candidate=await manifest.json();if(secretReleaseValid(candidate))release=candidate;}
+            }catch{}
+            // Manual checks also verify a stale-looking raw CDN response
+            // against the GitHub contents API. Only a higher revision wins.
+            if(!controller.signal.aborted&&(!release||attempt.manual&&release.revision<=secretModuleRevision)){
+                try{
+                    const alternate=await fetch('https://api.github.com/repos/kurofunways-cpu/NEXUS/contents/relay/creator-release.json?ref=main&t='+Date.now(),
+                        {...opts,headers:{Accept:'application/vnd.github.raw+json'}});
+                    if(alternate.ok){const candidate=await alternate.json();if(secretReleaseValid(candidate)&&(!release||candidate.revision>release.revision))release=candidate;}
+                }catch{}
+            }
+            if(!release){if(secretModule||controller.signal.aborted)throw Error('Release unavailable');release=SECRET_INITIAL_RELEASE;}
             if(!current())return;
             if(secretModule&&release.revision<=secretModuleRevision){
-                if(force)secretModuleSetStatus('Private module '+secretModuleVersion+' is up to date (release '+secretModuleRevision+')');return;
+                if(attempt.manual)secretModuleSetStatus('Private module '+secretModuleVersion+' is up to date (release '+secretModuleRevision+')');return;
             }
             const r=await secretRequest('module',{token});
             if(!current())return;
@@ -5103,15 +5218,19 @@
             const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(b.iv),additionalData:new TextEncoder().encode('NEXUS.creator.module.v1')},key,decode(b.ciphertext));
             const source=await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
             if(!current())return;
-            const module=new Function(source)();
-            if(!module||typeof module.mount!=='function'||typeof module.tick!=='function'||(module.runtime!=null&&(typeof module.runtime!=='object'||module.runtime.api!==1)))throw Error('Invalid module interface');
-            secretModuleStaged={module,revision:release.revision,version:b.version};
-            if(!secretApplyStaged()&&secretModuleStaged)secretModuleSetStatus('Update '+b.version+' ready; waiting for a safe moment');
+            const scope=secretCreateScope();let module;
+            try{
+                module=new Function('api',source)(scope.api);
+                if(!module||typeof module.mount!=='function'||typeof module.tick!=='function'||(module.runtime!=null&&(typeof module.runtime!=='object'||module.runtime.api!==1)))throw Error('Invalid module interface');
+            }catch(e){secretDisposeModule(module,scope);throw e;}
+            if(!current()){secretDisposeModule(module,scope);return;}
+            secretModuleStaged={module,scope,manual:attempt.manual,revision:release.revision,version:b.version};
+            if(!secretApplyStaged()&&secretModuleStaged)secretModuleSetStatus('Update '+b.version+' ready; '+(attempt.manual?'waiting for current action to finish':'waiting for a safe moment'));
         }catch(e){if(current())secretModuleSetStatus((secretModule?'Previous module retained: ':'Private module unavailable: ')+(e?.message||'unknown error'));}
         finally{clearTimeout(timer);if(secretModuleAttempt===attempt)secretModuleAttempt=null;}
     }
     function secretSetAuthorized(value){
-        if(!value){creatorDirectionClear(true);if(millJob)cancelMill();if(creatorPending&&!creatorPending.manual)creatorCancelFood(true);secretModule=null;secretModuleAttempt=null;secretModuleStaged=null;secretModuleRevision=0;secretModuleVersion='';secretModuleStatus='Waiting for private module';}
+        if(!value){if(millJob)cancelMill();if(creatorPending&&!creatorPending.manual)creatorCancelFood(true);secretDropCurrent();secretDropStaged();secretModuleAttempt=null;secretModuleStatus='Waiting for private module';}
         if(secretAuthorized!==value){secretAuthorized=value;if(!value&&cfg.slateTab==='secret')cfg.slateTab='automation';setup();}
         if(value){creatorGetClock();if(!secretModule)void secretLoadModule();}
     }
@@ -6488,7 +6607,7 @@
                     const p=document.createElement('p');p.textContent='Creator access verified.';
                     const b=document.createElement('button');b.type='button';b.textContent='Lock Secret';b.className='aio-bind';b.addEventListener('click',secretLogout);
                     const status=document.createElement('p');status.id='nx-creator-module-status';status.textContent=secretModuleStatus;
-                    const retry=document.createElement('button');retry.type='button';retry.className='aio-bind';retry.textContent='Update Auto Heal';retry.addEventListener('click',()=>void secretLoadModule(true));
+                    const retry=document.createElement('button');retry.type='button';retry.className='aio-bind';retry.textContent='Update Secret';retry.title='Update all encrypted Secret features without reloading';retry.addEventListener('click',()=>void secretLoadModule(true));
                     secret.append(p,b,status,retry,createSecretMillCard(),nxHudCard(true),nxNoticeCard());root.append(secret);
                     secretMountModule(secret);syncUI();
                 }
