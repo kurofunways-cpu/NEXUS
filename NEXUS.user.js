@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.99
+// @version      3.9.100
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -4885,15 +4885,32 @@
         const swing=animating?spinAngleDiff(nativeAngle,nativeBase):0;
         return {angle:spinAngleDiff(visual.angle+offset+visual.offset+swing,0),offset,nativeBase,swing};
     }
+    // Hold 1 follows the physical pointer locally while alternating weapons.
+    // The existing Hold 2 spin and native network aim remain unchanged.
+    function nxHoldMouseVisual(now){
+        if(!holdOneDown||holdOneCode!=='Digit1'||holdSpinActive||holdOneSocket!==ws||
+            !alive||document.hidden||!ownPosition||now-lastPlayerTick>1000||
+            now-holdOneStarted<HOLD_ONE_THRESHOLD||holdOneManual||foodKeyDown||
+            creatorPending||now<holdOneResumeAt||!holdSpinMouse||!aim)return null;
+        const base=(aim[0]|(aim[1]<<8))*spinTau/65535-Math.PI;
+        return {base,angle:base,started:holdOneStarted,offset:0,mouse:holdSpinMouse};
+    }
+    function nxHoldPointerAtPivot(mouse,canvas,matrix,fallback){
+        const r=canvas.getBoundingClientRect();
+        if(!(r.width>0&&r.height>0&&canvas.width>0&&canvas.height>0))return fallback;
+        const dx=mouse.x-(r.left+matrix.e*r.width/canvas.width);
+        const dy=mouse.y-(r.top+matrix.f*r.height/canvas.height);
+        return dx*dx+dy*dy>9?Math.atan2(dy,dx):fallback;
+    }
     function installLocalSpinRenderer(){
         const proto=window.CanvasRenderingContext2D?.prototype;
         if(!proto||proto.__nxLocalSpinInstalled||typeof proto.rotate!=='function')return;
         Object.defineProperty(proto,'__nxLocalSpinInstalled',{value:true});
-        const rotate=proto.rotate,transform=proto.transform,modified=new WeakMap(),localTracks=new WeakMap(),padTracks=new WeakMap();
+        const rotate=proto.rotate,transform=proto.transform,modified=new WeakMap(),localTracks=new WeakMap(),padTracks=new WeakMap(),mouseTracks=new WeakMap();
         proto.rotate=function(angle){
             if(this.canvas?.id!=='game-canvas'||!Number.isFinite(angle))return rotate.call(this,angle);
-            const prior=modified.get(this),padAim=nxPadVisualAim();
-            if(!holdSpinActive&&!padAim&&!prior)return rotate.call(this,angle);
+            const prior=modified.get(this),padAim=nxPadVisualAim(),mouseAim=padAim?null:nxHoldMouseVisual(performance.now());
+            if(!holdSpinActive&&!padAim&&!mouseAim&&!prior)return rotate.call(this,angle);
             const matrix=this.getTransform();
             if(prior){
                 // Support renderers that undo a rotation explicitly instead of
@@ -4906,6 +4923,19 @@
                     return rotate.call(this,angle);
                 }
                 modified.delete(this);
+            }
+            if(mouseAim&&!holdSpinActive){
+                const now=performance.now(),previous=mouseTracks.get(this);
+                const pivot=nxPadLocalPivot(matrix,this.canvas.width,this.canvas.height,ownPosition,playerDirections,previous,now,mouseAim.started);
+                if(!pivot)return rotate.call(this,angle);
+                const heading=nxHoldPointerAtPivot(mouseAim.mouse,this.canvas,matrix,mouseAim.base);
+                const current=previous?.started===mouseAim.started?previous:null;
+                const animating=attacking||autoAttacking;
+                const result=nxPadLocalRotation(angle,{...mouseAim,angle:heading},current,animating);
+                mouseTracks.set(this,{...pivot,offset:result.offset,nativeBase:result.nativeBase});
+                const out=rotate.call(this,result.angle);
+                modified.set(this,{native:angle,applied:result.angle,after:this.getTransform()});
+                return out;
             }
             if(padAim&&!holdSpinActive){
                 if(performance.now()-lastPlayerTick>1000)return rotate.call(this,angle);
@@ -4975,8 +5005,8 @@
         // with zero translation through the same local-pivot guard.
         if(typeof transform==='function')proto.transform=function(a,b,c,d,e,f){
             if(this.canvas?.id!=='game-canvas'||!(Math.abs(e)<1e-8&&Math.abs(f)<1e-8&&Math.abs(a-d)<1e-6&&Math.abs(b+c)<1e-6&&Math.abs(a*a+b*b-1)<1e-6))return transform.apply(this,arguments);
-            const pad=nxPadVisualAim();
-            if((pad||modified.has(this))&&(Math.abs(b)>1e-8||Math.abs(a-1)>1e-8||!!pad)){
+            const pad=nxPadVisualAim(),mouse=pad?null:nxHoldMouseVisual(performance.now());
+            if((pad||mouse||holdSpinActive||modified.has(this))&&(Math.abs(b)>1e-8||Math.abs(a-1)>1e-8||!!pad||!!mouse||holdSpinActive)){
                 const count=nxPadVisualStats.draws;
                 const out=proto.rotate.call(this,Math.atan2(b,a));
                 if(nxPadVisualStats.draws!==count)nxPadVisualStats.kind='transform';
