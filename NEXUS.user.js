@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.101
+// @version      3.9.102
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -470,6 +470,7 @@
         b.style.top=Math.max(0,Math.min(innerHeight-30,y))+'px';
     }
     function resetLife() {
+        nxSkidReset();
         secretModuleQuietSince=null;
         upgradeReset();
         creatorCancelFood(false);creatorLife++;creatorFood=null;creatorUsedSnapshot=-1;creatorMode=null;creatorFoodResult='idle';creatorFoodSerial=0;creatorFoodResultAt=0;creatorFoodServer=null;creatorFoodServerAt=0;creatorClown=false;creatorLastEatAt=-Infinity;creatorTimingLast=null;
@@ -497,6 +498,8 @@
                     upgradeMode=currentMode();startHatSession(socket,upgradeMode);
                     if(cfg.autoBuyHats)queueMicrotask(autoBuyHatTick);
                     inventory = m[4].slice(); power = inventory.includes(POWERMILL); opened = false; syncUI();
+                } else if (socket === ws && m[0] === 15) {
+                    nxSkidPingPacket(m);
                 } else if (socket === ws && m[0] === 14) {
                     upgradeReceive(m[1]);
                 } else if (socket === ws && m[0] === 19) {
@@ -566,7 +569,7 @@
         return matched;
     }
     function renderPlayerArrow() {
-        const show = cfg.showPlayerArrow && alive && playerDirections.length &&
+        const show = cfg.showPlayerArrow && !nxSkidLmao.arrows && alive && playerDirections.length &&
             !blocked() && performance.now() - lastPlayerTick <= 1000 && !automationBlocked();
         if (!show) { for (const arrow of playerArrows.values()) arrow.hidden = true; return; }
         if (!document.body) return;
@@ -724,6 +727,8 @@
     }
     let backgroundServiceAt=-Infinity;
     function handleBinary(p) {
+        if(p[0]===15)nxSkidPingPacket(p);
+        if(p[0]===20&&(nxSkidLmao.arrows||nxSkidLmao.markers||nxSkidLmao.itemCounter))nxSkidTrack(p);
         if(p[0]===34){upgradeOffer=null;return;}
         if(p[0]===36){observeCounter(p);return;}
         if (p[0] === 2 && p.length > 1) {
@@ -5845,6 +5850,184 @@
         }
         nxSettingsSchedule();
     }
+
+    // SKID / lmao v100.0.0: visual-only adaptation. No external script,
+    // extra WebSocket, automation, texture swaps or remote executable code.
+    const nxSkidModules=new Map();
+    const nxSkidDefaults={hud:false,perfHud:false,shadows:false,blur:false,arrows:false,arrowSize:11,arrowEnemy:'#cc5151',arrowAlly:'#8ecc51',itemCounter:false,counterNormal:'#ffffff',counterFull:'#ff6b6b',markers:false,markerSize:5,markerMine:'#35d06a',markerAlly:'#3aa0ff',markerEnemy:'#ff3b3b',spinSpikes:false,spinSpeed:3.1,bubbles:false,bubbleSize:1,bubbleSpeed:1,bubblePalette:'client',bubbleColor:'#fff5eb',nightMode:false,nightDarkness:40,snow:false,snowColor:'#ffffff',rainDrizzle:false,rainRain:false,rainDownpour:false,rainStorm:false,rainFoggy:false,rainSound:false,rainVolume:40};
+    const nxSkidRain=[['rainDrizzle','Drizzle',50,5,3],['rainRain','Rain',150,15,7],['rainDownpour','Downpour',300,15,7],['rainStorm','Storm',400,25,15],['rainFoggy','Foggy Rain',150,15,7]];
+    const nxSkidGroups=[
+        ['HUD & UI',[['hud','Ping / FPS'],['perfHud','Performance HUD'],['shadows','Player Shadows'],['blur','Edge Blur']]],
+        ['Overlays',[['arrows','Arrows'],['arrowSize','Arrow size',4,40,1],['arrowEnemy','Enemy color'],['arrowAlly','Ally color'],['itemCounter','Item Counter'],['counterNormal','Counter color'],['counterFull','Full counter color'],['markers','Spike Markers'],['markerSize','Marker size',2,40,1],['markerMine','My structures'],['markerAlly','Ally structures'],['markerEnemy','Enemy structures'],['spinSpikes','Spinning Spikes'],['spinSpeed','Spin speed',0,30,.1]]],
+        ['Bubbles',[['bubbles','Bubbles'],['bubbleSize','Bubble size',.4,2.5,.05],['bubbleSpeed','Bubble speed',0,3,.05],['bubblePalette','Palette',['client','newyear','rainbow','caramel']],['bubbleColor','Custom color']]],
+        ['Ambience',[['nightMode','Night Mode'],['nightDarkness','Darkness',0,90,1],['snow','Snow'],['snowColor','Snow color'],...nxSkidRain.map(r=>[r[0],r[1]]),['rainSound','Rain Sound / Thunder'],['rainVolume','Volume',0,100,1]]]
+    ];
+    function nxSkidNormalize(raw){
+        const out={...nxSkidDefaults};
+        for(const [,rows] of nxSkidGroups)for(const [key,,min,max] of rows){
+            const v=raw?.[key],d=out[key];
+            if(typeof d==='boolean'){if(typeof v==='boolean')out[key]=v;}
+            else if(typeof d==='number'){if(typeof v==='number'&&Number.isFinite(v))out[key]=Math.max(min,Math.min(max,v));}
+            else if(Array.isArray(min)){if(min.includes(v))out[key]=v;}
+            else if(typeof v==='string'&&/^#[a-f0-9]{6}$/i.test(v))out[key]=v;
+        }
+        return out;
+    }
+    cfg.skid=cfg.skid&&typeof cfg.skid==='object'&&!Array.isArray(cfg.skid)?cfg.skid:{};
+    cfg.skid.lmao=nxSkidNormalize(cfg.skid.lmao);
+    const nxSkidLmao=cfg.skid.lmao, nxSkidObjects=new Map(), nxSkidClans=new Map();
+    const nxSkidItemGroups=[['Wall',new Set([8]),100,/^inv_wood_wall/],['Spike',new Set([2,7,17]),30,/^inv_.*spike/],['Windmill',new Set([13,16]),8,/^inv_.*mill/],['Trap',new Set([6,10]),12,/^inv_(trap|boost)/]];
+    let nxSkidOwnOwner=null,nxSkidOwnClan=0,nxSkidPing=null,nxSkidCanvas=null,nxSkidCtx=null,nxSkidFrame=0,nxSkidLast=0,nxSkidFpsAt=0,nxSkidFrames=0,nxSkidFps=0,nxSkidParticles=[],nxSkidSignature='',nxSkidAudio=null;
+    function nxSkidReset(){nxSkidObjects.clear();nxSkidClans.clear();nxSkidOwnOwner=null;nxSkidOwnClan=0;nxSkidPing=null;}
+    function nxSkidTrack(p,now=performance.now()){
+        if(p[0]!==20||(p.length-1)%19||!alive)return;
+        for(let i=1;i+18<p.length;i+=19){
+            const type=p[i],owner=p[i+1],id=p[i+2]|p[i+3]<<8,x=p[i+4]|p[i+5]<<8,y=p[i+6]|p[i+7]<<8,flags=p[i+8],clan=p[i+12];
+            if(type===0){nxSkidClans.set(owner,clan);if(id===myId){nxSkidOwnOwner=owner;nxSkidOwnClan=clan;}continue;}
+            if(!nxSkidItemGroups.some(g=>g[1].has(type)))continue;
+            if(flags&2)nxSkidObjects.delete(id);else nxSkidObjects.set(id,{type,owner,x,y,clan,at:now});
+        }
+        for(const [id,o] of nxSkidObjects)if(now-o.at>15000)nxSkidObjects.delete(id);
+        while(nxSkidObjects.size>4096)nxSkidObjects.delete(nxSkidObjects.keys().next().value);
+    }
+    function nxSkidKind(o){
+        if(nxSkidOwnOwner!==null&&o.owner===nxSkidOwnOwner)return 'mine';
+        return nxSkidOwnClan&&(nxSkidClans.get(o.owner)??o.clan)===nxSkidOwnClan?'ally':'enemy';
+    }
+    function nxSkidCount(g,now){let n=0;if(nxSkidOwnOwner===null)return null;for(const o of nxSkidObjects.values())if(now-o.at<=15000&&g[1].has(o.type)&&nxSkidKind(o)==='mine')n++;return n;}
+    function nxSkidPingPacket(p){if(p[0]===15&&Number.isFinite(p[1])&&p[1]>=0&&p[1]<=60000)nxSkidPing=p[1];}
+    function nxSkidActive(){return alive&&!document.hidden&&!!get('game-canvas')&&!automationBlocked();}
+    function nxSkidRainActive(c){return nxSkidRain.filter(r=>c[r[0]]);}
+    function nxSkidOverlayWanted(c){return ['hud','perfHud','shadows','blur','arrows','markers','bubbles','nightMode','snow',...nxSkidRain.map(r=>r[0])].some(k=>c[k]);}
+    function nxSkidText(ctx,t,x,y,color='#fff',align='left'){
+        ctx.save();ctx.globalAlpha=1;ctx.font='bold 14px system-ui';ctx.textAlign=align;ctx.textBaseline='top';ctx.lineJoin='round';ctx.lineWidth=3;ctx.strokeStyle='#15191e';ctx.strokeText(t,x,y);ctx.fillStyle=color;ctx.fillText(t,x,y);ctx.restore();
+    }
+    function nxSkidParticlesReset(c,w,h){
+        nxSkidParticles=[];
+        const add=(kind,n,dy,dx)=>{for(let i=0;i<n;i++)nxSkidParticles.push({kind,x:Math.random()*w,y:Math.random()*h,r:kind==='snow'?2.5+Math.random()*4:kind==='bubble'?5+Math.random()*18:5+Math.random()*18,dy,dx,phase:Math.random()*6.28});};
+        if(c.snow)add('snow',40,1,.25);
+        if(c.bubbles)add('bubble',28,-.45,.18);
+        for(const [key,,n,dy,dx] of nxSkidRainActive(c))add(key,n,dy,dx);
+    }
+    function nxSkidPaintParticles(ctx,c,w,h,dt,now){
+        const sig=[w,h,c.snow,c.bubbles,...nxSkidRain.map(r=>c[r[0]])].join('/');
+        if(sig!==nxSkidSignature){nxSkidSignature=sig;nxSkidParticlesReset(c,w,h);}
+        const palettes={newyear:['#ffd700','#ffffff','#e12d41','#c3c3cd','#5aa5ff'],caramel:['#c68642','#e0ac69','#965a28','#f5debb','#784822']};
+        for(let i=0;i<nxSkidParticles.length;i++){
+            const p=nxSkidParticles[i],bubble=p.kind==='bubble',snow=p.kind==='snow',speed=bubble?c.bubbleSpeed:1;
+            p.x+=p.dx*dt*speed;p.y+=p.dy*dt*speed;
+            if(p.x>w+30)p.x=-30;if(p.x< -30)p.x=w+30;
+            if(p.y>h+30){p.y=-30;p.x=Math.random()*w;}if(p.y< -30){p.y=h+30;p.x=Math.random()*w;}
+            ctx.beginPath();
+            if(snow){ctx.globalAlpha=.75;ctx.fillStyle=c.snowColor;ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();}
+            else if(bubble){const palette=palettes[c.bubblePalette],color=c.bubblePalette==='rainbow'?'hsl('+Math.floor((i*37+now/50)%360)+' 80% 75%)':palette?palette[i%palette.length]:c.bubbleColor;
+                ctx.globalAlpha=.16;ctx.fillStyle=color;ctx.arc(p.x,p.y,p.r*c.bubbleSize,0,Math.PI*2);ctx.fill();ctx.globalAlpha=.45;ctx.strokeStyle=color;ctx.lineWidth=1;ctx.stroke();
+            }else{ctx.globalAlpha=p.kind==='rainFoggy'?.28:.5;ctx.strokeStyle='#b4c8ff';ctx.lineWidth=p.kind==='rainStorm'?2:1;ctx.moveTo(p.x,p.y);ctx.lineTo(p.x-p.dx,p.y-p.r);ctx.stroke();}
+        }
+        ctx.globalAlpha=1;
+        if(c.rainFoggy){ctx.fillStyle='rgba(220,230,240,.12)';ctx.fillRect(0,0,w,h);}
+    }
+    function nxSkidRender(now){
+        nxSkidFrame=0;
+        const c=nxSkidLmao,game=get('game-canvas');
+        if(!nxSkidOverlayWanted(c)||document.hidden||!document.body){if(nxSkidCanvas)nxSkidCanvas.hidden=true;return;}
+        if(!nxSkidCanvas){
+            nxSkidCanvas=document.createElement('canvas');nxSkidCanvas.id='nx-skid-visuals';nxSkidCanvas.setAttribute('aria-hidden','true');
+            nxSkidCanvas.style.cssText='position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:8';
+            nxSkidCtx=nxSkidCanvas.getContext('2d');document.body.append(nxSkidCanvas);
+        }
+        if(!nxSkidCtx)return;
+        nxSkidCanvas.hidden=false;
+        const w=innerWidth,h=innerHeight,dpr=Math.min(2,devicePixelRatio||1),ctx=nxSkidCtx;
+        if(nxSkidCanvas.width!==Math.round(w*dpr)||nxSkidCanvas.height!==Math.round(h*dpr)){nxSkidCanvas.width=Math.round(w*dpr);nxSkidCanvas.height=Math.round(h*dpr);}
+        ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+        const dt=nxSkidLast?Math.min(3,Math.max(0,(now-nxSkidLast)/16.667)):1;nxSkidLast=now;
+        if(!nxSkidFpsAt)nxSkidFpsAt=now;nxSkidFrames++;
+        if(now-nxSkidFpsAt>=500){nxSkidFps=Math.round(nxSkidFrames*1000/(now-nxSkidFpsAt));nxSkidFpsAt=now;nxSkidFrames=0;}
+        if(c.nightMode||c.blur){const g=ctx.createRadialGradient(w/2,h/2,Math.min(w,h)*.15,w/2,h/2,Math.hypot(w,h)*.55),a=c.nightMode?c.nightDarkness/100:0;g.addColorStop(0,'rgba(0,0,0,'+a+')');g.addColorStop(1,'rgba(0,0,0,'+Math.min(.95,a+.3+(c.blur?.15:0))+')');ctx.fillStyle=g;ctx.fillRect(0,0,w,h);}
+        // Edge blur is a real CSS backdrop blur, separate from the vignette.
+        let edge=get('nx-skid-edge-blur');
+        if(c.blur&&!edge){edge=document.createElement('div');edge.id='nx-skid-edge-blur';edge.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:8;backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);mask-image:radial-gradient(ellipse at center,transparent 58%,black 100%)';document.body.append(edge);}
+        if(edge)edge.hidden=!c.blur;
+        nxSkidPaintParticles(ctx,c,w,h,dt,now);
+        if(nxSkidActive()&&game){
+            const rect=game.getBoundingClientRect(),cx=rect.left+rect.width/2,cy=rect.top+rect.height/2,scale=Math.max(rect.width/1824,rect.height/1026),fresh=ownPosition&&now-lastPlayerTick<=1000;
+            if(c.hud){nxSkidText(ctx,nxSkidPing===null?'Ping N/A':nxSkidPing+' ms',14,14);nxSkidText(ctx,nxSkidFps+' FPS',14,33);}
+            if(c.perfHud){const mem=performance.memory?' | MEM '+Math.round(performance.memory.usedJSHeapSize/1048576)+' MB':' | MEM N/A';nxSkidText(ctx,'FPS '+nxSkidFps+mem+' | PING '+(nxSkidPing===null?'N/A':nxSkidPing+' ms'),w-14,14,'#e3e9ec','right');}
+            if(fresh){
+                const positions=[{x:ownPosition.x,y:ownPosition.y},...playerDirections];
+                if(c.shadows){ctx.save();ctx.filter='blur(4px)';ctx.fillStyle='rgba(0,0,0,.4)';for(const p of positions){ctx.beginPath();ctx.ellipse(cx+(p.x-ownPosition.x)*scale,cy+(p.y-ownPosition.y+12)*scale,16*scale,6*scale,0,0,Math.PI*2);ctx.fill();}ctx.restore();}
+                if(c.arrows){for(const p of playerDirections){if(p.distance<=16)continue;const a=p.angle,d=Math.min(116,p.distance-16)*scale,x=cx+Math.cos(a)*d,y=cy+Math.sin(a)*d,len=c.arrowSize*scale;ctx.strokeStyle=nxSkidOwnClan&&nxSkidClans.get(p.globalId)===nxSkidOwnClan?c.arrowAlly:c.arrowEnemy;ctx.lineWidth=Math.max(1,len*.45);ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x+Math.cos(a+2.5)*len,y+Math.sin(a+2.5)*len);ctx.lineTo(x,y);ctx.lineTo(x+Math.cos(a-2.5)*len,y+Math.sin(a-2.5)*len);ctx.stroke();}}
+                if(c.markers){for(const o of nxSkidObjects.values()){if(now-o.at>1000||![2,6,7,17].includes(o.type))continue;const x=cx+(o.x-ownPosition.x)*scale,y=cy+(o.y-ownPosition.y)*scale;if(x<0||y<0||x>w||y>h)continue;ctx.fillStyle={mine:c.markerMine,ally:c.markerAlly,enemy:c.markerEnemy}[nxSkidKind(o)];ctx.strokeStyle='#141414';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(x,y,Math.max(1,c.markerSize*scale),0,Math.PI*2);ctx.fill();ctx.stroke();}}
+            }
+        }
+        nxSkidFrame=requestAnimationFrame(nxSkidRender);
+    }
+    function nxSkidWake(){
+        if(nxSkidOverlayWanted(nxSkidLmao)&&!document.hidden){if(!nxSkidFrame){nxSkidLast=0;nxSkidFpsAt=0;nxSkidFrames=0;nxSkidFrame=requestAnimationFrame(nxSkidRender);}}
+        else{if(nxSkidFrame)cancelAnimationFrame(nxSkidFrame);nxSkidFrame=0;if(nxSkidCanvas)nxSkidCanvas.hidden=true;const e=get('nx-skid-edge-blur');if(e)e.hidden=true;}
+        const edge=get('nx-skid-edge-blur');if(edge&&!nxSkidLmao.blur)edge.hidden=true;
+        nxSkidSoundTick();
+    }
+    function nxSkidSoundArm(e){
+        if(!e.isTrusted||!nxSkidLmao.rainSound||!nxSkidRainActive(nxSkidLmao).length)return;
+        if(nxSkidAudio){if(nxSkidAudio.ctx.state==='suspended')nxSkidAudio.ctx.resume().catch(()=>{});return;}
+        try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;const ctx=new AC(),buffer=ctx.createBuffer(1,ctx.sampleRate*2,ctx.sampleRate),d=buffer.getChannelData(0);let last=0;for(let i=0;i<d.length;i++){last=.96*last+.04*(Math.random()*2-1);d[i]=last*3;}
+            const src=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),gain=ctx.createGain();src.buffer=buffer;src.loop=true;filter.type='lowpass';filter.frequency.value=4000;gain.gain.value=0;src.connect(filter);filter.connect(gain);gain.connect(ctx.destination);src.start();nxSkidAudio={ctx,buffer,filter,gain,thunder:0};ctx.resume().catch(()=>{});nxSkidSoundTick();
+        }catch{}
+    }
+    function nxSkidSoundTick(){
+        const a=nxSkidAudio;if(!a)return;const c=nxSkidLmao,r=nxSkidRainActive(c),on=c.rainSound&&!document.hidden&&r.length,vol=on?c.rainVolume/100:0,t=a.ctx.currentTime;
+        a.gain.gain.setTargetAtTime(vol*(c.rainStorm?.5:c.rainDownpour?.38:c.rainDrizzle?.1:.22),t,.25);a.filter.frequency.setTargetAtTime(c.rainFoggy?1800:5000,t,.25);
+        if(on&&c.rainStorm&&vol>0&&a.ctx.state==='running'){
+            if(!a.thunder)a.thunder=performance.now()+3000;
+            else if(performance.now()>=a.thunder){a.thunder=performance.now()+7000+Math.random()*13000;try{const src=a.ctx.createBufferSource(),lp=a.ctx.createBiquadFilter(),g=a.ctx.createGain();src.buffer=a.buffer;src.loop=true;lp.type='lowpass';lp.frequency.value=180;g.gain.setValueAtTime(.001,t);g.gain.linearRampToValueAtTime(vol*.8+.001,t+.2);g.gain.exponentialRampToValueAtTime(.001,t+3);src.connect(lp);lp.connect(g);g.connect(a.ctx.destination);src.start(t);src.stop(t+3.1);src.onended=()=>{src.disconnect();lp.disconnect();g.disconnect();};}catch{}}
+        }else a.thunder=0;
+    }
+    function nxSkidInstallDraw(){
+        const proto=window.CanvasRenderingContext2D?.prototype;if(!proto||proto.__nxSkidDraw||typeof proto.drawImage!=='function')return;
+        Object.defineProperty(proto,'__nxSkidDraw',{value:true});const draw=proto.drawImage;
+        proto.drawImage=function(img,...args){
+            const c=nxSkidLmao;if(this.canvas?.id!=='game-canvas'||(!c.spinSpikes&&!c.itemCounter)||!alive||!img)return draw.apply(this,arguments);
+            const src=String(img.currentSrc||img.src||'').split(/[?#]/)[0],file=src.split('/').pop().toLowerCase();
+            const d=args.length===8?args.slice(4):args.length===4?args:args.length===2?[...args,img.naturalWidth||img.width,img.naturalHeight||img.height]:null;
+            let out;
+            if(c.spinSpikes&&d&&/^(spike|hard_spike|big_spike|ice_spike|castle_spike)\.(png|webp)$/.test(file)&&/\/img\/entity\//i.test(src)&&d.every(Number.isFinite)&&d[2]>0&&d[3]>0){
+                this.save();try{this.translate(d[0]+d[2]/2,d[1]+d[3]/2);this.rotate(performance.now()/1000*c.spinSpeed);out=draw.call(this,img,...(args.length===8?args.slice(0,4):[]),-d[2]/2,-d[3]/2,d[2],d[3]);}finally{this.restore();}
+            }else out=draw.apply(this,arguments);
+            if(c.itemCounter&&d&&d.every(Number.isFinite)){
+                const g=nxSkidItemGroups.find(g=>g[3].test(file)),now=performance.now();if(g){
+                    const n=nxSkidCount(g,now),m=this.getTransform(),x=d[0]+d[2],y=d[1],px=m.a*x+m.c*y+m.e,py=m.b*x+m.d*y+m.f,W=this.canvas.width,H=this.canvas.height;
+                    if(n!==null&&py>H*.68&&px>=0&&px<=W){this.save();try{this.setTransform(1,0,0,1,0,0);nxSkidText(this,'~'+n+'/'+g[2],px-3,py+3,n>=g[2]?c.counterFull:c.counterNormal,'right');}finally{this.restore();}}
+                }
+            }
+            return out;
+        };
+    }
+    function nxSkidLmaoPanel(){
+        const wrap=document.createElement('div');wrap.className='aio-appearance-card';wrap.dataset.skidModule='lmao';
+        const title=document.createElement('div');title.className='aio-appearance-title';title.textContent='lmao — Visuals';wrap.append(title);
+        const note=document.createElement('p');note.style.cssText='font:12px/1.5 system-ui;color:#aab8bf';note.textContent='Visual features only. Item Counter is an estimate based on recently observed structures (~). Rain audio starts after a user gesture.';wrap.append(note);
+        for(const [group,rows] of nxSkidGroups){
+            const header=document.createElement('strong');header.textContent=group;header.style.cssText='display:block;margin:12px 0 4px;color:#92b5c7';wrap.append(header);
+            for(const [key,label,min,max,step] of rows){
+                const row=document.createElement('label');row.className='aio-row';row.style.flexWrap='wrap';row.append(document.createTextNode(label));
+                const select=Array.isArray(min),input=document.createElement(select?'select':'input');input.dataset.skidKey=key;
+                if(select){input.className='aio-bind';for(const value of min){const o=document.createElement('option');o.value=value;o.textContent=value;input.append(o);}}
+                else if(typeof nxSkidDefaults[key]==='boolean')input.type='checkbox';
+                else if(typeof nxSkidDefaults[key]==='number'){input.type='number';input.min=min;input.max=max;input.step=step;input.className='aio-bind';input.style.width='76px';}
+                else input.type='color';
+                if(input.type==='checkbox')input.checked=nxSkidLmao[key];else input.value=nxSkidLmao[key];
+                input.addEventListener('change',()=>{const v=input.type==='checkbox'?input.checked:input.type==='number'?Number(input.value):input.value;Object.assign(nxSkidLmao,nxSkidNormalize({...nxSkidLmao,[key]:v}));if(input.type!=='checkbox')input.value=nxSkidLmao[key];save();nxSkidWake();if(key==='arrows')renderPlayerArrow();});
+                row.append(input);wrap.append(row);
+            }
+        }
+        return wrap;
+    }
+    nxSkidModules.set('lmao',{panel:nxSkidLmaoPanel});
+    function nxSkidPanel(){const el=document.createElement('section');for(const mod of nxSkidModules.values())el.append(mod.panel());collapseGroup(el,'Skid');return el;}
+    function nxSkidInit(){nxSkidInstallDraw();document.addEventListener('visibilitychange',nxSkidWake);window.addEventListener('resize',nxSkidWake);for(const type of ['pointerdown','keydown'])window.addEventListener(type,nxSkidSoundArm,true);setInterval(nxSkidSoundTick,500);if(document.body)nxSkidWake();else window.addEventListener('load',nxSkidWake,{once:true});}
+
     function setupSlate(panel, content) {
         panel.classList.add('aio-slate-panel');
         content.classList.add('aio-slate-content');
@@ -5861,7 +6044,7 @@
             top.after(nav);
         }
         const groups=[...content.children].filter(el=>el!==top && el!==nav && el.id!=='aio-options');
-        const tabs=new Map([['automation','Automation'],['appearance','Game HUD'],['hats','Hat skins'],['binds','Keybinds'],['gamepad','Gamepad']]);
+        const tabs=new Map([['automation','Automation'],['appearance','Game HUD'],['hats','Hat skins'],['binds','Keybinds'],['gamepad','Gamepad'],['skid','Skid']]);
         for (const group of groups) {
             const name=group.dataset.aioGroup;
             group.dataset.slateTab=name?'native:'+name:'native:other';
@@ -5896,8 +6079,8 @@
         }
         for (const group of groups) group.classList.toggle('aio-slate-hidden',group.dataset.slateTab!==cfg.slateTab);
         if (root) {
-            root.classList.toggle('aio-slate-hidden',!['automation','appearance','hats','binds','gamepad','secret'].includes(cfg.slateTab));
-            const groupName={automation:'Automation',appearance:'Game HUD',hats:'Hat skins',binds:'Custom keybinds',gamepad:'Gamepad',secret:'Secret'}[cfg.slateTab];
+            root.classList.toggle('aio-slate-hidden',!['automation','appearance','hats','binds','gamepad','skid','secret'].includes(cfg.slateTab));
+            const groupName={automation:'Automation',appearance:'Game HUD',hats:'Hat skins',binds:'Custom keybinds',gamepad:'Gamepad',skid:'Skid',secret:'Secret'}[cfg.slateTab];
             for (const group of root.children) group.classList.toggle('aio-slate-hidden',group.dataset.aioGroup!==groupName);
         }
         for (const b of nav.children) {
@@ -6025,7 +6208,7 @@
                 const btn=document.createElement('button');btn.type='button';btn.className='aio-bind';btn.dataset.aioBind=field;
                 btn.addEventListener('click',()=>{capture=field;stop();syncUI();});row.append(btn);binds.append(row);
             }
-            collapseGroup(binds,'Custom keybinds'); root.append(nxPadPanel()); content.append(root); nxCompactSettings(root);syncUI();
+            collapseGroup(binds,'Custom keybinds'); root.append(nxPadPanel(),nxSkidPanel()); content.append(root); nxCompactSettings(root);syncUI();
         }
         setupSlate(panel,content); restoreNative();
     }
@@ -7037,6 +7220,7 @@ function nxMobileInit(){
     nxMobileInit();
     setupCanvasTheme();
     installLocalSpinRenderer();
+    nxSkidInit();
     // Refresh only the visual overlay between packets; placement remains tick-driven.
     setInterval(()=>{upgradeRespawnTick();upgradeReplay();if(millJob&&!canMill())cancelMill(!manualSelection);if(!document.hidden){updateHudVisibility();upgradeHudTick();renderPlayerArrow();setupHomeTheme();syncServerLock();}},100);
     setInterval(()=>{if(!document.hidden){applyPreferredServer();renderServerList();refreshServerDirectory();setupHatShop();}},500);
