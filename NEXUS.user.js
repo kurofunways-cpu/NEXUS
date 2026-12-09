@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.103
+// @version      3.9.104
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -6028,6 +6028,96 @@
     function nxSkidPanel(){const el=document.createElement('section');for(const mod of nxSkidModules.values())el.append(mod.panel());collapseGroup(el,'Skid');return el;}
     function nxSkidInit(){nxSkidInstallDraw();document.addEventListener('visibilitychange',nxSkidWake);window.addEventListener('resize',nxSkidWake);for(const type of ['pointerdown','keydown'])window.addEventListener(type,nxSkidSoundArm,true);setInterval(nxSkidSoundTick,500);if(document.body)nxSkidWake();else window.addEventListener('load',nxSkidWake,{once:true});}
 
+
+    // Global HUD defaults: closed visual-only schema, identical client/relay.
+    const nxHudBoolKeys=['homeTheme','gameTheme','cleanMenu','topNavigation','showLogo','showExtras','hatShopTransparent','showPlayerArrow','gamepadButtonHud'];
+    const nxHudSkidBool=['hud','perfHud','shadows','blur','arrows','itemCounter','markers','spinSpikes','bubbles','nightMode','snow','rainDrizzle','rainRain','rainDownpour','rainStorm','rainFoggy','rainSound'];
+    const nxHudSkidColors=['arrowEnemy','arrowAlly','counterNormal','counterFull','markerMine','markerAlly','markerEnemy','bubbleColor','snowColor'];
+    const nxHudSkidNumbers={arrowSize:[4,40],markerSize:[2,40],spinSpeed:[0,30],bubbleSize:[.4,2.5],bubbleSpeed:[0,3],nightDarkness:[0,90],rainVolume:[0,100]};
+    function nxHudClean(value){
+        if(!value||typeof value!=='object'||Array.isArray(value)||!value.skid||typeof value.skid!=='object'||Array.isArray(value.skid))return null;
+        const out={};
+        for(const k of nxHudBoolKeys){if(typeof value[k]!=='boolean')return null;out[k]=value[k];}
+        const skid={};
+        for(const k of nxHudSkidBool){if(typeof value.skid[k]!=='boolean')return null;skid[k]=value.skid[k];}
+        for(const k of nxHudSkidColors){if(typeof value.skid[k]!=='string'||!/^#[0-9a-f]{6}$/i.test(value.skid[k]))return null;skid[k]=value.skid[k];}
+        for(const [k,[min,max]] of Object.entries(nxHudSkidNumbers)){const n=value.skid[k];if(typeof n!=='number'||!Number.isFinite(n)||n<min||n>max)return null;skid[k]=n;}
+        if(!['client','newyear','rainbow','caramel'].includes(value.skid.bubblePalette))return null;
+        skid.bubblePalette=value.skid.bubblePalette;
+        out.skid=skid;return out;
+    }
+
+    function nxHudSnapshot(){
+        const out={skid:{...nxSkidLmao}};
+        for(const k of nxHudBoolKeys)out[k]=k==='gamepadButtonHud'?!!nxPadConfig().buttonHud:!!cfg[k];
+        return nxHudClean(out);
+    }
+    function nxHudChoose(current,remote,original,baseline,force=false){
+        const result={...current,skid:{...current.skid}};
+        for(const k of nxHudBoolKeys){
+            const saved=k==='gamepadButtonHud'?original.nxGamepad?.buttonHud:original[k];
+            if(force||(saved===undefined&&current[k]===baseline[k]))result[k]=remote[k];
+        }
+        for(const k of Object.keys(remote.skid)){
+            if(force||(original.skid?.lmao?.[k]===undefined&&current.skid[k]===baseline.skid[k]))result.skid[k]=remote.skid[k];
+        }
+        return result;
+    }
+    function nxHudApply(next){
+        for(const k of nxHudBoolKeys)if(k!=='gamepadButtonHud')cfg[k]=next[k];
+        if(nxPadConfig().buttonHud!==next.gamepadButtonHud)cfg.nxGamepad={...nxPadConfig(),buttonHud:next.gamepadButtonHud};
+        Object.assign(nxSkidLmao,next.skid);
+        save();setupGameTheme();setupHomeTheme();setupHatShop();renderPlayerArrow();nxSkidWake();syncUI();
+        for(const el of document.querySelectorAll('[data-skid-key]')){
+            const v=nxSkidLmao[el.dataset.skidKey];if(el.type==='checkbox')el.checked=v;else el.value=v;
+        }
+        const pad=document.querySelector('[data-nx-hud-button-toggle]');if(pad)pad.checked=next.gamepadButtonHud;
+    }
+    async function nxHudFetch(){
+        const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
+        try{
+            const r=await fetch(new URL('../hud-defaults',SECRET_ENDPOINT),{credentials:'omit',cache:'no-store',signal:controller.signal});
+            if(!r.ok)throw Error('Global defaults unavailable ('+r.status+')');
+            const data=await r.json();if(data.defaults===null)return null;
+            const cleaned=nxHudClean(data.defaults);if(!cleaned)throw Error('Invalid global defaults');
+            return cleaned;
+        }finally{clearTimeout(timer);}
+    }
+    async function nxHudInitial(){
+        const baseline=nxHudSnapshot();if(!baseline)return;
+        try{
+            const remote=await nxHudFetch();if(!remote)return;
+            const current=nxHudSnapshot();if(!current)return;
+            const next=nxHudChoose(current,remote,stored,baseline);
+            if(JSON.stringify(next)!==JSON.stringify(current))nxHudApply(next);
+        }catch{/* Offline or older Worker: keep local settings. */}
+    }
+    function nxHudCard(admin=false){
+        const card=document.createElement('div');card.className='aio-appearance-card';
+        const title=document.createElement('div');title.className='aio-appearance-title';title.textContent='Global HUD defaults';
+        const note=document.createElement('p');note.textContent=admin?'Publish your current Game HUD, Skid visuals and gamepad button display as the default for everyone. Personal settings are preserved.':'Use the HUD defaults published by the NEXUS creator. Your visual preferences will be replaced.';
+        const button=document.createElement('button');button.type='button';button.className='aio-bind';button.textContent=admin?'Save as global HUD default':'Use global HUD defaults';
+        const status=document.createElement('p');status.setAttribute('role','status');
+        button.onclick=async()=>{
+            if(admin&&(!secretAuthorized||!secretToken()))return;
+            if(!window.confirm(admin?'Publish your current HUD settings as the global default?':'Replace your visual settings with the global HUD defaults?'))return;
+            button.disabled=true;setText(status,admin?'Publishing…':'Loading…');
+            try{
+                if(admin){
+                    const defaults=nxHudSnapshot();if(!defaults)throw Error('Invalid HUD settings');
+                    const r=await secretRequest('hud-defaults',{token:secretToken(),defaults});
+                    if(!r.ok){if(r.status===401){secretStore('');secretSetAuthorized(false);}throw Error('Publish failed ('+(r.status||'unknown')+')');}
+                    setText(status,'Global HUD defaults published.');
+                }else{
+                    const remote=await nxHudFetch();if(!remote){setText(status,'No global defaults published yet.');return;}
+                    nxHudApply(remote);setText(status,'Global HUD defaults applied.');
+                }
+            }catch(e){setText(status,String(e?.message||e));}
+            finally{button.disabled=false;}
+        };
+        card.append(title,note,button,status);return card;
+    }
+
     function setupSlate(panel, content) {
         panel.classList.add('aio-slate-panel');
         content.classList.add('aio-slate-content');
@@ -6062,7 +6152,7 @@
                     const b=document.createElement('button');b.type='button';b.textContent='Lock Secret';b.className='aio-bind';b.addEventListener('click',secretLogout);
                     const status=document.createElement('p');status.id='nx-creator-module-status';status.textContent=secretModuleStatus;
                     const retry=document.createElement('button');retry.type='button';retry.className='aio-bind';retry.textContent='Update Auto Heal';retry.addEventListener('click',()=>void secretLoadModule(true));
-                    secret.append(p,b,status,retry,createSecretMillCard());root.append(secret);
+                    secret.append(p,b,status,retry,createSecretMillCard(),nxHudCard(true));root.append(secret);
                     secretMountModule(secret);syncUI();
                 }
             }else if(secret)secret.remove();
@@ -6197,7 +6287,7 @@
             const diagnosticBtn=document.createElement('button');diagnosticBtn.type='button';diagnosticBtn.className='aio-bind';diagnosticBtn.textContent='Copy HUD diagnostics';
             diagnosticBtn.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(hudDiagnostics());diagnosticBtn.textContent='Copied';}catch{const area=document.createElement('textarea');area.value=hudDiagnostics();area.readOnly=true;area.style.cssText='width:100%;height:130px;';diagnosticRow.after(area);area.select();}});
             diagnosticRow.append(document.createTextNode('Troubleshooting'),diagnosticBtn);appearance.append(diagnosticRow);
-            root.append(appearance); collapseGroup(appearance,'Game HUD');
+            appearance.append(nxHudCard());root.append(appearance); collapseGroup(appearance,'Game HUD');
             for(const [id,field] of [["aio-home-theme-toggle","homeTheme"],["aio-game-theme-toggle","gameTheme"],["aio-clean-menu","cleanMenu"],["aio-top-navigation","topNavigation"],["aio-show-logo","showLogo"],["aio-show-extras","showExtras"]]){
                 appearance.querySelector('#'+id).addEventListener('change',e=>{cfg[field]=e.target.checked;save();setupGameTheme();setupHomeTheme();syncServerLock();renderServerList();syncUI();});
             }
@@ -6970,7 +7060,7 @@ function nxMobileInit(){
         const live=document.createElement('p');live.id='nx-gamepad-pressed';live.style.cssText='font-size:13px;font-weight:600;overflow-wrap:anywhere;';live.textContent='Pressed: none';
         const inputs={};
         const row=(parent,label,input)=>{const r=document.createElement('label');r.className='aio-row';r.append(document.createTextNode(label),input);parent.append(r);};
-        const toggle=(parent,k,label)=>{const e=document.createElement('input');e.type='checkbox';e.checked=!!nxPadConfig()[k];e.onchange=()=>{nxPadCancelLearn();nxPadSet(k,e.checked);};inputs[k]=e;row(parent,label,e);};
+        const toggle=(parent,k,label)=>{const e=document.createElement('input');e.type='checkbox';if(k==='buttonHud')e.dataset.nxHudButtonToggle='1';e.checked=!!nxPadConfig()[k];e.onchange=()=>{nxPadCancelLearn();nxPadSet(k,e.checked);};inputs[k]=e;row(parent,label,e);};
         section.append(title,status);toggle(section,'enabled','Enable gamepad');toggle(section,'buttonHud','Show pressed buttons on screen');nxCompactHelp(title,info.textContent);section.append(live);
         const names=['primary','secondary','attack','heal','spike','trap','mill','auto','build','settings','menu','shop','hold1','hold2','up','down','left','right'];
         const map=document.createElement('div');map.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:6px;max-width:100%;';
@@ -7221,6 +7311,7 @@ function nxMobileInit(){
     setupCanvasTheme();
     installLocalSpinRenderer();
     nxSkidInit();
+    void nxHudInitial();
     // Refresh only the visual overlay between packets; placement remains tick-driven.
     setInterval(()=>{upgradeRespawnTick();upgradeReplay();if(millJob&&!canMill())cancelMill(!manualSelection);if(!document.hidden){updateHudVisibility();upgradeHudTick();renderPlayerArrow();setupHomeTheme();syncServerLock();}},100);
     setInterval(()=>{if(!document.hidden){applyPreferredServer();renderServerList();refreshServerDirectory();setupHatShop();}},500);

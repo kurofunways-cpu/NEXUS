@@ -108,7 +108,26 @@ async function skinCatalogRequest(req,env,storage){
   return reply(result.status,result.data);
 }
 
-const secretRoutes=new Set(['/secret/login','/secret/session','/secret/logout','/secret/module','/secret/skin-remove']);
+
+    // Global HUD defaults: closed visual-only schema, identical client/relay.
+    const nxHudBoolKeys=['homeTheme','gameTheme','cleanMenu','topNavigation','showLogo','showExtras','hatShopTransparent','showPlayerArrow','gamepadButtonHud'];
+    const nxHudSkidBool=['hud','perfHud','shadows','blur','arrows','itemCounter','markers','spinSpikes','bubbles','nightMode','snow','rainDrizzle','rainRain','rainDownpour','rainStorm','rainFoggy','rainSound'];
+    const nxHudSkidColors=['arrowEnemy','arrowAlly','counterNormal','counterFull','markerMine','markerAlly','markerEnemy','bubbleColor','snowColor'];
+    const nxHudSkidNumbers={arrowSize:[4,40],markerSize:[2,40],spinSpeed:[0,30],bubbleSize:[.4,2.5],bubbleSpeed:[0,3],nightDarkness:[0,90],rainVolume:[0,100]};
+    function nxHudClean(value){
+        if(!value||typeof value!=='object'||Array.isArray(value)||!value.skid||typeof value.skid!=='object'||Array.isArray(value.skid))return null;
+        const out={};
+        for(const k of nxHudBoolKeys){if(typeof value[k]!=='boolean')return null;out[k]=value[k];}
+        const skid={};
+        for(const k of nxHudSkidBool){if(typeof value.skid[k]!=='boolean')return null;skid[k]=value.skid[k];}
+        for(const k of nxHudSkidColors){if(typeof value.skid[k]!=='string'||!/^#[0-9a-f]{6}$/i.test(value.skid[k]))return null;skid[k]=value.skid[k];}
+        for(const [k,[min,max]] of Object.entries(nxHudSkidNumbers)){const n=value.skid[k];if(typeof n!=='number'||!Number.isFinite(n)||n<min||n>max)return null;skid[k]=n;}
+        if(!['client','newyear','rainbow','caramel'].includes(value.skid.bubblePalette))return null;
+        skid.bubblePalette=value.skid.bubblePalette;
+        out.skid=skid;return out;
+    }
+
+const secretRoutes=new Set(['/secret/login','/secret/session','/secret/logout','/secret/module','/secret/skin-remove','/secret/hud-defaults']);
 const secretHeaders=origin=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Cache-Control':'no-store','Vary':'Origin','Content-Type':'application/json'});
 const secretResponse=(origin,status,data)=>new Response(JSON.stringify(data),{status,headers:secretHeaders(origin)});
 const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
@@ -119,8 +138,12 @@ async function secretAuth(req,env,storage){
   if(!allowedOrigin(origin))return new Response('Forbidden',{status:403});
   const reply=(status,data={ok:false})=>secretResponse(origin,status,data);
   if(typeof env.NEXUS_SECRET_PASSWORD!=='string'||!env.NEXUS_SECRET_PASSWORD)return reply(503);
-  let body;try{const raw=await req.text();if(raw.length>1024)return reply(413);body=JSON.parse(raw);}catch{return reply(400);}
   const path=new URL(req.url).pathname,now=Date.now();
+  const limit=path==='/secret/hud-defaults'?4096:1024;
+  if(Number(req.headers.get('Content-Length')||0)>limit)return reply(413);
+  let body;try{const raw=await req.text();if(raw.length>limit)return reply(413);body=JSON.parse(raw);}catch{return reply(400);}
+  const hud=path==='/secret/hud-defaults'?nxHudClean(body?.defaults):null;
+  if(path==='/secret/hud-defaults'&&!hud)return reply(400);
   const version=await digest(env.NEXUS_SECRET_PASSWORD);
   if(path==='/secret/login'){
     if(typeof body?.password!=='string'||body.password.length>128)return reply(400);
@@ -142,6 +165,7 @@ async function secretAuth(req,env,storage){
     const session=await tx.get('secretSession');
     if(!session||session.expires<=now||!equal(session.version,version)||!equal(session.hash,hash))return false;
     if(path==='/secret/logout')await tx.delete('secretSession');
+    if(path==='/secret/hud-defaults')await tx.put('hud:defaults:v1',hud);
     return true;
   });
   if(!valid)return reply(401);
@@ -168,6 +192,12 @@ async function secretAuth(req,env,storage){
 export default {
   async fetch(req,env){
     const path=new URL(req.url).pathname;
+    if(path==='/hud-defaults'){
+      const origin=req.headers.get('Origin');if(!allowedOrigin(origin))return new Response('Forbidden',{status:403});
+      if(req.method==='OPTIONS')return new Response(null,{status:204,headers:skinHeaders(origin)});
+      if(req.method!=='GET')return skinReply(origin,405,{ok:false});
+      return env.ROOMS.get(env.ROOMS.idFromName('nexus-creator-auth-v1')).fetch(req);
+    }
     if(skinRoute(path))return env.ROOMS.get(env.ROOMS.idFromName('nexus-community-skins-v1')).fetch(req);
     if(secretRoutes.has(path)){
       const origin=req.headers.get('Origin');
@@ -184,6 +214,10 @@ export default {
 };
 export class Room extends DurableObject {
   async fetch(req){
+    if(new URL(req.url).pathname==='/hud-defaults'){
+      const origin=req.headers.get('Origin');if(!allowedOrigin(origin)||req.method!=='GET')return new Response('Forbidden',{status:403});
+      return skinReply(origin,200,{defaults:nxHudClean(await this.ctx.storage.get('hud:defaults:v1'))});
+    }
     if(skinRoute(new URL(req.url).pathname))return skinCatalogRequest(req,this.env,this.ctx.storage);
     if(secretRoutes.has(new URL(req.url).pathname))return secretAuth(req,this.env,this.ctx.storage);
     if(this.ctx.getWebSockets().length>=64)return new Response('Room full',{status:429});
