@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.115
+// @version      3.9.116
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.115';
+    const NX_VERSION='3.9.116';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -1566,7 +1566,7 @@
         const old=nxCommunityFitSamples.get(id);
         if(old?.body&&old.life===creatorLife&&now-old.at<600)return;
         if(nxCommunityBodySample?.frameNo===nxCommunityFrame&&nxCommunityBodySample.life===creatorLife&&now-nxCommunityBodySample.at<50)return;
-        if(!nxCommunityBodyAsset(img.currentSrc||img.src||''))return;
+        if(!nxCommunityBodyAsset(img.currentSrc||img.src||nxHatSource(img)))return;
         const b=nxCommunityDrawFrame(img,args,ctx.getTransform());
         if(!b||Math.max(b.frame.w,b.frame.h)<40||Math.max(b.frame.w,b.frame.h)>180)return;
         const dx=b.x-ctx.canvas.width/2,dy=b.y-ctx.canvas.height/2;
@@ -1796,15 +1796,33 @@
         return {id:self,x:own.x,y:own.y,hat};
     }
 
-    // Full-character AI cosmetics: substitute the recognized local body
-    // sprite rather than painting a second set of hands over it. Pair the
-    // native body/hat calls in either order, once per frame. Never suppress
-    // weapons, unknown sprites, other players, or an unloaded cosmetic.
+    // AI world artwork is split into a face and the native animated hands.
+    // The full two-hand SVG remains untouched in the shop, catalog and relay.
+    const nxAiPartsCache=new Map();
+    const nxAiRenderStats={body:0,hat:0,hands:0,duplicate:0,ambiguous:0};
+    function nxAiWorldParts(skin){
+        if(!skin||skin.authorSource!=='ai'||!skin.src?.startsWith('data:image/svg+xml;charset=utf-8,'))return null;
+        const old=nxAiPartsCache.get(skin.id);if(old?.src===skin.src)return old;
+        let svg;try{svg=decodeURIComponent(skin.src.slice(skin.src.indexOf(',')+1));}catch{return null;}
+        const group=svg.match(/<g data-nx-hands="2">([\s\S]*?)<\/g>/);
+        if(!group)return null;
+        const circles=[...group[1].matchAll(/<circle\b[^>]*\/>/g)].map(m=>m[0]);
+        if(circles.length!==2)return null;
+        const hand=circles[0],fill=hand.match(/\bfill="(#[0-9a-f]{6})"/i)?.[1],stroke=hand.match(/\bstroke="(#[0-9a-f]{6})"/i)?.[1];
+        if(!fill||!stroke)return null;
+        const url=markup=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(markup);
+        const headImage=new Image(),handImage=new Image();
+        headImage.src=url(svg.replace(group[0],''));
+        handImage.src=url('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="26" fill="'+fill+'" stroke="'+stroke+'" stroke-width="8"/></svg>');
+        const result={src:skin.src,headImage,handImage};
+        nxAiPartsCache.set(skin.id,result);return result;
+    }
+    function nxAiReady(image){return !!(image?.complete&&image.naturalWidth&&image.naturalHeight);}
     let nxAiBodyPending=null;
     function nxAiBodyPair(stage,id,skinId,frame,life,now){
         const p=nxAiBodyPending;
-        if(p&&p.stage!==stage&&p.id===id&&p.skinId===skinId&&p.frame===frame&&p.life===life&&now>=p.at&&now-p.at<=40){
-            nxAiBodyPending=null;return true;
+        if(p&&p.id===id&&p.skinId===skinId&&p.frame===frame&&p.life===life&&now>=p.at){
+            nxAiRenderStats.duplicate++;return true;
         }
         nxAiBodyPending={stage,id,skinId,frame,life,at:now};
         return false;
@@ -1814,7 +1832,7 @@
         const size=Math.max(b.frame.w,b.frame.h);
         if(size<40||size>180)return false;
         const x=(b.x-W/2)/b.scale,y=(b.y-H/2)/b.scale,d=Math.hypot(x,y);
-        if(!Number.isFinite(d)||d>38)return false;
+        if(!Number.isFinite(d)||d>52)return false;
         return !targets.some(p=>Math.hypot(p.x-own.x-x,p.y-own.y-y)<d+22);
     }
     function nxAiLocalSelection(){
@@ -1825,9 +1843,9 @@
         if(id!==14&&!nxNativeHatAssets.has(id))return null;
         const skin=id===14?selectedWinterSkin():nxHatChoice(id);
         if(skin?.authorSource!=='ai'||!skin.worldFit)return null;
-        const image=id===14?winterHatImage(skin.id):nxHatImage(id,skin.id);
-        if(!image?.complete||!image.naturalWidth||!image.naturalHeight)return null;
-        return {id,skin,image};
+        const parts=nxAiWorldParts(skin);
+        if(!parts||!nxAiReady(parts.headImage)||!nxAiReady(parts.handImage))return null;
+        return {id,skin,parts};
     }
     function nxAiBodyDraw(ctx,img,args){
         if(ctx.canvas?.id!=='game-canvas'||!img)return null;
@@ -1835,22 +1853,47 @@
         if(!nxCommunityBodyAsset(source))return null;
         const chosen=nxAiLocalSelection();if(!chosen)return null;
         const now=performance.now(),b=nxCommunityDrawFrame(img,args,ctx.getTransform());
-        if(!nxAiOwnBodyMatch(b,ctx.canvas.width,ctx.canvas.height,ownPosition,playerDirections))return null;
-        const {id,skin,image}=chosen;
-        // Keep the new sprite on the native body's transform and draw layer,
-        // so held items retain their original order and swing animation.
+        if(!nxAiOwnBodyMatch(b,ctx.canvas.width,ctx.canvas.height,ownPosition,playerDirections)){nxAiRenderStats.ambiguous++;return null;}
+        const {id,skin,parts}=chosen,image=parts.headImage;
         const f=b.frame,iw=image.naturalWidth,ih=image.naturalHeight;
         const mapped=nxFitAiHat([f.x,f.y,f.w,f.h],iw,ih,{...skin.worldFit,scale:1});
         if(nxAiBodyPair('body',id,skin.id,nxCommunityFrame,creatorLife,now))return {skip:true};
-        return {image,args:mapped};
+        nxAiRenderStats.body++;return {image,args:mapped};
     }
     function nxAiHatPair(id,skinId,wearerId,image,args){
         if(wearerId===myId){
             const chosen=nxAiLocalSelection();
-            if(chosen?.id===id&&chosen.skin.id===skinId&&
-               nxAiBodyPair('hat',id,skinId,nxCommunityFrame,creatorLife,performance.now()))return {skip:true};
+            // Fall back to the native hat until both world layers are decoded.
+            if(chosen?.id!==id||chosen.skin.id!==skinId)return null;
+            if(nxAiBodyPair('hat',id,skinId,nxCommunityFrame,creatorLife,performance.now()))return {skip:true};
+            nxAiRenderStats.hat++;
+            return {image:chosen.parts.headImage,args};
         }
         return {image,args};
+    }
+    function nxAiHandAsset(src){
+        return typeof src==='string'&&/(?:^|\/)(?:hands?(?:[_-]?\d+)?|\d+[_-]?hands?|(?:left|right)[_-]?hand(?:[_-]?\d+)?|hand[_-]?(?:left|right)(?:[_-]?\d+)?)\.(?:png|webp|svg)(?:[?#].*)?$/i.test(src);
+    }
+    function nxAiHandMatch(b,W,H,own,targets){
+        if(!b||!own||!(b.scale>=.05&&b.scale<=20))return false;
+        const size=Math.max(b.frame.w,b.frame.h),ratio=b.frame.w/b.frame.h;
+        if(size<8||size>70||ratio<.65||ratio>1.55)return false;
+        const x=(b.x-W/2)/b.scale,y=(b.y-H/2)/b.scale,d=Math.hypot(x,y);
+        if(!Number.isFinite(d)||d>85)return false;
+        // Ambiguous ownership is never a reason to hide an opponent's hand.
+        return !targets.some(p=>Math.hypot(p.x-own.x-x,p.y-own.y-y)<d+24);
+    }
+    function nxAiHandDraw(ctx,img,args){
+        if(ctx.canvas?.id!=='game-canvas'||!img||!nxAiHandAsset(img.currentSrc||img.src||nxHatSource(img)))return null;
+        const chosen=nxAiLocalSelection();if(!chosen)return null;
+        const b=nxCommunityDrawFrame(img,args,ctx.getTransform());
+        if(!nxAiHandMatch(b,ctx.canvas.width,ctx.canvas.height,ownPosition,playerDirections))return null;
+        const image=chosen.parts.handImage,w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
+        if(!w||!h)return null;
+        const actual=args.length===2?[...args,w,h]:args;
+        const mapped=actual.length===8?[actual[0]*image.naturalWidth/w,actual[1]*image.naturalHeight/h,actual[2]*image.naturalWidth/w,actual[3]*image.naturalHeight/h,...actual.slice(4)]:actual.slice();
+        // Preserve the game's own hand transform, attack motion, depth and size.
+        nxAiRenderStats.hands++;return {image,args:mapped};
     }
 
     function nxHatDraw(ctx,img,args){
@@ -3045,7 +3088,7 @@
                 }
             }
             if(this.canvas?.id==='game-canvas')nxCommunityCaptureBody(this,img,args);
-            const cosmetic=nxAiBodyDraw(this,img,args)||winterHatDraw(this,img,args)||nxHatDraw(this,img,args);
+            const cosmetic=nxAiHandDraw(this,img,args)||nxAiBodyDraw(this,img,args)||winterHatDraw(this,img,args)||nxHatDraw(this,img,args);
             if(cosmetic){
                 if(cosmetic.skip)return;
                 hatSkinDraws++;
@@ -3134,7 +3177,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:NX_VERSION,serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:NX_VERSION,serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,aiSkinLayers:{...nxAiRenderStats},gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
