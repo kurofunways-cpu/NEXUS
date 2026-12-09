@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.97
+// @version      3.9.98
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -18,7 +18,7 @@
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:true, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:true, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...stored, collapsed: stored.collapsed || {},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -28,6 +28,8 @@
     if(cfg.nexusPublicConsent!==true)cfg.nexusPeers=false;
     delete cfg.nexusRoom;
     delete cfg.winterHatForOthers;
+    if(!['sandbox','classic','event'].includes(cfg.preferredServerMode))cfg.preferredServerMode='sandbox';
+    if(!['EU','USA','AS','any'].includes(cfg.preferredServerRegion))cfg.preferredServerRegion='EU';
     // Retire individual shortcut settings; preserve the rest of the saved configuration.
     for(const key of ['showProfile','showShop','showSkins','showRanking','showQuests'])delete cfg[key];
     // Migrate old localized group keys without changing any saved preferences.
@@ -834,7 +836,7 @@
         if(aim||job.aim)send(13,...(aim||job.aim));
     }
     function canMill() {
-        return cfg.autoPowerMill && alive && power && !nxPadState?.buildType && !holdOneDown && !foodKeyDown && !isFoodItem(heldItem) && !automationBlocked() && !playersBlocked() &&
+        return secretAuthorized && cfg.autoPowerMill && alive && power && !nxPadState?.buildType && !holdOneDown && !foodKeyDown && !isFoodItem(heldItem) && !automationBlocked() && !playersBlocked() &&
             !attacking && !autoAttacking && !manualSelection && heldItem!==null &&
             heldItem!==POWERMILL && !restorePending && !restoreFault && !batchPending &&
             performance.now()>=manualUntil && performance.now()>=retryAt && effectiveMillCount()<MILL_LIMIT &&
@@ -904,7 +906,7 @@
             if (gear && gearStyle) [gear.style.display,gear.style.pointerEvents] = gearStyle;
         }
     }
-    function toggleMill() { cfg.autoPowerMill = !cfg.autoPowerMill; save(); if (!cfg.autoPowerMill) cancelMill(); else {millFailures=0;retryAt=0;millLastTry=null;} syncUI(); if (cfg.autoPowerMill) autoMill(); }
+    function toggleMill() { if(!secretAuthorized)return; cfg.autoPowerMill = !cfg.autoPowerMill; save(); if (!cfg.autoPowerMill) cancelMill(); else {millFailures=0;retryAt=0;millLastTry=null;} syncUI(); if (cfg.autoPowerMill) autoMill(); }
     const bindings = { menuKey:'Main menu', settingsKey:'Settings', millKey:'Auto PowerMill' };
     const actions = { menuKey:toggleMenu, settingsKey:toggleSettings, millKey:toggleMill };
     function keyLabel(code) { return code.replace(/^Key/,'').replace(/^Digit/,''); }
@@ -980,9 +982,9 @@
             visible(get('homepage'))&&visible(select)&&!visible(get('pop-ui'))&&
             !!select?.selectedOptions?.[0]?.textContent?.trim();
     }
-    function chooseFrankfurt(options,counts,current,useInitial=false){
-        const eligible=options.filter(o=>!o.disabled&&o.value&&/^EU#\d+\b/i.test(optionInfo(o).name)&&/\bFrankfurt\b/i.test(optionInfo(o).name));
-        const rows=eligible.map(o=>({option:o,count:useInitial?optionInfo(o).initial:populationFor(o,'sandbox',counts)}));
+    function choosePreferredServer(options,counts,current,mode,region,useInitial=false){
+        const eligible=options.filter(o=>!o.disabled&&o.value&&regionId(o)&&(region==='any'||regionId(o).startsWith(region+'#')));
+        const rows=eligible.map(o=>({option:o,count:useInitial?optionInfo(o).initial:populationFor(o,mode,counts)}));
         // Require comparable counts for all Frankfurt options; no guessing.
         if(!rows.length||rows.some(r=>r.count===null))return null;
         rows.sort((a,b)=>b.count-a.count||Number(b.option.value===current)-Number(a.option.value===current)||regionId(a.option).localeCompare(regionId(b.option)));
@@ -992,8 +994,9 @@
         if(!preferredSafe())return;
         const now=Date.now(), select=get('server-select');
         if(!preferredStarted)preferredStarted=now;
-        if(currentMode(select)!=='sandbox'){
-            const mode=get('sandbox-mode');
+        const wanted=cfg.preferredServerMode;
+        if(currentMode(select)!==wanted){
+            const mode=wanted==='sandbox'?get('sandbox-mode'):wanted==='classic'?get('ffa-mode'):(get('event-mode')||get('battleroyale-mode'));
             if(!mode||!visible(mode)||mode.disabled)return;
             if(preferredModeAt)return;
             preferredModeAt=now;
@@ -1005,8 +1008,8 @@
         if(preferredModeAt&&now-preferredModeAt<600)return;
         const options=[...select.options];
         const fresh=liveUpdated>0&&!liveFailure&&now-liveUpdated<15000;
-        let target=fresh?chooseFrankfurt(options,liveCounts,select.value):null;
-        if(!target&&now-preferredStarted>=12000)target=chooseFrankfurt(options,liveCounts,select.value,true);
+        let target=fresh?choosePreferredServer(options,liveCounts,select.value,wanted,cfg.preferredServerRegion):null;
+        if(!target&&now-preferredStarted>=12000)target=choosePreferredServer(options,liveCounts,select.value,wanted,cfg.preferredServerRegion,true);
         if(!target)return;
         // Don't interfere with native disabled state during loading.
         if(select.disabled&&(!lockOwned.has(select)||lockOwned.get(select)))return;
@@ -4792,7 +4795,7 @@
         const target=e.target instanceof Element?e.target.closest(serverControls):null;
         if(!target)return;
         // Permit only our one startup selection event, never a confirmation click.
-        if(!e.isTrusted&&!alive&&!opened&&target===preferredGesture&&(target.id==='sandbox-mode'||target.id==='server-select'))return;
+        if(!e.isTrusted&&!alive&&!opened&&target===preferredGesture&&(['sandbox-mode','ffa-mode','event-mode','battleroyale-mode','server-select'].includes(target.id)))return;
         if(e.type==='change'||e.type==='input'){
             if(target.id!=='server-select')return;
             // Do not block the site's initial server-list population.
@@ -5328,9 +5331,10 @@
         }
         const liveCheck=root.querySelector('#aio-live-servers-toggle'); if(liveCheck)liveCheck.checked=cfg.liveServers;
         const preferCheck=root.querySelector('#aio-prefer-frankfurt'); if(preferCheck)preferCheck.checked=cfg.preferFrankfurt;
+        for(const [id,key] of [['aio-preferred-mode','preferredServerMode'],['aio-preferred-region','preferredServerRegion']]){const select=root.querySelector('#'+id);if(select){if(select.value!==cfg[key])select.value=cfg[key];select.disabled=!cfg.preferFrankfurt;}}
         const peerCheck=root.querySelector('#aio-nexus-peers');if(peerCheck)peerCheck.checked=!!cfg.nexusPeers;
         const bgCheck=root.querySelector('#aio-peer-background');if(bgCheck)bgCheck.checked=!!cfg.nexusBackground;
-        const state=!cfg.autoPowerMill?'Disabled':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':effectiveMillCount()>=MILL_LIMIT?(millCount===null?'Estimated mill limit reached · awaiting counter':'PowerMill limit reached (8/8)'):restoreFault?'Paused · select a weapon manually':manualSelection||performance.now()<manualUntil?'Paused · manual selection':batchPending?'Waiting for placement confirmation':performance.now()<retryAt?'Paused · placement retry':!movement?'Waiting for movement':millLastTry&&ownPosition&&ownPosition.x===millLastTry.x&&ownPosition.y===millLastTry.y?'Waiting for next position':'Ready to place';
+        const state=!secretAuthorized?'Locked':!cfg.autoPowerMill?'Disabled':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':effectiveMillCount()>=MILL_LIMIT?(millCount===null?'Estimated mill limit reached · awaiting counter':'PowerMill limit reached (8/8)'):restoreFault?'Paused · select a weapon manually':manualSelection||performance.now()<manualUntil?'Paused · manual selection':batchPending?'Waiting for placement confirmation':performance.now()<retryAt?'Paused · placement retry':!movement?'Waiting for movement':millLastTry&&ownPosition&&ownPosition.x===millLastTry.x&&ownPosition.y===millLastTry.y?'Waiting for next position':'Ready to place';
         setText(root.querySelector('#aio-status'),state);
         root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Press a key':keyLabel(cfg[b.dataset.aioBind])));
     }
@@ -5693,7 +5697,7 @@
         finally{clearTimeout(timer);if(secretModuleAttempt===attempt)secretModuleAttempt=null;}
     }
     function secretSetAuthorized(value){
-        if(!value){if(creatorPending&&!creatorPending.manual)creatorCancelFood(true);secretModule=null;secretModuleAttempt=null;secretModuleStaged=null;secretModuleRevision=0;secretModuleVersion='';secretModuleStatus='Waiting for private module';}
+        if(!value){if(millJob)cancelMill();if(creatorPending&&!creatorPending.manual)creatorCancelFood(true);secretModule=null;secretModuleAttempt=null;secretModuleStaged=null;secretModuleRevision=0;secretModuleVersion='';secretModuleStatus='Waiting for private module';}
         if(secretAuthorized!==value){secretAuthorized=value;if(!value&&cfg.slateTab==='secret')cfg.slateTab='automation';setup();}
         if(value){creatorGetClock();if(!secretModule)void secretLoadModule();}
     }
@@ -5719,6 +5723,14 @@
     async function secretLogout(){
         const token=secretToken();secretEpoch++;secretStore('');secretSetAuthorized(false);
         if(token)try{await secretRequest('logout',{token});}catch{}
+    }
+    function createSecretMillCard(){
+        const card=document.createElement('div');card.className='aio-appearance-card';
+        card.innerHTML='<div class="aio-appearance-title">Auto PowerMill</div><label class="aio-row">Enable Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pause near players <input id="aio-pause-players" type="checkbox"></label><div id="aio-status" role="status"></div>';
+        card.querySelector('#aio-power').addEventListener('change',()=>toggleMill());
+        card.querySelector('#aio-pause-players').addEventListener('change',e=>{if(!secretAuthorized)return;cfg.pauseForPlayers=e.target.checked;save();syncUI();});
+        nxCompactHelp(card.querySelector('.aio-appearance-title'),'Automatically places PowerMills while moving. Requires unlocked Secret access.');
+        return card;
     }
     function secretOpen(){
         if(secretAuthorized){cfg.slateTab='secret';setup();return;}
@@ -5809,7 +5821,7 @@
             top.after(nav);
         }
         const groups=[...content.children].filter(el=>el!==top && el!==nav && el.id!=='aio-options');
-        const tabs=new Map([['automation','Automation'],['appearance','Appearance'],['hats','Hat skins'],['binds','Keybinds'],['gamepad','Gamepad']]);
+        const tabs=new Map([['automation','Automation'],['appearance','Game HUD'],['hats','Hat skins'],['binds','Keybinds'],['gamepad','Gamepad']]);
         for (const group of groups) {
             const name=group.dataset.aioGroup;
             group.dataset.slateTab=name?'native:'+name:'native:other';
@@ -5827,8 +5839,8 @@
                     const b=document.createElement('button');b.type='button';b.textContent='Lock Secret';b.className='aio-bind';b.addEventListener('click',secretLogout);
                     const status=document.createElement('p');status.id='nx-creator-module-status';status.textContent=secretModuleStatus;
                     const retry=document.createElement('button');retry.type='button';retry.className='aio-bind';retry.textContent='Update Auto Heal';retry.addEventListener('click',()=>void secretLoadModule(true));
-                    secret.append(p,b,status,retry);root.append(secret);
-                    secretMountModule(secret);
+                    secret.append(p,b,status,retry,createSecretMillCard());root.append(secret);
+                    secretMountModule(secret);syncUI();
                 }
             }else if(secret)secret.remove();
         }
@@ -5845,7 +5857,7 @@
         for (const group of groups) group.classList.toggle('aio-slate-hidden',group.dataset.slateTab!==cfg.slateTab);
         if (root) {
             root.classList.toggle('aio-slate-hidden',!['automation','appearance','hats','binds','gamepad','secret'].includes(cfg.slateTab));
-            const groupName={automation:'Automation',appearance:'Appearance',hats:'Hat skins',binds:'Custom keybinds',gamepad:'Gamepad',secret:'Secret'}[cfg.slateTab];
+            const groupName={automation:'Automation',appearance:'Game HUD',hats:'Hat skins',binds:'Custom keybinds',gamepad:'Gamepad',secret:'Secret'}[cfg.slateTab];
             for (const group of root.children) group.classList.toggle('aio-slate-hidden',group.dataset.aioGroup!==groupName);
         }
         for (const b of nav.children) {
@@ -5938,14 +5950,13 @@
         if (!get('aio-options')) {
             const root=document.createElement('div'); root.id='aio-options';
             const automation=document.createElement('section');
-            automation.innerHTML='<label class="aio-row">Auto PowerMill <input id="aio-power" type="checkbox"></label><label class="aio-row">Pause near players <input id="aio-pause-players" type="checkbox"></label><label class="aio-row">Player direction arrows <input id="aio-player-arrow-toggle" type="checkbox"></label><div id="aio-status"></div><label class="aio-row">Server switching lock <input id="aio-server-lock" type="checkbox"></label><label class="aio-row">Live server list <input id="aio-live-servers-toggle" type="checkbox"></label><label class="aio-row">Prefer busiest Frankfurt Sandbox on startup <input id="aio-prefer-frankfurt" type="checkbox"></label>';
+            automation.innerHTML='<label class="aio-row">Player direction arrows <input id="aio-player-arrow-toggle" type="checkbox"></label><label class="aio-row">Server switching lock <input id="aio-server-lock" type="checkbox"></label><label class="aio-row">Live server list <input id="aio-live-servers-toggle" type="checkbox"></label><div class="aio-appearance-card"><div class="aio-appearance-title">Startup server</div><label class="aio-row">Auto-select busiest server <input id="aio-prefer-frankfurt" type="checkbox"></label><label class="aio-row" style="flex-wrap:wrap">Game mode <select class="aio-bind" id="aio-preferred-mode" style="min-height:44px;max-width:100%;background:#293e4d;color:#e3e9ec"><option value="sandbox">Sandbox</option><option value="classic">Classic</option><option value="event">Event</option></select></label><label class="aio-row" style="flex-wrap:wrap">Region <select class="aio-bind" id="aio-preferred-region" style="min-height:44px;max-width:100%;background:#293e4d;color:#e3e9ec"><option value="EU">Europe (EU)</option><option value="USA">USA</option><option value="AS">Asia</option><option value="any">Any region</option></select></label><p style="font:12px/1.4 system-ui;color:#aab8bf;margin:5px 0 9px">Applies on next page load. Manual choices and PLAY take priority.</p></div>';
             root.append(automation); collapseGroup(automation,'Automation');
-            automation.querySelector('#aio-pause-players').addEventListener('change',e=>{cfg.pauseForPlayers=e.target.checked;save();syncUI();});
             automation.querySelector('#aio-player-arrow-toggle').addEventListener('change',e=>{cfg.showPlayerArrow=e.target.checked;save();renderPlayerArrow();syncUI();});
-            automation.querySelector('#aio-prefer-frankfurt').addEventListener('change',e=>{cfg.preferFrankfurt=e.target.checked;save();syncUI();});
+            automation.querySelector('#aio-prefer-frankfurt').addEventListener('change',e=>{cfg.preferFrankfurt=e.target.checked;preferredManual=true;save();syncUI();});
+            for(const [id,key,allowed] of [['aio-preferred-mode','preferredServerMode',['sandbox','classic','event']],['aio-preferred-region','preferredServerRegion',['EU','USA','AS','any']]])automation.querySelector('#'+id).addEventListener('change',e=>{if(!allowed.includes(e.target.value))return;cfg[key]=e.target.value;preferredManual=true;save();syncUI();});
             automation.querySelector('#aio-live-servers-toggle').addEventListener('change',e=>{cfg.liveServers=e.target.checked;save();renderServerList();refreshServerDirectory();syncUI();});
             automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
-            automation.querySelector('#aio-power').addEventListener('change',e=>{cfg.autoPowerMill=e.target.checked;save();syncUI();});
             const autoHats=document.createElement('div');autoHats.className='aio-appearance-card';
             autoHats.innerHTML='<div class="aio-appearance-title">Hat purchases</div><div class="aio-appearance-desc">Sandbox only. Buy missing hats automatically, retry unconfirmed purchases with backoff and check ownership after reconnecting. Purchases reduce your score.</div><label class="aio-row">Auto buy all hats (Sandbox) <input id="aio-auto-hat-buy" type="checkbox"></label><div id="aio-auto-hat-status" style="font:11px system-ui;color:#92b5c7">Disabled</div>';
             automation.append(autoHats);
@@ -5963,7 +5974,7 @@
             const diagnosticBtn=document.createElement('button');diagnosticBtn.type='button';diagnosticBtn.className='aio-bind';diagnosticBtn.textContent='Copy HUD diagnostics';
             diagnosticBtn.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(hudDiagnostics());diagnosticBtn.textContent='Copied';}catch{const area=document.createElement('textarea');area.value=hudDiagnostics();area.readOnly=true;area.style.cssText='width:100%;height:130px;';diagnosticRow.after(area);area.select();}});
             diagnosticRow.append(document.createTextNode('Troubleshooting'),diagnosticBtn);appearance.append(diagnosticRow);
-            root.append(appearance); collapseGroup(appearance,'Appearance');
+            root.append(appearance); collapseGroup(appearance,'Game HUD');
             for(const [id,field] of [["aio-home-theme-toggle","homeTheme"],["aio-game-theme-toggle","gameTheme"],["aio-clean-menu","cleanMenu"],["aio-top-navigation","topNavigation"],["aio-show-logo","showLogo"],["aio-show-extras","showExtras"]]){
                 appearance.querySelector('#'+id).addEventListener('change',e=>{cfg[field]=e.target.checked;save();setupGameTheme();setupHomeTheme();syncServerLock();renderServerList();syncUI();});
             }
@@ -6025,7 +6036,7 @@
             ['aio-pause-players','Pause automatic placement near other players.'],
             ['aio-server-lock','Prevents accidental server or mode changes. Unlock from the server list.'],
             ['aio-live-servers-toggle','Show available servers with player counts.'],
-            ['aio-prefer-frankfurt','Select the busiest Frankfurt Sandbox server on startup only.']
+            ['aio-prefer-frankfurt','Select the busiest server in your preferred mode and region on startup only.']
         ]){
             const row=root.querySelector('#'+id)?.closest('label');if(row)nxCompactHelp(row,description);
         }
@@ -6253,11 +6264,11 @@ function nxMobileInit(){
         if(hide){cancelHold();if(expanded)setExpanded(false);}
         dock.hidden=hide;
         if(!home||overlay){servers=false;root.classList.remove('nx-mobile-servers-open');}
-        for(const id of ['menu','mill','heal','hold1','hold2'])buttons.get(id).hidden=!alive;
-        for(const id of ['mill','heal','hold1','hold2'])buttons.get(id).disabled=!alive||home||blocked();
+        for(const id of ['menu','mill','heal','hold1','hold2'])buttons.get(id).hidden=!alive||(id==='mill'&&!secretAuthorized);
+        for(const id of ['mill','heal','hold1','hold2'])buttons.get(id).disabled=!alive||home||blocked()||(id==='mill'&&!secretAuthorized);
         buttons.get('servers').hidden=!home||!cfg.liveServers;
         buttons.get('servers').setAttribute('aria-pressed',String(serverListPanel?.hidden===false));
-        buttons.get('mill').setAttribute('aria-pressed',String(!!cfg.autoPowerMill));
+        buttons.get('mill').setAttribute('aria-pressed',String(secretAuthorized&&!!cfg.autoPowerMill));
         if(hold&&(!alive||blocked()||(hold.started&&!holdOneDown)))cancelHold();
         position();
     }
