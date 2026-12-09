@@ -25,3 +25,7 @@ Host API version 2:
 - Optional module.dispose(api) is called when retired. Do not leave unmanaged timers, global hooks or DOM nodes behind; use the managed API or explicitly clean up any resources.
 
 Publish new private source only as the encrypted bundle and monotonically increasing release manifest. Features using this host can be hot-updated without a userscript update. A new capability that requires changes to closed-over base-script internals may still require an update to the base script. The managed lifecycle is not a security sandbox for arbitrary JavaScript. Live game and browser compatibility must be tested separately.
+
+## Mandatory owner approval (supersedes structural exception above)
+
+Follow [AGENTS.md](../AGENTS.md) before every change. A Secret request never authorizes modifying the public Main or metadata. If a generic host capability is missing, stop and obtain explicit task-specific owner approval before modifying the host. Normal private updates use only the encrypted release and Update Secret; keep public and private commits separate. The scope guard checks commit classification, not actual consent. Do not claim live verification or cryptographic validation unless performed.
