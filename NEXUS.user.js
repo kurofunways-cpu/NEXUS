@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.104
+// @version      3.9.105
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -6356,12 +6356,63 @@
         const note=root.querySelector('.aio-appearance-note');
         if(note){const card=note.previousElementSibling,title=card?.querySelector('.aio-appearance-title');if(title)title.title=note.textContent.trim();note.remove();}
     }
-    function initialize() {
-        if(!cfg.nexusDefaultOffered){
-            cfg.nexusDefaultOffered=true;
-            const allowed=window.confirm('NEXUS peers: Enable yellow arrows and share your in-game position with other participating users on the same server, including while this tab is in the background? No nickname or game credentials are sent. You can turn either option off in Automation.');
-            cfg.nexusPeers=allowed;cfg.nexusPublicConsent=allowed;cfg.nexusBackground=allowed;save();
+
+    const nxPeerWelcomeLanguages={
+        en:['English','Language','Play together','See other NEXUS players with yellow arrows. Share your position and hat skin in this server’s public room.','Share while in the background','Enable','No thanks','You can change this anytime in Automation.'],
+        pt:['Português','Idioma','Jogue junto','Veja outros jogadores NEXUS com setas amarelas. Compartilhe sua posição e skin do chapéu na sala pública do servidor.','Compartilhar em segundo plano','Ativar','Não, obrigado','Você pode mudar isso a qualquer momento em Automation.'],
+        de:['Deutsch','Sprache','Zusammen spielen','Sieh andere NEXUS-Spieler mit gelben Pfeilen. Teile deine Position und deinen Hut-Skin im öffentlichen Raum dieses Servers.','Auch im Hintergrund teilen','Aktivieren','Nein, danke','Du kannst das jederzeit unter Automation ändern.'],
+        es:['Español','Idioma','Juega en equipo','Ve a otros jugadores de NEXUS con flechas amarillas. Comparte tu posición y el aspecto de tu sombrero en la sala pública del servidor.','Compartir en segundo plano','Activar','No, gracias','Puedes cambiarlo en Automation en cualquier momento.'],
+        fr:['Français','Langue','Jouez ensemble','Repérez les autres joueurs NEXUS grâce aux flèches jaunes. Partagez votre position et votre skin de chapeau dans le salon public du serveur.','Partager en arrière-plan','Activer','Non merci','Vous pouvez modifier ce choix dans Automation à tout moment.'],
+        ru:['Русский','Язык','Играйте вместе','Видите других игроков NEXUS по жёлтым стрелкам. Делитесь своей позицией и скином шляпы в публичной комнате сервера.','Делиться в фоновом режиме','Включить','Нет, спасибо','Это можно изменить в разделе Automation.'],
+        tr:['Türkçe','Dil','Birlikte oyna','Diğer NEXUS oyuncularını sarı oklarla gör. Konumunu ve şapka görünümünü sunucunun herkese açık odasında paylaş.','Arka planda paylaş','Etkinleştir','Hayır, teşekkürler','Bunu istediğin zaman Automation bölümünden değiştirebilirsin.'],
+        pl:['Polski','Język','Graj razem','Zobacz innych graczy NEXUS dzięki żółtym strzałkom. Udostępnij swoją pozycję i skórkę kapelusza w publicznym pokoju serwera.','Udostępniaj w tle','Włącz','Nie, dziękuję','Możesz to zmienić w Automation w dowolnym momencie.'],
+        it:['Italiano','Lingua','Gioca insieme','Vedi gli altri giocatori NEXUS con frecce gialle. Condividi posizione e skin del cappello nella stanza pubblica del server.','Condividi in background','Attiva','No, grazie','Puoi cambiare questa scelta in Automation quando vuoi.'],
+        uk:['Українська','Мова','Грайте разом','Бачте інших гравців NEXUS за жовтими стрілками. Діліться своєю позицією та скіном капелюха в публічній кімнаті сервера.','Ділитися у фоновому режимі','Увімкнути','Ні, дякую','Це можна змінити в розділі Automation.']
+    };
+    function nxPeerWelcomeLanguage(preferred,languages){
+        if(Object.prototype.hasOwnProperty.call(nxPeerWelcomeLanguages,preferred))return preferred;
+        for(const tag of languages||[]){
+            const code=String(tag).toLowerCase().split(/[-_]/)[0];
+            if(Object.prototype.hasOwnProperty.call(nxPeerWelcomeLanguages,code))return code;
         }
+        return 'en';
+    }
+    function nxPeerWelcomeChoice(allowed,background,language){
+        return {nexusDefaultOffered:true,nexusPeers:allowed===true,nexusPublicConsent:allowed===true,nexusBackground:allowed===true&&background===true,nexusWelcomeLanguage:nxPeerWelcomeLanguage(language,[])};
+    }
+    function nxPeerWelcome(){
+        if(cfg.nexusDefaultOffered||!document.body||get('nx-peer-welcome'))return;
+        const d=document.createElement('dialog');d.id='nx-peer-welcome';d.setAttribute('aria-labelledby','nx-peer-welcome-title');d.setAttribute('aria-describedby','nx-peer-welcome-copy');
+        const style=document.createElement('style');style.textContent='#nx-peer-welcome{box-sizing:border-box;width:min(410px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;margin:auto;padding:20px;border:1px solid #536e80;border-radius:14px;background:#1f303d;color:#eef4f7;font:15px/1.5 system-ui,sans-serif;box-shadow:0 12px 40px #0006;text-align:left}#nx-peer-welcome::backdrop{background:#0007}#nx-peer-welcome h2{font-size:21px;margin:12px 0 6px}#nx-peer-welcome p{margin:8px 0 14px}#nx-peer-welcome label{display:flex;align-items:center;gap:8px}#nx-peer-welcome select,#nx-peer-welcome button{min-height:44px;border:1px solid #658091;border-radius:8px;background:#2c4354;color:#eef4f7;font:inherit;padding:8px 12px;box-sizing:border-box;cursor:pointer}#nx-peer-welcome input{width:20px;height:20px;accent-color:#86c5e1;flex:none}#nx-peer-welcome .nx-welcome-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}#nx-peer-welcome small{display:block;color:#aabfcb;margin-top:12px;font-size:12px}#nx-peer-welcome .nx-welcome-language{justify-content:space-between;font-size:13px}#nx-peer-welcome .nx-welcome-language select{max-width:65%}';
+        const langRow=document.createElement('label');langRow.className='nx-welcome-language';const langText=document.createElement('span'),select=document.createElement('select');
+        for(const [code,t] of Object.entries(nxPeerWelcomeLanguages)){const o=document.createElement('option');o.value=code;o.textContent=t[0];o.lang=code;select.append(o);}
+        langRow.append(langText,select);
+        const title=document.createElement('h2');title.id='nx-peer-welcome-title';const body=document.createElement('p');body.id='nx-peer-welcome-copy';
+        const bgRow=document.createElement('label'),bg=document.createElement('input'),bgText=document.createElement('span');bg.type='checkbox';bg.checked=false;bgRow.append(bg,bgText);
+        const actions=document.createElement('div');actions.className='nx-welcome-actions';const no=document.createElement('button'),yes=document.createElement('button');no.type=yes.type='button';actions.append(no,yes);
+        const foot=document.createElement('small');d.append(style,langRow,title,body,bgRow,actions,foot);
+        select.value=nxPeerWelcomeLanguage(cfg.nexusWelcomeLanguage,navigator.languages||[navigator.language]);
+        const paint=()=>{const lang=nxPeerWelcomeLanguage(select.value,[]),t=nxPeerWelcomeLanguages[lang];d.lang=lang;[langText.textContent,title.textContent,body.textContent,bgText.textContent,yes.textContent,no.textContent,foot.textContent]=t.slice(1);};
+        select.addEventListener('change',paint);paint();
+        let finished=false;
+        const finish=allowed=>{
+            if(finished)return;finished=true;
+            Object.assign(cfg,nxPeerWelcomeChoice(allowed,bg.checked,select.value));save();
+            if(d.open&&typeof d.close==='function')d.close();d.remove();
+            disconnectPeers();if(allowed)directoryNext=0;peerTick();syncUI();
+        };
+        yes.onclick=()=>finish(true);no.onclick=()=>finish(false);
+        d.addEventListener('cancel',e=>{e.preventDefault();finish(false);});
+        d.addEventListener('close',()=>finish(false));
+        d.addEventListener('keydown',e=>e.stopPropagation());
+        d.addEventListener('keyup',e=>e.stopPropagation());
+        document.body.append(d);
+        try{d.showModal();}catch{d.setAttribute('open','');d.style.position='fixed';d.style.inset='0';d.style.zIndex='2147483647';}
+        no.focus();
+    }
+
+    function initialize() {
+        nxPeerWelcome();
         setupGameTheme();
         setupHatShop();
         observeWinterHatUi();
