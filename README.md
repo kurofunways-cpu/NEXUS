@@ -40,3 +40,6 @@ Em todos os novos chats, preservar literalmente os renderizadores, partículas, 
 ### Primeiro uso — NEXUS peers (v3.9.112)
 
 Novos usuários têm os dois interruptores de peers ativados ao aceitar o aviso inicial com OK, que informa o compartilhamento público de posição e skin do chapéu, inclusive em segundo plano. Fechar o aviso sem aceitar mantém ambos desligados. Preferências anteriores são preservadas. Os padrões globais de outras opções continuam a ser aplicados automaticamente; o botão de publicação fica no Secret, sem botão manual no Game HUD.
+
+### Fluxo de correções
+Em todos os novos chats, ao receber um relato de problema ou pedido de alteração do NEXUS, pesquisar na internet, inspecionar o código, implementar e testar a correção, publicar no GitHub na mesma resposta (se as ferramentas e os testes permitirem), aumentar as versões e entregar o link com `?v=VERSAO_ATUAL`. Não responder somente com uma explicação ou pedir uma confirmação desnecessária. Informar testes realizados, limitações e necessidade de redeploy do Worker.

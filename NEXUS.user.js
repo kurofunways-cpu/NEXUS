@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.114
+// @version      3.9.115
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.114';
+    const NX_VERSION='3.9.115';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -495,6 +495,7 @@
         b.style.top=Math.max(0,Math.min(innerHeight-30,y))+'px';
     }
     function resetLife() {
+        nxAiBodyPending=null;
         nxSkidReset();
         secretModuleQuietSince=null;
         upgradeReset();
@@ -1794,10 +1795,68 @@
         tracks.set(self,{x,y,at:now,confirmedAt:now});
         return {id:self,x:own.x,y:own.y,hat};
     }
+
+    // Full-character AI cosmetics: substitute the recognized local body
+    // sprite rather than painting a second set of hands over it. Pair the
+    // native body/hat calls in either order, once per frame. Never suppress
+    // weapons, unknown sprites, other players, or an unloaded cosmetic.
+    let nxAiBodyPending=null;
+    function nxAiBodyPair(stage,id,skinId,frame,life,now){
+        const p=nxAiBodyPending;
+        if(p&&p.stage!==stage&&p.id===id&&p.skinId===skinId&&p.frame===frame&&p.life===life&&now>=p.at&&now-p.at<=40){
+            nxAiBodyPending=null;return true;
+        }
+        nxAiBodyPending={stage,id,skinId,frame,life,at:now};
+        return false;
+    }
+    function nxAiOwnBodyMatch(b,W,H,own,targets){
+        if(!b||!own||!(b.scale>=.05&&b.scale<=20))return false;
+        const size=Math.max(b.frame.w,b.frame.h);
+        if(size<40||size>180)return false;
+        const x=(b.x-W/2)/b.scale,y=(b.y-H/2)/b.scale,d=Math.hypot(x,y);
+        if(!Number.isFinite(d)||d>38)return false;
+        return !targets.some(p=>Math.hypot(p.x-own.x-x,p.y-own.y-y)<d+22);
+    }
+    function nxAiLocalSelection(){
+        if(!alive||!ownPosition||!validGamePlayerId(myId)||!ownPosition.hat||performance.now()-lastPlayerTick>1000)return null;
+        const nativeId=ownPosition.hat,winterId=ws&&hatSessions.get(ws)?.winterId||14;
+        const id=nativeId===winterId?14:nativeId;
+        if(nxCommunityDraft?.hat===id)return null;
+        if(id!==14&&!nxNativeHatAssets.has(id))return null;
+        const skin=id===14?selectedWinterSkin():nxHatChoice(id);
+        if(skin?.authorSource!=='ai'||!skin.worldFit)return null;
+        const image=id===14?winterHatImage(skin.id):nxHatImage(id,skin.id);
+        if(!image?.complete||!image.naturalWidth||!image.naturalHeight)return null;
+        return {id,skin,image};
+    }
+    function nxAiBodyDraw(ctx,img,args){
+        if(ctx.canvas?.id!=='game-canvas'||!img)return null;
+        const source=img.currentSrc||img.src||nxHatSource(img);
+        if(!nxCommunityBodyAsset(source))return null;
+        const chosen=nxAiLocalSelection();if(!chosen)return null;
+        const now=performance.now(),b=nxCommunityDrawFrame(img,args,ctx.getTransform());
+        if(!nxAiOwnBodyMatch(b,ctx.canvas.width,ctx.canvas.height,ownPosition,playerDirections))return null;
+        const {id,skin,image}=chosen;
+        // Keep the new sprite on the native body's transform and draw layer,
+        // so held items retain their original order and swing animation.
+        const f=b.frame,iw=image.naturalWidth,ih=image.naturalHeight;
+        const mapped=nxFitAiHat([f.x,f.y,f.w,f.h],iw,ih,{...skin.worldFit,scale:1});
+        if(nxAiBodyPair('body',id,skin.id,nxCommunityFrame,creatorLife,now))return {skip:true};
+        return {image,args:mapped};
+    }
+    function nxAiHatPair(id,skinId,wearerId,image,args){
+        if(wearerId===myId){
+            const chosen=nxAiLocalSelection();
+            if(chosen?.id===id&&chosen.skin.id===skinId&&
+               nxAiBodyPair('hat',id,skinId,nxCommunityFrame,creatorLife,performance.now()))return {skip:true};
+        }
+        return {image,args};
+    }
+
     function nxHatDraw(ctx,img,args){
         const id=nxHatAssetId(img);
         if(id===null||id===14)return null;
-        let skinId=nxHatChoice(id)?.id,draft=null;
+        let skinId=nxHatChoice(id)?.id,draft=null,wearerId=null;
         const shop=ctx.canvas?.id!=='game-canvas'&&!!ctx.canvas?.closest?.('#hat-menu');
         if(!shop){
             if(ctx.canvas?.id!=='game-canvas'||!alive||!ownPosition||performance.now()-lastPlayerTick>1000)return null;
@@ -1810,6 +1869,7 @@
             const wearer=nxCommunityOwnWearer(playerDirections,ownPosition,screenX,screenY,W,H,scale,myId,now,id,winterPositionHistory,winterRenderTracks)||
                 resolveWinterWearer(playerDirections,ownPosition,screenX,screenY,W,H,scale,myId,now,winterPositionHistory,winterRenderTracks);
             const peers=cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1?nexusPeers:new Map();
+            wearerId=wearer?.id??null;
             skinId=nxPeerSkinForWearer(id,wearer,myId,ownPosition,peers,now);
             if(wearer?.id===myId&&ownPosition?.hat===id){
                 nxCommunitySampleFit(id,ctx,img,args,now);
@@ -1825,7 +1885,7 @@
         if(mapped&&!shop&&layout){const fit=nxCommunityPlacement(mapped,iw,ih,layout);if(fit)return {image,...fit};}
         if(mapped&&!shop&&!draft){
             const fit=nxHatCatalog.get(id)?.find(s=>s.id===skinId)?.worldFit;
-            if(fit)return {image,args:nxFitAiHat(mapped,iw,ih,fit)};
+            if(fit)return nxAiHatPair(id,skinId,wearerId,image,nxFitAiHat(mapped,iw,ih,fit));
         }
         if(mapped&&!shop&&id===5&&skinId==='spike-rhino-beetle')return {image,args:nxFitHappyFace(mapped,image.naturalWidth,image.naturalHeight)};
         if(mapped&&!shop&&nxCommunityId(skinId)){
@@ -2045,7 +2105,7 @@
         const dest=args.length===2?[...args,w,h]:args.length===4?args:args.length===8?args.slice(4):null;
         if(!dest||!dest.every(Number.isFinite))return null;
         const [x,y,dw,dh]=dest;
-        let skinId=selectedWinterSkin().id,draft=null;
+        let skinId=selectedWinterSkin().id,draft=null,wearerId=null;
         if(!shopCanvas){
             const matrix=ctx.getTransform(),scale=Math.sqrt(Math.abs(matrix.a*matrix.d-matrix.b*matrix.c));
             const cx=x+dw/2,cy=y+dh/2;
@@ -2055,6 +2115,7 @@
                 resolveWinterWearer(playerDirections,ownPosition,screenX,screenY,W,H,scale,myId,now,winterPositionHistory,winterRenderTracks);
             if(!wearer){hatSkinUnmatched++;return null;}
             const peers=cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1?nexusPeers:new Map();
+            wearerId=wearer.id;
             skinId=skinForWearer(wearer,myId,playerDirections,peers,now,selectedWinterSkin().id);
             if(wearer.id===myId){nxCommunitySampleFit(14,ctx,img,args,now);if(nxCommunityDraft?.hat===14)draft=nxCommunityDraft;}
         }
@@ -2072,7 +2133,7 @@
         if(!shopCanvas&&layout){const fit=nxCommunityPlacement(mapped,iw,ih,layout);if(fit)return {image,...fit};}
         if(!shopCanvas&&!draft){
             const fit=ALL_WINTER_SKINS.find(s=>s.id===skinId)?.worldFit;
-            if(fit)return {image,args:nxFitAiHat(mapped,iw,ih,fit)};
+            if(fit)return nxAiHatPair(14,skinId,wearerId,image,nxFitAiHat(mapped,iw,ih,fit));
         }
         if(!shopCanvas&&nxCommunityId(skinId)){
             const turned=nxCommunityWorldTurn(mapped,image.naturalWidth,image.naturalHeight);
@@ -2713,7 +2774,7 @@
             return result;
         };
         if(orig.clearRect)proto.clearRect=function(...args){
-            const c=this.canvas;if(c?.id==='game-canvas')nxCommunityFrame++;if(smallSource(c)){
+            const c=this.canvas;if(c?.id==='game-canvas'){nxCommunityFrame++;nxAiBodyPending=null;}if(smallSource(c)){
                 const [x,y,w,h]=args;
                 if(x<=0&&y<=0&&x+w>=c.width&&y+h>=c.height)spriteRecords.delete(c);else markSprite(this);
             }
@@ -2984,8 +3045,9 @@
                 }
             }
             if(this.canvas?.id==='game-canvas')nxCommunityCaptureBody(this,img,args);
-            const cosmetic=winterHatDraw(this,img,args)||nxHatDraw(this,img,args);
+            const cosmetic=nxAiBodyDraw(this,img,args)||winterHatDraw(this,img,args)||nxHatDraw(this,img,args);
             if(cosmetic){
+                if(cosmetic.skip)return;
                 hatSkinDraws++;
                 if(cosmetic.turn){
                     const {cx,cy}=cosmetic.turn;

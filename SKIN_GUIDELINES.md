@@ -24,3 +24,6 @@ A partir de v3.9.113, substituir a antiga meta de 20–25 artes: **somente duas 
 | Hood | Invisibilidade imóvel | Quiet Ghost / Shadow Ninja |
 | Demolist | Destruição de construções | Wrecking Crew / Wall Breaker |
 | Winter Hat | Tema de inverno | Cozy Knit / Frosty Friend |
+
+### Renderização do corpo (v3.9.115)
+As artes de IA são personagens completos. Quando o sprite do corpo local é identificado com segurança, substituí-lo pelo desenho completo na camada nativa; não acumular dois corpos ou quatro mãos. Emparelhar o desenho nativo do chapéu no mesmo quadro para evitar duplicação, em qualquer ordem. Nunca esconder armas, ferramentas, sprites desconhecidos, corpos de jogadores próximos ou a arte nativa quando a textura personalizada ainda não carregou. A Happy Face humana e a Community mantêm o renderizador anterior. Verificar no jogo a orientação e as animações de ataque.
