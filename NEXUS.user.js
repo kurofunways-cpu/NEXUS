@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.117
+// @version      3.9.118
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.117';
+    const NX_VERSION='3.9.118';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -795,10 +795,9 @@
             if(!scan||scan.directions.some(p=>p.distance<=250))secretModuleQuietSince=null;
             else if(secretModuleQuietSince===null)secretModuleQuietSince=now;
             secretApplyStaged();
-            const hammerThreat=secretAuthorized&&cfg.creatorHammerReserve===true?creatorHammerThreat(scan,now,creatorLife):null;
             const finishingFood=creatorPending;
             if(finishingFood&&!finishingFood.manual)creatorRuntimePacket(finishingFood,scan,now);
-            if(!finishingFood)creatorFrame(scan,now,hammerThreat);
+            if(!finishingFood)creatorFrame(scan,now);
             holdOneAdvance(now);publishPeerPosition(now);
             upgradeReplay();
             if(document.hidden&&now-backgroundServiceAt>=250){backgroundServiceAt=now;if(cfg.autoBuyHats)autoBuyHatTick(now);if(cfg.nexusPeers&&cfg.nexusBackground)peerTick();}
@@ -4775,90 +4774,15 @@
         if(health<=survivalLimit)return true;
         return now+creatorFoodHoldMs()>=creatorLastEatAt+creatorHealInterval(health);
     }
-    // Optional authenticated Hammer reserve. Secondary Hammer tiers are
-    // separate from primary Tool Hammer tiers. Public weapon metadata only.
-    const creatorHammerDamage=Object.freeze({15:12,65:15,66:18,67:21});
-    const creatorKatanaDamage=Object.freeze({17:40,37:43,36:46.5,40:48.5});
-    const creatorHammerMemory=new Map();
-    let creatorHammerLife=-1,creatorHammerPrevious=null,creatorHammerLastRequest=-Infinity;
-    function creatorHammerReset(life){
-        creatorHammerMemory.clear();creatorHammerLife=life;creatorHammerPrevious=null;creatorHammerLastRequest=-Infinity;
-    }
-    function creatorHammerMultiplier(hat){return hat===2?1.25:1;}
-    function creatorHammerMinimum(hammer,katana,hat,recentHit=false){
-        const h=creatorHammerDamage[hammer],k=creatorKatanaDamage[katana];
-        if(!Number.isFinite(h)||!Number.isFinite(k))return null;
-        return Math.floor((k+(recentHit?0:h))*creatorHammerMultiplier(hat))+1;
-    }
-    function creatorHammerThreat(scan,now,life){
-        if(creatorHammerLife!==life)creatorHammerReset(life);
-        if(!scan||!Number.isFinite(scan.health)||scan.health<=0||!Array.isArray(scan.directions)){
-            creatorHammerReset(life);return null;
-        }
-        // Keep only continuously visible identities; no assumptions about an
-        // unseen player's primary weapon or a recycled server ID.
-        const seen=new Set();
-        for(const p of scan.directions){
-            if(!Number.isInteger(p.id)||!Number.isFinite(p.distance))continue;
-            seen.add(p.id);
-            let record=creatorHammerMemory.get(p.id);
-            if(record&&(record.globalId!==p.globalId||now<record.seenAt||now-record.seenAt>1000)){
-                creatorHammerMemory.delete(p.id);record=null;
-            }
-            if(Number.isFinite(creatorKatanaDamage[p.item])){
-                creatorHammerMemory.set(p.id,{globalId:p.globalId,katana:p.item,seenAt:now,hitAt:-Infinity});
-            }else if(record&&Number.isFinite(creatorHammerDamage[p.item]))record.seenAt=now;
-            else if(record){
-                // Brief food/build selections preserve a known tier but never
-                // create a new hammer threat.
-                if(now-record.seenAt>1000)creatorHammerMemory.delete(p.id);
-            }
-        }
-        for(const id of creatorHammerMemory.keys())if(!seen.has(id))creatorHammerMemory.delete(id);
-        const nearby=scan.directions.filter(p=>Number.isFinite(p.distance)&&p.distance<=180);
-        const p=nearby.length===1?nearby[0]:null;
-        const record=p&&creatorHammerMemory.get(p.id),previous=creatorHammerPrevious;
-        const candidate=!!(p&&record&&p.distance<=115&&Number.isFinite(creatorHammerDamage[p.item]));
-        creatorHammerPrevious=candidate?{id:p.id,globalId:p.globalId,hammer:p.item,hat:p.hat,health:scan.health,at:now}:null;
-        if(!candidate)return null;
-        // A matching isolated HP drop may be a Hammer hit. Only retire the
-        // reserve for 250 ms, below both reported historical reload values.
-        // Never infer a hit from a health increase or a mixed/changed weapon.
-        if(previous&&previous.id===p.id&&previous.globalId===p.globalId&&previous.hammer===p.item&&previous.hat===p.hat&&
-            now>=previous.at&&now-previous.at<=180){
-            const delta=previous.health-scan.health,damage=creatorHammerDamage[p.item]*creatorHammerMultiplier(p.hat);
-            if(Math.abs(delta-damage)<=.8)record.hitAt=now;
-        }
-        const recentHit=now>=record.hitAt&&now-record.hitAt<250;
-        const target=creatorHammerMinimum(p.item,record.katana,p.hat,recentHit);
-        return {target,hammer:p.item,katana:record.katana,hat:p.hat,recentHit};
-    }
-    function creatorHammerFood(health,target,items,food){
-        if(!Number.isFinite(health)||!Number.isFinite(target)||health<=0||health>=target||!Number.isFinite(food))return null;
-        const choices=[{id:10,cost:10,restore:20},{id:12,cost:15,restore:35}].filter(x=>items.includes(x.id)&&food>=x.cost);
-        return choices.find(x=>health+x.restore>=target)||choices.at(-1)||null;
-    }
-    function creatorHammerSupplement(scan,now,threat){
-        if(cfg.creatorHammerReserve!==true||!secretAuthorized||!secretModule||creatorMode!=='sandbox'||creatorClown||
-            creatorPending||qOneDown||!threat||now-creatorHammerLastRequest<300||now-creatorLastEatAt<300)return false;
-        const food=creatorHammerFood(scan.health,threat.target,inventory,creatorFood);
-        if(!food)return false;
-        if(!creatorUseItem(food.id,food.cost,snapshot,creatorLife,ws))return false;
-        creatorHammerLastRequest=now;return true;
-    }
-
-    // Optional locally installed creator modules; the Hammer supplement is independent and opt-in.
-    function creatorFrame(scan,now,hammerThreat=null){
+    // Optional locally installed creator modules. No private policy is bundled.
+    function creatorFrame(scan,now){
         if(!secretAuthorized||!secretModule||!alive||!scan||creatorPending||qOneDown)return;
         const frame=snapshot,life=creatorLife,socket=ws;
         const timing=creatorTiming[document.hidden?'background':'foreground'];
         const detail={life,frame,now,health:scan.health,clown:scan.clown,food:creatorFood,foodResult:creatorFoodResult,foodSerial:creatorFoodSerial,foodResultAt:creatorFoodResultAt,foodServer:creatorFoodServer,foodServerAt:creatorFoodServerAt,runtimeApi:1,selfHat:scan.hat,holdMs:creatorFoodHoldMs(),hidden:document.hidden,packetGap:timing.recentGap||0,actualHold:timing.recentHold||0,mode:creatorMode||currentMode(),
             inventory:inventory.slice(),heldItem,players:scan.directions.map(p=>({id:p.id,item:p.item,hat:p.hat,distance:p.distance})),
             useItem:(id,cost)=>creatorRuntimeRate(scan,performance.now())&&creatorUseItem(id,cost,frame,life,socket)};
-        try{secretModule.tick(detail);}catch{secretModuleSetStatus('Private module runtime error');secretModule=null;secretModuleRevision=0;return;}
-        // The private policy has first refusal. This separate, explicitly enabled
-        // supplement only fills a single observed Hammer-to-Katana gap.
-        creatorHammerSupplement(scan,now,hammerThreat);
+        try{secretModule.tick(detail);}catch{secretModuleSetStatus('Private module runtime error');secretModule=null;secretModuleRevision=0;}
     }
     function manualHealOnce(){
         const id=inventory.includes(12)?12:inventory.includes(10)?10:null;
@@ -5000,16 +4924,6 @@
                 const heal=section.querySelector('#nx-private-heal');
                 (heal||section).append(row);
             }
-            if(!section.querySelector('#nx-hammer-reserve')){
-                const row=document.createElement('label');row.id='nx-hammer-reserve';row.className='aio-row';row.style.cssText='flex-wrap:wrap;';
-                const title=document.createElement('span');title.textContent='Hammer reserve (experimental)';
-                const input=document.createElement('input');input.type='checkbox';input.checked=cfg.creatorHammerReserve===true;
-                input.setAttribute('aria-label','Enable separate Hammer survival supplement');
-                const desc=document.createElement('small');desc.style.cssText='width:100%;color:#aab8bf;font:11px system-ui;';
-                desc.textContent='Opt-in independent heal for a nearby observed Katana → Hammer swap; Sandbox only. Turn off to restore the private policy alone.';
-                input.addEventListener('change',()=>{cfg.creatorHammerReserve=input.checked;creatorHammerReset(creatorLife);save();});
-                row.append(title,input,desc);(section.querySelector('#nx-private-heal')||section).append(row);
-            }
             return true;
         }catch{secretModuleSetStatus('Private module UI error');return false;}
     }
@@ -5024,7 +4938,7 @@
         if(creatorPending)return false;
         if(secretModule&&alive&&(secretModuleQuietSince===null||performance.now()-secretModuleQuietSince<2000||performance.now()-lastPlayerTick>1000))return false;
         const old=secretModule,section=document.querySelector('#aio-options [data-aio-group="Secret"]');
-        const detach=()=>{if(section)for(const id of ['nx-private-heal','nx-heal-mode','nx-heal-timing','nx-food-hold-ms','nx-hammer-reserve'])section.querySelector('#'+id)?.remove();};
+        const detach=()=>{if(section)for(const id of ['nx-private-heal','nx-heal-mode','nx-heal-timing','nx-food-hold-ms'])section.querySelector('#'+id)?.remove();};
         secretModule=next.module;
         if(section){
             detach();
@@ -5078,7 +4992,7 @@
         finally{clearTimeout(timer);if(secretModuleAttempt===attempt)secretModuleAttempt=null;}
     }
     function secretSetAuthorized(value){
-        if(!value){creatorHammerReset(creatorLife);if(millJob)cancelMill();if(creatorPending&&!creatorPending.manual)creatorCancelFood(true);secretModule=null;secretModuleAttempt=null;secretModuleStaged=null;secretModuleRevision=0;secretModuleVersion='';secretModuleStatus='Waiting for private module';}
+        if(!value){if(millJob)cancelMill();if(creatorPending&&!creatorPending.manual)creatorCancelFood(true);secretModule=null;secretModuleAttempt=null;secretModuleStaged=null;secretModuleRevision=0;secretModuleVersion='';secretModuleStatus='Waiting for private module';}
         if(secretAuthorized!==value){secretAuthorized=value;if(!value&&cfg.slateTab==='secret')cfg.slateTab='automation';setup();}
         if(value){creatorGetClock();if(!secretModule)void secretLoadModule();}
     }
