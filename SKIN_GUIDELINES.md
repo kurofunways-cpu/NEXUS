@@ -4,7 +4,7 @@ A partir de v3.9.113, substituir a antiga meta de 20–25 artes: **somente duas 
 
 - Ler o nome e a descrição da função de cada chapéu antes de criar a arte. Referências: https://sploop.io/ e https://greasyfork.org/es/scripts/541381-best-advanced-hack-in-2025-sploop-io/code (descrições de 11 chapéus no catálogo).
 - Estilo Happy Face: personagem visto de cima, rosto legível, contorno escuro grosso, cores planas, fundo transparente, duas mãozinhas redondas e direção frontal +X. Usar temas distintos coerentes com a função; não fazer apenas recolorações.
-- SVG 256×256, com o rosto central e mãos nos pontos (180,52) e (180,204); evitar sobreposição exagerada das armas.
+- SVG 256×256, com o rosto central e duas mãos pequenas, ajustadas individualmente à silhueta (raio de referência 17–18 e contorno 7). Evitar mãos soltas e projetadas além do rosto. Nunca reutilizar coordenadas fixas para todas as artes. Cada skin AI tem `worldFit` calibrado; `nxFitAiHat` preserva proporções e limita o retângulo desenhado ao espaço do chapéu nativo, também para recortes de sprites. Conferir encaixe com armas em movimento e não alterar o desenho humano original.
 - Manter IDs estáveis, autorSource ai/players, favoritos e Community. Validar visualmente o jogo; não alterar a mecânica dos equipamentos.
 - As antigas 99 artes de IA foram retiradas do catálogo e do código atual. IDs antigos podem permanecer no histórico Git e no relay para compatibilidade com instalações anteriores.
 
