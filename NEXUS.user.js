@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.121
+// @version      3.9.122
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.121';
+    const NX_VERSION='3.9.122';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -50,6 +50,7 @@
     let playerArrows = new Map(), clearSince = null, hadPlayers = false;
     let heldItem = null, manualSelection = null, snapshot = 0, lastPlacedSnapshot = -1;
     let aim = null, serverAim = null, wood = null, stone = null, attacking = false, autoAttacking = false;
+    let creatorDirectionState=null;
     let millJob = null, inventory = [], restorePending = null;
     let manualUntil=0, batchPending=null, millFailures=0, retryAt=0, millCount=null, counterSignature=null, lastAttemptMove=0, restoreFault=false;
     const MILL_LIMIT=8, MANUAL_QUIET=300, MILL_ACK_QUIET=30, MILL_ACK_TIMEOUT=150;
@@ -496,6 +497,7 @@
         b.style.top=Math.max(0,Math.min(innerHeight-30,y))+'px';
     }
     function resetLife() {
+        creatorDirectionClear(false);
         nxAiBodyPending.clear();
         nxSkidReset();
         secretModuleQuietSince=null;
@@ -850,6 +852,7 @@
             if(!scan||scan.directions.some(p=>p.distance<=250))secretModuleQuietSince=null;
             else if(secretModuleQuietSince===null)secretModuleQuietSince=now;
             secretApplyStaged();
+            creatorDirectionFrame(scan,now);
             const finishingFood=creatorPending;
             if(finishingFood&&!finishingFood.manual)creatorRuntimePacket(finishingFood,scan,now);
             if(!finishingFood)creatorFrame(scan,now);
@@ -891,7 +894,7 @@
         // Cache native aim even when the decorative spin owns the idle angle.
         // Preserve the native attack payload and give actual attacks priority.
         if(p&&this===ws&&holdSpinActive&&!holdSpinBeforeNativePacket(p))return;
-        const result = originalSend.call(this,data);
+        const result = originalSend.call(this,this===ws?creatorDirectionPacket(p,data,performance.now()):data);
         if (p && this === ws) {
             if(p[0]===5&&p.length===2)noteNativeHatRequest(this,p[1],performance.now());
             if (p[0] === 14 && p.length === 2) {
@@ -4848,6 +4851,49 @@
         return now+creatorFoodHoldMs()>=creatorLastEatAt+creatorHealInterval(health);
     }
     // Optional locally installed creator modules. No private policy is bundled.
+    // Authenticated optional direction capability. The private module owns
+    // all policy. Only direction packets are generated here; native attack
+    // packets remain entirely user initiated.
+    function creatorDirectionAllowed(){
+        return !!(secretAuthorized&&secretModule&&alive&&ws?.readyState===1&&ws.bufferedAmount<2048&&
+            !creatorPending&&!millJob&&!holdOneDown&&!holdSpinActive&&!qOneDown&&!foodKeyDown&&
+            !nxPadState?.buildType&&!manualSelection&&!capture&&!blocked()&&!automationBlocked()&&
+            holdOneWeaponSlot(heldItem)>=0);
+    }
+    function creatorDirectionClear(restore=false){
+        const previous=creatorDirectionState;creatorDirectionState=null;
+        if(!restore||!previous||previous.socket!==ws||!creatorDirectionAllowed()||!aim||aim.length!==2)return;
+        try{send(13,...aim);}catch{}
+    }
+    function creatorDirectionActive(now,checkUi=true){
+        const d=creatorDirectionState;
+        if(!d||!secretAuthorized||d.module!==secretModule||d.socket!==ws||d.life!==creatorLife||
+            now<d.at||now-d.at>250||!alive||document.hidden||opened||creatorPending||millJob||
+            holdOneDown||holdSpinActive||qOneDown||foodKeyDown||nxPadState?.buildType||manualSelection||capture)return null;
+        return !checkUi||creatorDirectionAllowed()?d:null;
+    }
+    function creatorDirectionFrame(scan,now){
+        if(!scan||!creatorDirectionAllowed()||typeof secretModule.runtime?.direction!=='function'){
+            creatorDirectionClear(false);return;
+        }
+        const players=scan.directions.map(p=>Object.freeze({id:p.id,angle:p.angle,distance:p.distance,item:p.item,hat:p.hat}));
+        const angle=creatorRuntimeCall('direction',[Object.freeze({now,life:creatorLife,players:Object.freeze(players)})],null);
+        if(!Number.isFinite(angle)||Math.abs(angle)>Math.PI){creatorDirectionClear(true);return;}
+        const direction=spinAngleBytes(angle),prior=creatorDirectionActive(now,false);
+        const base=aim?.length===2?(aim[0]|aim[1]<<8)*2*Math.PI/65535-Math.PI:angle;
+        const state={module:secretModule,socket:ws,life:creatorLife,at:now,angle,base,offset:0,
+            started:prior?.started??now,direction,sentAt:prior?.sentAt??-Infinity};
+        creatorDirectionState=state;
+        if(!prior||prior.direction[0]!==direction[0]||prior.direction[1]!==direction[1]||now-state.sentAt>=120){
+            try{send(13,...direction);state.sentAt=now;}catch{creatorDirectionClear(false);}
+        }
+    }
+    function creatorDirectionPacket(p,data,now){
+        // Keep the original native packet for input bookkeeping; replace
+        // only its direction bytes when the authenticated capability is active.
+        if(!p||p.length!==3||![13,9,19].includes(p[0]))return data;
+        const d=creatorDirectionActive(now);return d?new Uint8Array([p[0],...d.direction]):data;
+    }
     function creatorFrame(scan,now){
         if(!secretAuthorized||!secretModule||!alive||!scan||creatorPending||qOneDown)return;
         const frame=snapshot,life=creatorLife,socket=ws;
@@ -5065,7 +5111,7 @@
         finally{clearTimeout(timer);if(secretModuleAttempt===attempt)secretModuleAttempt=null;}
     }
     function secretSetAuthorized(value){
-        if(!value){if(millJob)cancelMill();if(creatorPending&&!creatorPending.manual)creatorCancelFood(true);secretModule=null;secretModuleAttempt=null;secretModuleStaged=null;secretModuleRevision=0;secretModuleVersion='';secretModuleStatus='Waiting for private module';}
+        if(!value){creatorDirectionClear(true);if(millJob)cancelMill();if(creatorPending&&!creatorPending.manual)creatorCancelFood(true);secretModule=null;secretModuleAttempt=null;secretModuleStaged=null;secretModuleRevision=0;secretModuleVersion='';secretModuleStatus='Waiting for private module';}
         if(secretAuthorized!==value){secretAuthorized=value;if(!value&&cfg.slateTab==='secret')cfg.slateTab='automation';setup();}
         if(value){creatorGetClock();if(!secretModule)void secretLoadModule();}
     }
@@ -7172,6 +7218,7 @@ function nxMobileInit(){
         s.nativeAimPoint=point;return true;
     }
     function nxPadVisualAim(){
+        const privateDirection=creatorDirectionActive(performance.now(),false);if(privateDirection)return privateDirection;
         const s=nxPadState;
         if(!s?.visualAim||!s.gameArmed||!s.armed||s.socket!==ws||!alive||document.hidden||holdSpinActive||cfg.nxGamepad?.localAimSync===false)return null;
         return s.visualAim;
