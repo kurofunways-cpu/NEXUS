@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.118
+// @version      3.9.119
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.118';
+    const NX_VERSION='3.9.119';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -495,7 +495,7 @@
         b.style.top=Math.max(0,Math.min(innerHeight-30,y))+'px';
     }
     function resetLife() {
-        nxAiBodyPending=null;
+        nxAiBodyPending.clear();
         nxSkidReset();
         secretModuleQuietSince=null;
         upgradeReset();
@@ -1818,76 +1818,94 @@
         nxAiPartsCache.set(skin.id,result);return result;
     }
     function nxAiReady(image){return !!(image?.complete&&image.naturalWidth&&image.naturalHeight);}
-    let nxAiBodyPending=null;
-    function nxAiBodyPair(stage,id,skinId,frame,life,now){
-        const p=nxAiBodyPending;
+    // Each wearer owns a separate draw record. Local and remote cosmetics
+    // use exactly the same decoded parts and placement; never share a pending
+    // body/hat flag between players.
+    const nxAiBodyPending=new Map();
+    function nxAiBodyPair(stage,id,skinId,frame,life,now,wearerId){
+        const p=nxAiBodyPending.get(wearerId);
         if(p&&p.id===id&&p.skinId===skinId&&p.frame===frame&&p.life===life&&now>=p.at){
             nxAiRenderStats.duplicate++;return true;
         }
-        nxAiBodyPending={stage,id,skinId,frame,life,at:now};
+        nxAiBodyPending.set(wearerId,{stage,id,skinId,frame,life,at:now});
         return false;
     }
-    function nxAiOwnBodyMatch(b,W,H,own,targets){
-        if(!b||!own||!(b.scale>=.05&&b.scale<=20))return false;
-        const size=Math.max(b.frame.w,b.frame.h);
-        if(size<40||size>180)return false;
-        const x=(b.x-W/2)/b.scale,y=(b.y-H/2)/b.scale,d=Math.hypot(x,y);
-        if(!Number.isFinite(d)||d>52)return false;
-        return !targets.some(p=>Math.hypot(p.x-own.x-x,p.y-own.y-y)<d+22);
+    function nxAiLayerWearer(b,W,H,own,targets,self,now,history,kind){
+        if(!b||!own||!(b.scale>=.05&&b.scale<=20))return null;
+        const size=Math.max(b.frame.w,b.frame.h),ratio=b.frame.w/b.frame.h,hand=kind==='hand';
+        if(hand?(size<8||size>70||ratio<.65||ratio>1.55):(size<40||size>180))return null;
+        const x=(b.x-W/2)/b.scale,y=(b.y-H/2)/b.scale;
+        if(!Number.isFinite(x)||!Number.isFinite(y))return null;
+        const candidates=[];
+        for(const target of [{...own,id:self},...targets]){
+            const current={x:target.x-own.x,y:target.y-own.y};
+            const live=Math.hypot(current.x-x,current.y-y);
+            let d=live,prev=current;
+            for(let i=history.length-1;i>=0;i--){
+                const sample=history[i];if(now<sample.at||now-sample.at>340)break;
+                const point=sample.points.get(target.id);if(!point||Math.hypot(point.x-prev.x,point.y-prev.y)>360)break;
+                d=Math.min(d,winterSegmentDistance(x,y,prev,point));prev=point;
+            }
+            candidates.push({target,d,live});
+        }
+        candidates.sort((a,b)=>a.d-b.d||a.live-b.live);
+        const first=candidates[0],second=candidates[1],limit=hand?85:52,margin=hand?24:22;
+        if(!first||first.d>limit||second&&second.d-first.d<margin)return null;
+        return first.target;
     }
-    function nxAiLocalSelection(){
-        if(!alive||!ownPosition||!validGamePlayerId(myId)||!ownPosition.hat||performance.now()-lastPlayerTick>1000)return null;
-        const nativeId=ownPosition.hat,winterId=ws&&hatSessions.get(ws)?.winterId||14;
-        const id=nativeId===winterId?14:nativeId;
-        if(nxCommunityDraft?.hat===id)return null;
-        if(id!==14&&!nxNativeHatAssets.has(id))return null;
-        const skin=id===14?selectedWinterSkin():nxHatChoice(id);
+    function nxAiSelection(wearer,now){
+        if(!alive||!ownPosition||!validGamePlayerId(myId)||!wearer||now-lastPlayerTick>1000)return null;
+        const nativeId=wearer.id===myId?ownPosition.hat:wearer.hat;
+        const winterId=ws&&hatSessions.get(ws)?.winterId||14,id=nativeId===winterId?14:nativeId;
+        if(!id||id!==14&&!nxNativeHatAssets.has(id))return null;
+        const local=wearer.id===myId;
+        if(local&&nxCommunityDraft?.hat===id)return null;
+        let skin;
+        if(local)skin=id===14?selectedWinterSkin():nxHatChoice(id);
+        else{
+            if(!cfg.nexusPeers||!cfg.nexusPublicConsent||peerSocket?.readyState!==1)return null;
+            const skinId=id===14?skinForWearer(wearer,myId,playerDirections,nexusPeers,now,'original'):
+                nxPeerSkinForWearer(id,wearer,myId,ownPosition,nexusPeers,now);
+            skin=(id===14?ALL_WINTER_SKINS:nxHatCatalog.get(id))?.find(s=>s.id===skinId);
+        }
         if(skin?.authorSource!=='ai'||!skin.worldFit)return null;
         const parts=nxAiWorldParts(skin);
         if(!parts||!nxAiReady(parts.headImage)||!nxAiReady(parts.handImage))return null;
         return {id,skin,parts};
     }
     function nxAiBodyDraw(ctx,img,args){
-        if(ctx.canvas?.id!=='game-canvas'||!img)return null;
+        if(ctx.canvas?.id!=='game-canvas'||!img||!alive||!ownPosition)return null;
         const source=img.currentSrc||img.src||nxHatSource(img);
         if(!nxCommunityBodyAsset(source))return null;
-        const chosen=nxAiLocalSelection();if(!chosen)return null;
         const now=performance.now(),b=nxCommunityDrawFrame(img,args,ctx.getTransform());
-        if(!nxAiOwnBodyMatch(b,ctx.canvas.width,ctx.canvas.height,ownPosition,playerDirections)){nxAiRenderStats.ambiguous++;return null;}
+        const wearer=nxAiLayerWearer(b,ctx.canvas.width,ctx.canvas.height,ownPosition,playerDirections,myId,now,winterPositionHistory,'body');
+        if(!wearer){nxAiRenderStats.ambiguous++;return null;}
+        const chosen=nxAiSelection(wearer,now);if(!chosen)return null;
         const {id,skin,parts}=chosen,image=parts.headImage;
         const f=b.frame,iw=image.naturalWidth,ih=image.naturalHeight;
         const mapped=nxFitAiHat([f.x,f.y,f.w,f.h],iw,ih,{...skin.worldFit,scale:1});
-        if(nxAiBodyPair('body',id,skin.id,nxCommunityFrame,creatorLife,now))return {skip:true};
+        if(nxAiBodyPair('body',id,skin.id,nxCommunityFrame,creatorLife,now,wearer.id))return {skip:true};
         nxAiRenderStats.body++;return {image,args:mapped};
     }
     function nxAiHatPair(id,skinId,wearerId,image,args){
-        if(wearerId===myId){
-            const chosen=nxAiLocalSelection();
-            // Fall back to the native hat until both world layers are decoded.
-            if(chosen?.id!==id||chosen.skin.id!==skinId)return null;
-            if(nxAiBodyPair('hat',id,skinId,nxCommunityFrame,creatorLife,performance.now()))return {skip:true};
-            nxAiRenderStats.hat++;
-            return {image:chosen.parts.headImage,args};
-        }
-        return {image,args};
+        const now=performance.now();
+        const wearer=wearerId===myId?{...ownPosition,id:myId}:playerDirections.find(p=>p.id===wearerId);
+        const chosen=nxAiSelection(wearer,now);
+        // Same fallback on both clients; never stack a complete SVG over
+        // a native body just because remote world parts are still loading.
+        if(chosen?.id!==id||chosen.skin.id!==skinId)return null;
+        if(nxAiBodyPair('hat',id,skinId,nxCommunityFrame,creatorLife,now,wearerId))return {skip:true};
+        nxAiRenderStats.hat++;
+        return {image:chosen.parts.headImage,args};
     }
     function nxAiHandAsset(src){
         return typeof src==='string'&&/(?:^|\/)(?:hands?(?:[_-]?\d+)?|\d+[_-]?hands?|(?:left|right)[_-]?hand(?:[_-]?\d+)?|hand[_-]?(?:left|right)(?:[_-]?\d+)?)\.(?:png|webp|svg)(?:[?#].*)?$/i.test(src);
     }
-    function nxAiHandMatch(b,W,H,own,targets){
-        if(!b||!own||!(b.scale>=.05&&b.scale<=20))return false;
-        const size=Math.max(b.frame.w,b.frame.h),ratio=b.frame.w/b.frame.h;
-        if(size<8||size>70||ratio<.65||ratio>1.55)return false;
-        const x=(b.x-W/2)/b.scale,y=(b.y-H/2)/b.scale,d=Math.hypot(x,y);
-        if(!Number.isFinite(d)||d>85)return false;
-        // Ambiguous ownership is never a reason to hide an opponent's hand.
-        return !targets.some(p=>Math.hypot(p.x-own.x-x,p.y-own.y-y)<d+24);
-    }
     function nxAiHandDraw(ctx,img,args){
-        if(ctx.canvas?.id!=='game-canvas'||!img||!nxAiHandAsset(img.currentSrc||img.src||nxHatSource(img)))return null;
-        const chosen=nxAiLocalSelection();if(!chosen)return null;
-        const b=nxCommunityDrawFrame(img,args,ctx.getTransform());
-        if(!nxAiHandMatch(b,ctx.canvas.width,ctx.canvas.height,ownPosition,playerDirections))return null;
+        if(ctx.canvas?.id!=='game-canvas'||!img||!alive||!ownPosition||!nxAiHandAsset(img.currentSrc||img.src||nxHatSource(img)))return null;
+        const now=performance.now(),b=nxCommunityDrawFrame(img,args,ctx.getTransform());
+        const wearer=nxAiLayerWearer(b,ctx.canvas.width,ctx.canvas.height,ownPosition,playerDirections,myId,now,winterPositionHistory,'hand');
+        const chosen=nxAiSelection(wearer,now);if(!chosen)return null;
         const image=chosen.parts.handImage,w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
         if(!w||!h)return null;
         const actual=args.length===2?[...args,w,h]:args;
@@ -2817,7 +2835,7 @@
             return result;
         };
         if(orig.clearRect)proto.clearRect=function(...args){
-            const c=this.canvas;if(c?.id==='game-canvas'){nxCommunityFrame++;nxAiBodyPending=null;}if(smallSource(c)){
+            const c=this.canvas;if(c?.id==='game-canvas'){nxCommunityFrame++;nxAiBodyPending.clear();}if(smallSource(c)){
                 const [x,y,w,h]=args;
                 if(x<=0&&y<=0&&x+w>=c.width&&y+h>=c.height)spriteRecords.delete(c);else markSprite(this);
             }

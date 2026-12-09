@@ -31,3 +31,7 @@ As artes de IA são personagens completos. Quando o sprite do corpo local é ide
 
 ### Camadas independentes (v3.9.116)
 No jogo local, separar o rosto SVG das duas mãos decorativas (`data-nx-hands`). O catálogo e as prévias preservam o SVG completo. Substituir mãos nativas identificadas por sprites específicos no mesmo retângulo e transformação que o jogo usa, preservando a animação e a ferramenta. Nunca apagar sprites desconhecidos ou de propriedade ambígua. Corpos e chapéus confirmados não devem desenhar o rosto duas vezes no mesmo quadro. Se a mão for desenhada pelo motor sem sprite reconhecível, preservar a mão nativa e usar o diagnóstico `aiSkinLayers` para investigar; não prometer correção visual sem testar em partida. Happy Face e Community permanecem inalteradas.
+
+
+### Consistência entre clientes (v3.9.119)
+Usar as mesmas partes SVG, transformações nativas e regras de identificação para o jogador local e os usuários remotos que compartilham a skin. Emparelhar corpo/chapéu por ID de jogador e quadro, nunca por um único registro global. Respeitar o consentimento, a validade do peer e o chapéu equipado; em sobreposição ambígua ou textura ainda não carregada, manter o sprite nativo. A Happy Face e Community permanecem no caminho anterior. A consistência final requer teste com dois clientes atualizados na mesma sala.
