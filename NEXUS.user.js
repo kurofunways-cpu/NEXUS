@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.108
+// @version      3.9.109
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -19,7 +19,7 @@
     const stored = read(KEY);
     const cfg = {
         rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
-        ...stored, collapsed: stored.collapsed || {},
+        ...JSON.parse(JSON.stringify(stored)), collapsed: {...(stored.collapsed||{})},
         native: stored.native || read('SploopSavedSettings')
     };
     // Default both switches on after the first explicit sharing decision.
@@ -996,6 +996,7 @@
         return rows[0].option;
     }
     function applyPreferredServer(){
+        if(nxGlobalDefaultsPending&&stored.preferredServerMode===undefined)return;
         if(!preferredSafe())return;
         const now=Date.now(), select=get('server-select');
         if(!preferredStarted)preferredStarted=now;
@@ -3432,6 +3433,7 @@
         const communityButton=document.createElement('button');communityButton.type='button';communityButton.className='aio-skin-tab';communityButton.textContent='Community';
         const community=createCommunityHatStore(()=>render());
         communityButton.addEventListener('click',()=>{const show=community.hidden;tabs.hidden=status.hidden=grid.hidden=sources.hidden=show;communityButton.textContent=show?'My skins':'Community';if(show)community.open();else{community.hidden=true;render();}});
+        section.nxRefreshGlobal=()=>{source=['all','ai','players'].includes(cfg.hatSkinSource)?cfg.hatSkinSource:'all';render();};
         function render(){
             syncTabs();
             for(const b of tabs.children)b.setAttribute('aria-pressed',String(Number(b.dataset.hatId)===active));
@@ -5425,6 +5427,7 @@
         for(const [id,key] of [['aio-preferred-mode','preferredServerMode'],['aio-preferred-region','preferredServerRegion']]){const select=root.querySelector('#'+id);if(select){if(select.value!==cfg[key])select.value=cfg[key];select.disabled=!cfg.preferFrankfurt;}}
         const peerCheck=root.querySelector('#aio-nexus-peers');if(peerCheck)peerCheck.checked=!!cfg.nexusPeers;
         const bgCheck=root.querySelector('#aio-peer-background');if(bgCheck)bgCheck.checked=!!cfg.nexusBackground;
+        nxGlobalPeerHint();
         const state=!secretAuthorized?'Locked':!cfg.autoPowerMill?'Disabled':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':effectiveMillCount()>=MILL_LIMIT?(millCount===null?'Estimated mill limit reached · awaiting counter':'PowerMill limit reached (8/8)'):restoreFault?'Paused · select a weapon manually':manualSelection||performance.now()<manualUntil?'Paused · manual selection':batchPending?'Waiting for placement confirmation':performance.now()<retryAt?'Paused · placement retry':!movement?'Waiting for movement':millLastTry&&ownPosition&&ownPosition.x===millLastTry.x&&ownPosition.y===millLastTry.y?'Waiting for next position':'Ready to place';
         setText(root.querySelector('#aio-status'),state);
         root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Press a key':keyLabel(cfg[b.dataset.aioBind])));
@@ -6080,6 +6083,41 @@
     const nxHudSkidBool=['hud','perfHud','shadows','blur','arrows','itemCounter','markers','spinSpikes','bubbles','nightMode','snow','rainDrizzle','rainRain','rainDownpour','rainStorm','rainFoggy','rainSound'];
     const nxHudSkidColors=['arrowEnemy','arrowAlly','counterNormal','counterFull','markerMine','markerAlly','markerEnemy','bubbleColor','snowColor'];
     const nxHudSkidNumbers={arrowSize:[4,40],markerSize:[2,40],spinSpeed:[0,30],bubbleSize:[.4,2.5],bubbleSpeed:[0,3],nightDarkness:[0,90],rainVolume:[0,100]};
+
+    const nxGlobalBool=['rememberUpgrades','serverLock','liveServers','preferFrankfurt','autoBuyHats','autoPowerMill','pauseForPlayers','nexusPeerSuggested','nexusBackgroundSuggested'];
+    const nxGlobalEnums={preferredServerMode:['sandbox','classic','event'],preferredServerRegion:['EU','USA','AS','any'],hatSkinSource:['all','ai','players'],creatorHealMode:['adaptive','frequency']};
+    const nxGlobalKeys=['menuKey','settingsKey','millKey'];
+    const nxGlobalPadBool=['enabled','buttonHud','custom','localAimSync','moveY','aimY'];
+    const nxGlobalPadActions=['primary','secondary','heal','build','spike','trap','hold1','hold2','mill','attack','settings','menu','shop','auto','up','down','left','right'];
+    const nxGlobalSkinId=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9-]{0,47}$/.test(v)&&!/^u-[a-f0-9]{32}$/.test(v);
+    function nxGlobalClean(raw){
+        if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+        const out={};
+        for(const k of nxGlobalBool)if(typeof raw[k]==='boolean')out[k]=raw[k];
+        for(const [k,values] of Object.entries(nxGlobalEnums))if(values.includes(raw[k]))out[k]=raw[k];
+        for(const k of nxGlobalKeys)if(typeof raw[k]==='string'&&/^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|(?:Shift|Control|Alt|Meta)(?:Left|Right)|Escape|Space|Tab|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|BracketLeft|BracketRight|Backquote|Minus|Equal|Semicolon|Quote|Comma|Period|Slash|Backslash|CapsLock|Numpad[A-Za-z0-9]{1,12})$/.test(raw[k]))out[k]=raw[k];
+        if(Number.isInteger(raw.creatorFoodHoldMs)&&raw.creatorFoodHoldMs>=1&&raw.creatorFoodHoldMs<=200)out.creatorFoodHoldMs=raw.creatorFoodHoldMs;
+        if(nxGlobalSkinId(raw.winterHatSkin))out.winterHatSkin=raw.winterHatSkin;
+        if(raw.hatSkins&&typeof raw.hatSkins==='object'&&!Array.isArray(raw.hatSkins)){
+            out.hatSkins={};for(let id=1;id<=11;id++)if(nxGlobalSkinId(raw.hatSkins[id]))out.hatSkins[id]=raw.hatSkins[id];
+        }
+        if(Array.isArray(raw.hatSkinFavorites))out.hatSkinFavorites=[...new Set(raw.hatSkinFavorites.filter(x=>typeof x==='string'&&/^(?:[1-9]|10|11|14):[a-z0-9][a-z0-9-]{0,47}$/.test(x)&&!/:u-[a-f0-9]{32}$/.test(x)))].slice(0,512);
+        if(raw.collapsed&&typeof raw.collapsed==='object'&&!Array.isArray(raw.collapsed)){
+            out.collapsed={};for(const k of ['Automation','Game HUD','Hat skins','Custom keybinds','Gamepad','Skid','Graphics','Texture Packs','Keybinds','Audio','Sound','Controls','General','Gameplay','Interface','Language'])if(typeof raw.collapsed[k]==='boolean')out.collapsed[k]=raw.collapsed[k];
+        }
+        if(raw.nxGamepad&&typeof raw.nxGamepad==='object'&&!Array.isArray(raw.nxGamepad)){
+            const p=raw.nxGamepad,pad={mappingRevision:2};
+            for(const k of nxGlobalPadBool)if(typeof p[k]==='boolean')pad[k]=p[k];
+            for(const k of nxGlobalPadActions)if(Number.isInteger(p[k])&&p[k]>=-1&&p[k]<=63)pad[k]=p[k];
+            for(const k of ['mx','my','ax','ay'])if(Number.isInteger(p[k])&&p[k]>=0&&p[k]<=15)pad[k]=p[k];
+            if(typeof p.dead==='number'&&Number.isFinite(p.dead)&&p.dead>=.1&&p.dead<=.65)pad.dead=p.dead;
+            if([-180,-90,0,90,180].includes(p.visualOffset))pad.visualOffset=p.visualOffset;
+            if(Number.isInteger(p.slot)&&p.slot>=3&&p.slot<=12)pad.slot=p.slot;
+            out.nxGamepad=pad;
+        }
+        return out;
+    }
+
     function nxHudClean(value){
         if(!value||typeof value!=='object'||Array.isArray(value)||!value.skid||typeof value.skid!=='object'||Array.isArray(value.skid))return null;
         const out={};
@@ -6090,11 +6128,21 @@
         for(const [k,[min,max]] of Object.entries(nxHudSkidNumbers)){const n=value.skid[k];if(typeof n!=='number'||!Number.isFinite(n)||n<min||n>max)return null;skid[k]=n;}
         if(!['client','newyear','rainbow','caramel'].includes(value.skid.bubblePalette))return null;
         skid.bubblePalette=value.skid.bubblePalette;
-        out.skid=skid;return out;
+        out.skid=skid;
+        if(value.preferences!==undefined){const p=nxGlobalClean(value.preferences);if(!p)return null;out.preferences=p;}
+        return out;
     }
 
-    function nxHudSnapshot(){
-        const out={skid:{...nxSkidLmao}};
+    function nxHudSnapshot(publish=false){
+        const preferences={...cfg,nxGamepad:nxPadConfig(),creatorHealMode:creatorHealMode(),creatorFoodHoldMs:creatorFoodHoldMs(),
+            nexusPeerSuggested:publish?!!cfg.nexusPeers:!!(cfg.nexusPeerSuggested??cfg.nexusPeers),
+            nexusBackgroundSuggested:publish?!!cfg.nexusBackground:!!(cfg.nexusBackgroundSuggested??cfg.nexusBackground)};
+        preferences.hatSkins={};
+        for(let id=1;id<=11;id++){
+            const chosen=cfg.hatSkins?.[id];preferences.hatSkins[id]=nxHatCatalog.get(id)?.some(x=>x.id===chosen)?chosen:'original';
+        }
+        preferences.winterHatSkin=validWinterSkin(cfg.winterHatSkin)?cfg.winterHatSkin:'original';
+        const out={skid:{...nxSkidLmao},preferences:nxGlobalClean(preferences)};
         for(const k of nxHudBoolKeys)out[k]=k==='gamepadButtonHud'?!!nxPadConfig().buttonHud:!!cfg[k];
         return nxHudClean(out);
     }
@@ -6107,56 +6155,120 @@
         for(const k of Object.keys(remote.skid)){
             if(force||(original.skid?.lmao?.[k]===undefined&&current.skid[k]===baseline.skid[k]))result.skid[k]=remote.skid[k];
         }
+        if(remote.preferences){
+            const cur=current.preferences||{},before=baseline.preferences||{},selected={...cur};
+            const own=(obj,k)=>Object.prototype.hasOwnProperty.call(obj||{},k);
+            const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+            for(const [k,v] of Object.entries(remote.preferences)){
+                if(k==='nexusPeerSuggested'||k==='nexusBackgroundSuggested'){selected[k]=v;continue;}
+                if(['nxGamepad','hatSkins','collapsed'].includes(k)){
+                    const sub={...(cur[k]||{})};
+                    for(const [key,val] of Object.entries(v))if(force||(!own(original[k],key)&&same(sub[key],before[k]?.[key])))sub[key]=val;
+                    selected[k]=sub;
+                }else if(force||(!own(original,k)&&same(cur[k],before[k])))selected[k]=v;
+            }
+            result.preferences=selected;
+        }
         return result;
     }
-    function nxHudApply(next){
+    function nxHudApply(next,force=false){
+        const current=nxHudSnapshot(),p=next.preferences,oldLock=cfg.serverLock;
+        const changed=(k)=>force||JSON.stringify(p?.[k])!==JSON.stringify(current?.preferences?.[k]);
         for(const k of nxHudBoolKeys)if(k!=='gamepadButtonHud')cfg[k]=next[k];
         if(nxPadConfig().buttonHud!==next.gamepadButtonHud)cfg.nxGamepad={...nxPadConfig(),buttonHud:next.gamepadButtonHud};
         Object.assign(nxSkidLmao,next.skid);
+        if(p){
+            for(const k of [...nxGlobalBool,...Object.keys(nxGlobalEnums),...nxGlobalKeys,'creatorFoodHoldMs'])
+                if(Object.prototype.hasOwnProperty.call(p,k)&&changed(k))cfg[k]=p[k];
+            if(p.nxGamepad&&changed('nxGamepad')){
+                nxPadCancelLearn();nxPadStop(nxPadState);
+                cfg.nxGamepad={...nxPadConfig(),...p.nxGamepad,buttonHud:next.gamepadButtonHud};
+            }
+            if(p.hatSkins&&changed('hatSkins')){
+                cfg.hatSkins={...cfg.hatSkins};
+                for(const [id,skin] of Object.entries(p.hatSkins)){
+                    if(!force&&skin===current?.preferences?.hatSkins?.[id])continue;
+                    if(skin==='original'||nxHatCatalog.get(Number(id))?.some(x=>x.id===skin))cfg.hatSkins[id]=skin;
+                }
+            }
+            if(p.winterHatSkin&&changed('winterHatSkin')&&validWinterSkin(p.winterHatSkin))cfg.winterHatSkin=p.winterHatSkin;
+            if(p.hatSkinFavorites&&changed('hatSkinFavorites'))cfg.hatSkinFavorites=[...new Set([...p.hatSkinFavorites,...nxSkinFavorites().filter(x=>/:u-[a-f0-9]{32}$/.test(x))])].slice(0,512);
+            if(p.collapsed&&changed('collapsed'))cfg.collapsed={...cfg.collapsed,...p.collapsed};
+            if(!cfg.autoPowerMill&&millJob)cancelMill();
+            if(cfg.autoBuyHats&&changed('autoBuyHats'))retryMissingHats();
+        }
         save();setupGameTheme();setupHomeTheme();setupHatShop();renderPlayerArrow();nxSkidWake();syncUI();
         for(const el of document.querySelectorAll('[data-skid-key]')){
             const v=nxSkidLmao[el.dataset.skidKey];if(el.type==='checkbox')el.checked=v;else el.value=v;
         }
         const pad=document.querySelector('[data-nx-hud-button-toggle]');if(pad)pad.checked=next.gamepadButtonHud;
+        if(p){
+            if(oldLock!==cfg.serverLock){lockedSelection=null;lockedSelect=null;}
+            syncServerLock();renderServerList();
+            nxPadRefreshBindings();
+            for(const el of document.querySelectorAll('[data-nx-pad-pref]')){const v=nxPadConfig()[el.dataset.nxPadPref];if(el.type==='checkbox')el.checked=!!v;else el.value=v;}
+            if(document.documentElement){nxHatShopUi();patchWinterHatUi();}
+            const hat=get('aio-hat-skins');if(hat?.nxRefreshGlobal)hat.nxRefreshGlobal();
+            const check=get('aio-auto-hat-buy');if(check)check.checked=!!cfg.autoBuyHats;
+            for(const group of document.querySelectorAll('#pop-settings [data-aio-group]')){
+                const heading=group.querySelector(':scope > .aio-heading');if(!heading)continue;
+                const collapsed=!!cfg.collapsed[group.dataset.aioGroup];
+                group.classList.toggle('aio-collapsed',collapsed);
+                heading.textContent=(collapsed?'▸ ':'▾ ')+group.dataset.aioGroup;heading.setAttribute('aria-expanded',String(!collapsed));
+            }
+            nxGlobalPeerHint();
+        }
     }
-    async function nxHudFetch(){
+    async function nxHudFetch(requireV2=false){
         const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
         try{
             const r=await fetch(new URL('../hud-defaults',SECRET_ENDPOINT),{credentials:'omit',cache:'no-store',signal:controller.signal});
             if(!r.ok)throw Error('Global defaults unavailable ('+r.status+')');
-            const data=await r.json();if(data.defaults===null)return null;
+            const data=await r.json();if(requireV2&&data.schema!==2)throw Error('Update the Cloudflare Worker first.');if(data.defaults===null)return null;
             const cleaned=nxHudClean(data.defaults);if(!cleaned)throw Error('Invalid global defaults');
             return cleaned;
         }finally{clearTimeout(timer);}
     }
+    let nxGlobalDefaultsPending=true;
     async function nxHudInitial(){
-        const baseline=nxHudSnapshot();if(!baseline)return;
         try{
+            const baseline=nxHudSnapshot();if(!baseline)return;
             const remote=await nxHudFetch();if(!remote)return;
             const current=nxHudSnapshot();if(!current)return;
             const next=nxHudChoose(current,remote,stored,baseline);
             if(JSON.stringify(next)!==JSON.stringify(current))nxHudApply(next);
         }catch{/* Offline or older Worker: keep local settings. */}
+        finally{nxGlobalDefaultsPending=false;}
+    }
+    function nxGlobalPeerHint(){
+        const hint=get('nx-global-peer-recommend');if(!hint)return;
+        const peers=!!cfg.nexusPeerSuggested&&!cfg.nexusPublicConsent;
+        const background=!!cfg.nexusBackgroundSuggested&&!cfg.nexusBackground;
+        hint.hidden=!peers&&!background;
+        setText(hint,peers?'Creator recommends enabling NEXUS peers.':background?'Creator recommends enabling background sharing.':'');
     }
     function nxHudCard(admin=false){
         const card=document.createElement('div');card.className='aio-appearance-card';
-        const title=document.createElement('div');title.className='aio-appearance-title';title.textContent='Global HUD defaults';
-        const note=document.createElement('p');note.textContent=admin?'Publish your current Game HUD, Skid visuals and gamepad button display as the default for everyone. Personal settings are preserved.':'Use the HUD defaults published by the NEXUS creator. Your visual preferences will be replaced.';
-        const button=document.createElement('button');button.type='button';button.className='aio-bind';button.textContent=admin?'Save as global HUD default':'Use global HUD defaults';
+        const title=document.createElement('div');title.className='aio-appearance-title';title.textContent='Global settings';
+        const note=document.createElement('p');note.textContent=admin?'Publish all NEXUS preferences as defaults. Personal sharing permission and private data stay private.':'Use the creator’s global settings. Your NEXUS preferences will be replaced; sharing permission stays unchanged.';
+        const button=document.createElement('button');button.type='button';button.className='aio-bind';button.textContent=admin?'Save all settings as global default':'Use global defaults';
         const status=document.createElement('p');status.setAttribute('role','status');
         button.onclick=async()=>{
             if(admin&&(!secretAuthorized||!secretToken()))return;
-            if(!window.confirm(admin?'Publish your current HUD settings as the global default?':'Replace your visual settings with the global HUD defaults?'))return;
+            if(!window.confirm(admin?'Publish your current NEXUS settings as global defaults?':'Replace your NEXUS preferences with the global defaults?'))return;
             button.disabled=true;setText(status,admin?'Publishing…':'Loading…');
             try{
                 if(admin){
-                    const defaults=nxHudSnapshot();if(!defaults)throw Error('Invalid HUD settings');
+                    await nxHudFetch(true);
+                    const defaults=nxHudSnapshot(true);if(!defaults)throw Error('Invalid settings');
                     const r=await secretRequest('hud-defaults',{token:secretToken(),defaults});
                     if(!r.ok){if(r.status===401){secretStore('');secretSetAuthorized(false);}throw Error('Publish failed ('+(r.status||'unknown')+')');}
-                    setText(status,'Global HUD defaults published.');
+                    const saved=await nxHudFetch(true);
+                    if(!saved||JSON.stringify(saved)!==JSON.stringify(defaults))throw Error('Could not verify saved defaults.');
+                    setText(status,'Global settings published.');
                 }else{
                     const remote=await nxHudFetch();if(!remote){setText(status,'No global defaults published yet.');return;}
-                    nxHudApply(remote);setText(status,'Global HUD defaults applied.');
+                    nxHudApply(remote,true);setText(status,'Global settings applied.');
                 }
             }catch(e){setText(status,String(e?.message||e));}
             finally{button.disabled=false;}
@@ -6324,8 +6436,9 @@
             const peers=document.createElement('div');peers.className='aio-appearance-card';
             peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">See other NEXUS players on your server and share your position and hat skin with them.</div><label class="aio-row">Share position and show yellow arrows <input type="checkbox" id="aio-nexus-peers"></label><label class="aio-row">Share while tab is in background <input type="checkbox" id="aio-peer-background"></label><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div><div id="aio-peer-detail" style="font:10px/1.5 system-ui;color:#aab8bf;overflow-wrap:anywhere"></div>';
             automation.append(peers);
-            peers.querySelector('#aio-nexus-peers').addEventListener('change',e=>{cfg.nexusPeers=e.target.checked;cfg.nexusPublicConsent=e.target.checked;cfg.nexusDefaultOffered=true;save();disconnectPeers();if(e.target.checked)directoryNext=0;peerTick();});
-            peers.querySelector('#aio-peer-background').addEventListener('change',e=>{cfg.nexusBackground=e.target.checked;save();peerTick();});
+            const recommend=document.createElement('p');recommend.id='nx-global-peer-recommend';recommend.hidden=true;peers.append(recommend);
+            peers.querySelector('#aio-nexus-peers').addEventListener('change',e=>{cfg.nexusPeers=e.target.checked;cfg.nexusPublicConsent=e.target.checked;cfg.nexusDefaultOffered=true;save();disconnectPeers();if(e.target.checked)directoryNext=0;peerTick();syncUI();});
+            peers.querySelector('#aio-peer-background').addEventListener('change',e=>{cfg.nexusBackground=e.target.checked;save();peerTick();syncUI();});
             const appearance=document.createElement('section');
             appearance.className='aio-appearance-section';
             appearance.innerHTML="<div class=\"aio-appearance-card\"><div class=\"aio-appearance-title\">Theme</div><div class=\"aio-appearance-desc\">Choose where the Slate style is applied.</div><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Main menu theme</strong><small>Slate styling for the home screen.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-home-theme-toggle\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>In-game theme</strong><small>Slate styling for the game HUD and menus.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-game-theme-toggle\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label></div><div class=\"aio-appearance-card\"><div class=\"aio-appearance-title\">Clean menu</div><div class=\"aio-appearance-desc\">Keep the Game page minimal. Other pages retain their native content.</div><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Clean main menu</strong><small>Hide promotions and visual clutter on the Game page.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-clean-menu\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label></div><div class=\"aio-appearance-card\" data-clean-dependent=\"true\"><div class=\"aio-appearance-title\">Navigation</div><div class=\"aio-appearance-desc\">Use the top navigation to open other pages. Select Game to return to the clean menu.</div><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Show top navigation</strong><small>Profile, Shop, Game, Skins, Ranking and Quests when available.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-top-navigation\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Game logo</strong><small>Show the original logo on the Game page.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-show-logo\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label><label class=\"aio-row aio-appearance-row\"><span class=\"aio-appearance-copy\"><strong>Account and extras</strong><small>Show account details and extra shortcuts on the Game page.</small></span><span class=\"aio-toggle-wrap\"><input id=\"aio-show-extras\" type=\"checkbox\" role=\"switch\"><span class=\"aio-switch-state\" aria-hidden=\"true\"></span></span></label></div><p class=\"aio-appearance-note\">Changes are saved automatically. Turn off Clean main menu to restore the native layout.</p>";
@@ -7156,7 +7269,7 @@ function nxMobileInit(){
         const live=document.createElement('p');live.id='nx-gamepad-pressed';live.style.cssText='font-size:13px;font-weight:600;overflow-wrap:anywhere;';live.textContent='Pressed: none';
         const inputs={};
         const row=(parent,label,input)=>{const r=document.createElement('label');r.className='aio-row';r.append(document.createTextNode(label),input);parent.append(r);};
-        const toggle=(parent,k,label)=>{const e=document.createElement('input');e.type='checkbox';if(k==='buttonHud')e.dataset.nxHudButtonToggle='1';e.checked=!!nxPadConfig()[k];e.onchange=()=>{nxPadCancelLearn();nxPadSet(k,e.checked);};inputs[k]=e;row(parent,label,e);};
+        const toggle=(parent,k,label)=>{const e=document.createElement('input');e.type='checkbox';if(k==='buttonHud')e.dataset.nxHudButtonToggle='1';e.dataset.nxPadPref=k;e.checked=!!nxPadConfig()[k];e.onchange=()=>{nxPadCancelLearn();nxPadSet(k,e.checked);};inputs[k]=e;row(parent,label,e);};
         section.append(title,status);toggle(section,'enabled','Enable gamepad');toggle(section,'buttonHud','Show pressed buttons on screen');nxCompactHelp(title,info.textContent);section.append(live);
         const names=['primary','secondary','attack','heal','spike','trap','mill','auto','build','settings','menu','shop','hold1','hold2','up','down','left','right'];
         const map=document.createElement('div');map.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:6px;max-width:100%;';
@@ -7182,15 +7295,15 @@ function nxMobileInit(){
         section.append(reset);
         const advanced=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Advanced / controller diagnostics';summary.style.cssText='padding:12px 0;cursor:pointer;';advanced.append(summary);section.append(advanced);
         for(const [k,label] of [['custom','Enable non-standard controller mapping'],['moveY','Invert movement Y'],['aimY','Invert aim Y'],['localAimSync','Sync local avatar with right stick']])toggle(advanced,k,label);
-        const dead=document.createElement('input');dead.type='range';dead.min='.10';dead.max='.65';dead.step='.01';dead.value=nxPadConfig().dead;dead.onchange=()=>nxPadSet('dead',Number(dead.value));inputs.dead=dead;row(advanced,'Stick dead zone',dead);
+        const dead=document.createElement('input');dead.type='range';dead.dataset.nxPadPref='dead';dead.min='.10';dead.max='.65';dead.step='.01';dead.value=nxPadConfig().dead;dead.onchange=()=>nxPadSet('dead',Number(dead.value));inputs.dead=dead;row(advanced,'Stick dead zone',dead);
         const select=(k,label,min,max)=>{
-            const e=document.createElement('select');e.setAttribute('aria-label',label);
+            const e=document.createElement('select');e.dataset.nxPadPref=k;e.setAttribute('aria-label',label);
             for(let i=min;i<=max;i++){const o=document.createElement('option');o.value=i;o.textContent=String(i);e.append(o);}
             e.value=nxPadConfig()[k];e.onchange=()=>nxPadSet(k,Number(e.value));inputs[k]=e;row(advanced,label,e);
         };
         for(const [k,l] of [['mx','Move X axis'],['my','Move Y axis'],['ax','Aim X axis'],['ay','Aim Y axis']])select(k,l,0,15);
         select('slot','Build slot (3–12)',3,12);
-        const offset=document.createElement('select');offset.setAttribute('aria-label','Visual aim correction');
+        const offset=document.createElement('select');offset.dataset.nxPadPref='visualOffset';offset.setAttribute('aria-label','Visual aim correction');
         for(const n of [-180,-90,0,90,180]){const o=document.createElement('option');o.value=n;o.textContent=n+'°';offset.append(o);}
         offset.value=nxPadConfig().visualOffset;offset.onchange=()=>nxPadSet('visualOffset',Number(offset.value));inputs.visualOffset=offset;row(advanced,'Visual aim correction (only appearance)',offset);
         const raw=document.createElement('p');raw.id='nx-gamepad-raw';raw.style.cssText='font:12px/1.5 system-ui;overflow-wrap:anywhere;white-space:pre-wrap;';

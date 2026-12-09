@@ -114,6 +114,41 @@ async function skinCatalogRequest(req,env,storage){
     const nxHudSkidBool=['hud','perfHud','shadows','blur','arrows','itemCounter','markers','spinSpikes','bubbles','nightMode','snow','rainDrizzle','rainRain','rainDownpour','rainStorm','rainFoggy','rainSound'];
     const nxHudSkidColors=['arrowEnemy','arrowAlly','counterNormal','counterFull','markerMine','markerAlly','markerEnemy','bubbleColor','snowColor'];
     const nxHudSkidNumbers={arrowSize:[4,40],markerSize:[2,40],spinSpeed:[0,30],bubbleSize:[.4,2.5],bubbleSpeed:[0,3],nightDarkness:[0,90],rainVolume:[0,100]};
+
+    const nxGlobalBool=['rememberUpgrades','serverLock','liveServers','preferFrankfurt','autoBuyHats','autoPowerMill','pauseForPlayers','nexusPeerSuggested','nexusBackgroundSuggested'];
+    const nxGlobalEnums={preferredServerMode:['sandbox','classic','event'],preferredServerRegion:['EU','USA','AS','any'],hatSkinSource:['all','ai','players'],creatorHealMode:['adaptive','frequency']};
+    const nxGlobalKeys=['menuKey','settingsKey','millKey'];
+    const nxGlobalPadBool=['enabled','buttonHud','custom','localAimSync','moveY','aimY'];
+    const nxGlobalPadActions=['primary','secondary','heal','build','spike','trap','hold1','hold2','mill','attack','settings','menu','shop','auto','up','down','left','right'];
+    const nxGlobalSkinId=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9-]{0,47}$/.test(v)&&!/^u-[a-f0-9]{32}$/.test(v);
+    function nxGlobalClean(raw){
+        if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+        const out={};
+        for(const k of nxGlobalBool)if(typeof raw[k]==='boolean')out[k]=raw[k];
+        for(const [k,values] of Object.entries(nxGlobalEnums))if(values.includes(raw[k]))out[k]=raw[k];
+        for(const k of nxGlobalKeys)if(typeof raw[k]==='string'&&/^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|(?:Shift|Control|Alt|Meta)(?:Left|Right)|Escape|Space|Tab|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|BracketLeft|BracketRight|Backquote|Minus|Equal|Semicolon|Quote|Comma|Period|Slash|Backslash|CapsLock|Numpad[A-Za-z0-9]{1,12})$/.test(raw[k]))out[k]=raw[k];
+        if(Number.isInteger(raw.creatorFoodHoldMs)&&raw.creatorFoodHoldMs>=1&&raw.creatorFoodHoldMs<=200)out.creatorFoodHoldMs=raw.creatorFoodHoldMs;
+        if(nxGlobalSkinId(raw.winterHatSkin))out.winterHatSkin=raw.winterHatSkin;
+        if(raw.hatSkins&&typeof raw.hatSkins==='object'&&!Array.isArray(raw.hatSkins)){
+            out.hatSkins={};for(let id=1;id<=11;id++)if(nxGlobalSkinId(raw.hatSkins[id]))out.hatSkins[id]=raw.hatSkins[id];
+        }
+        if(Array.isArray(raw.hatSkinFavorites))out.hatSkinFavorites=[...new Set(raw.hatSkinFavorites.filter(x=>typeof x==='string'&&/^(?:[1-9]|10|11|14):[a-z0-9][a-z0-9-]{0,47}$/.test(x)&&!/:u-[a-f0-9]{32}$/.test(x)))].slice(0,512);
+        if(raw.collapsed&&typeof raw.collapsed==='object'&&!Array.isArray(raw.collapsed)){
+            out.collapsed={};for(const k of ['Automation','Game HUD','Hat skins','Custom keybinds','Gamepad','Skid','Graphics','Texture Packs','Keybinds','Audio','Sound','Controls','General','Gameplay','Interface','Language'])if(typeof raw.collapsed[k]==='boolean')out.collapsed[k]=raw.collapsed[k];
+        }
+        if(raw.nxGamepad&&typeof raw.nxGamepad==='object'&&!Array.isArray(raw.nxGamepad)){
+            const p=raw.nxGamepad,pad={mappingRevision:2};
+            for(const k of nxGlobalPadBool)if(typeof p[k]==='boolean')pad[k]=p[k];
+            for(const k of nxGlobalPadActions)if(Number.isInteger(p[k])&&p[k]>=-1&&p[k]<=63)pad[k]=p[k];
+            for(const k of ['mx','my','ax','ay'])if(Number.isInteger(p[k])&&p[k]>=0&&p[k]<=15)pad[k]=p[k];
+            if(typeof p.dead==='number'&&Number.isFinite(p.dead)&&p.dead>=.1&&p.dead<=.65)pad.dead=p.dead;
+            if([-180,-90,0,90,180].includes(p.visualOffset))pad.visualOffset=p.visualOffset;
+            if(Number.isInteger(p.slot)&&p.slot>=3&&p.slot<=12)pad.slot=p.slot;
+            out.nxGamepad=pad;
+        }
+        return out;
+    }
+
     function nxHudClean(value){
         if(!value||typeof value!=='object'||Array.isArray(value)||!value.skid||typeof value.skid!=='object'||Array.isArray(value.skid))return null;
         const out={};
@@ -124,7 +159,9 @@ async function skinCatalogRequest(req,env,storage){
         for(const [k,[min,max]] of Object.entries(nxHudSkidNumbers)){const n=value.skid[k];if(typeof n!=='number'||!Number.isFinite(n)||n<min||n>max)return null;skid[k]=n;}
         if(!['client','newyear','rainbow','caramel'].includes(value.skid.bubblePalette))return null;
         skid.bubblePalette=value.skid.bubblePalette;
-        out.skid=skid;return out;
+        out.skid=skid;
+        if(value.preferences!==undefined){const p=nxGlobalClean(value.preferences);if(!p)return null;out.preferences=p;}
+        return out;
     }
 
 const secretRoutes=new Set(['/secret/login','/secret/session','/secret/logout','/secret/module','/secret/skin-remove','/secret/hud-defaults']);
@@ -139,7 +176,7 @@ async function secretAuth(req,env,storage){
   const reply=(status,data={ok:false})=>secretResponse(origin,status,data);
   if(typeof env.NEXUS_SECRET_PASSWORD!=='string'||!env.NEXUS_SECRET_PASSWORD)return reply(503);
   const path=new URL(req.url).pathname,now=Date.now();
-  const limit=path==='/secret/hud-defaults'?4096:1024;
+  const limit=path==='/secret/hud-defaults'?40000:1024;
   if(Number(req.headers.get('Content-Length')||0)>limit)return reply(413);
   let body;try{const raw=await req.text();if(raw.length>limit)return reply(413);body=JSON.parse(raw);}catch{return reply(400);}
   const hud=path==='/secret/hud-defaults'?nxHudClean(body?.defaults):null;
@@ -216,7 +253,7 @@ export class Room extends DurableObject {
   async fetch(req){
     if(new URL(req.url).pathname==='/hud-defaults'){
       const origin=req.headers.get('Origin');if(!allowedOrigin(origin)||req.method!=='GET')return new Response('Forbidden',{status:403});
-      return skinReply(origin,200,{defaults:nxHudClean(await this.ctx.storage.get('hud:defaults:v1'))});
+      return skinReply(origin,200,{schema:2,defaults:nxHudClean(await this.ctx.storage.get('hud:defaults:v1'))});
     }
     if(skinRoute(new URL(req.url).pathname))return skinCatalogRequest(req,this.env,this.ctx.storage);
     if(secretRoutes.has(new URL(req.url).pathname))return secretAuth(req,this.env,this.ctx.storage);
