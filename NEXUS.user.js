@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.109
+// @version      3.9.110
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,6 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
+    const NX_VERSION='3.9.110';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -63,21 +64,44 @@
     // locally initiated server handover. Preserve all native close handlers.
     const switchSockets=new WeakSet(),switchClose=new WeakMap(),switchNotices=new WeakSet();
     let switchIntentUntil=-Infinity;
-    const switchStats={cleanSwitchNotices:0,lastClose:null};
+    const switchStats={cleanSwitchNotices:0,lastClose:null,events:[],stalePackets:0,duplicateSpawn:0,notices:0};
+    const nxGameLinks=new Set(),nxGameLinkInfo=new WeakMap();
+    let nxLastLinkChange=-Infinity,nxLastSwitchRequest=-Infinity,nxLinkSerial=0,nxActiveSerial=0;
+    function nxConnectionEvent(type,detail={}){
+        switchStats.events.push({type,at:Date.now(),...detail});
+        if(switchStats.events.length>24)switchStats.events.shift();
+    }
+    function nxConnectionBusy(now=performance.now()){
+        for(const socket of nxGameLinks)if(socket.readyState===0||socket.readyState===2)return true;
+        return now-nxLastLinkChange<1500||now-nxLastSwitchRequest<2200;
+    }
+    function nxCanReceive(socket,serial,activeSerial){
+        return socket.readyState===1&&(!serial||serial>=activeSerial);
+    }
+    function nxExpectedClose(mark,event,now){
+        return !!mark&&now>=mark.at&&now-mark.at<=10000&&event.wasClean===true&&event.code===1000&&!event.reason;
+    }
     function isGameSocket(socket){
         try{const u=new URL(socket.url);return u.protocol==='wss:'&&(u.hostname==='sploop.io'||u.hostname.endsWith('.sploop.io'));}catch{return false;}
     }
-    function noteServerSwitch(){switchIntentUntil=performance.now()+2000;}
+    function noteServerSwitch(){const now=performance.now();switchIntentUntil=now+2000;nxLastSwitchRequest=now;nxConnectionEvent('local-switch');}
     function trackSwitchSocket(socket){
         if(!isGameSocket(socket)||switchSockets.has(socket))return;
         switchSockets.add(socket);
+        nxGameLinks.add(socket);
+        const info={serial:++nxLinkSerial,created:performance.now(),spawn:null};
+        nxGameLinkInfo.set(socket,info);nxLastLinkChange=performance.now();
+        nxConnectionEvent('socket-created',{serial:info.serial});
+        socket.addEventListener('open',()=>{nxLastLinkChange=performance.now();nxConnectionEvent('socket-open',{serial:info.serial});});
         socket.addEventListener('close',event=>{
             const marked=switchClose.get(socket);switchClose.delete(socket);
-            const expected=!!marked&&performance.now()-marked.at<=10000&&event.wasClean===true&&event.code===1000&&!event.reason;
-            switchStats.lastClose={code:event.code,clean:event.wasClean===true,intentional:expected};
+            const expected=nxExpectedClose(marked,event,performance.now());
+            nxGameLinks.delete(socket);nxLastLinkChange=performance.now();
+            switchStats.lastClose={code:event.code,clean:event.wasClean===true,intentional:expected,hasReason:!!event.reason,serial:info.serial,online:navigator.onLine,wasPlaying:socket===ws&&alive,buffered:socket.bufferedAmount};
+            nxConnectionEvent('socket-close',switchStats.lastClose);
             if(expected)switchNotices.add(event);
         });
-        socket.addEventListener('error',()=>switchClose.delete(socket));
+        socket.addEventListener('error',()=>{switchClose.delete(socket);nxConnectionEvent('socket-error',{serial:info.serial,online:navigator.onLine});});
     }
     WebSocket.prototype.close=function(...args){
         if(switchSockets.has(this)&&performance.now()<=switchIntentUntil&&this.readyState===1&&(args[0]===undefined||args[0]===1000)&&!args[1]){
@@ -97,6 +121,7 @@
             console.info('[NEXUS] Expected normal server-switch close; generic notice acknowledged.');
             return;
         }
+        if(isGenericDisconnectNotice(message)){switchStats.notices++;nxConnectionEvent('native-disconnect-notice',{online:navigator.onLine,event:event?.type||null});}
         return originalAlert.apply(window,arguments);
     };
     const bound = new WeakSet();
@@ -487,12 +512,18 @@
         if (bound.has(socket)) return;
         bound.add(socket);
         trackSwitchSocket(socket);
-        socket.addEventListener('message', e => {
-            if (typeof e.data === 'string') {
-                let m; try { m = JSON.parse(e.data); } catch { return; }
+        const info=nxGameLinkInfo.get(socket);
+        let pending=Promise.resolve(),queued=0;
+        function receive(data){
+            if(!nxCanReceive(socket,info?.serial,nxActiveSerial)){switchStats.stalePackets++;return;}
+            if (typeof data === 'string') {
+                let m; try { m = JSON.parse(data); } catch { return; }
                 if (!Array.isArray(m)) return;
                 rememberPeerPlayerNames(socket,m);
                 if (m[0] === 35 && Array.isArray(m[4])) {
+                    const spawn=Number(m[1]);
+                    if(socket===ws&&alive&&myId===spawn){switchStats.duplicateSpawn++;return;}
+                    if(info)nxActiveSerial=Math.max(nxActiveSerial,info.serial);
                     ws = socket; resetLife(); alive = true; preferredDone=true; myId = Number(m[1]);ownSpawnNickname=String(get('nickname')?.value||'').trim();creatorMode=currentMode();
                     serverPlayPendingUntil=0;if(serverListPanel)serverListPanel.hidden=true;
                     upgradeMode=currentMode();startHatSession(socket,upgradeMode);
@@ -509,10 +540,20 @@
                 }
                 return;
             }
-            const receiveBytes=p=>{if(!p)return;if(p[0]===5)observeHatStore(socket,p);if(socket===ws)handleBinary(p);};
-            if (e.data instanceof Blob) {
-                e.data.arrayBuffer().then(b=>receiveBytes(new Uint8Array(b))).catch(()=>{});
-            } else receiveBytes(bytes(e.data));
+            const p=bytes(data);if(!p)return;
+            if(p[0]===5)observeHatStore(socket,p);if(socket===ws)handleBinary(p);
+        }
+        // Blob conversion is asynchronous; preserve per-socket message order
+        // without delaying ordinary ArrayBuffer packets. Old sockets cannot
+        // resurrect a previous life after a newer game socket has spawned.
+        socket.addEventListener('message',e=>{
+            const data=e.data;
+            if(!(data instanceof Blob)&&!queued){receive(data);return;}
+            queued++;
+            pending=pending.then(async()=>{
+                if(!nxCanReceive(socket,info?.serial,nxActiveSerial)){switchStats.stalePackets++;return;}
+                receive(data instanceof Blob?await data.arrayBuffer():data);
+            }).catch(()=>nxConnectionEvent('packet-read-error')).finally(()=>{queued--;});
         });
         socket.addEventListener('close', () => { hatSessions.delete(socket); if (socket === ws) { resetLife(); ws = null; opened = false;serverPlayPendingUntil=0;syncUI(); } });
     }
@@ -983,7 +1024,7 @@
     let preferredStarted=0;
     function preferredSafe(){
         const select=get('server-select');
-        return cfg.preferFrankfurt&&!preferredDone&&!preferredManual&&!alive&&!opened&&!document.hidden&&
+        return cfg.preferFrankfurt&&!preferredDone&&!preferredManual&&!alive&&!opened&&!document.hidden&&!nxConnectionBusy()&&
             visible(get('homepage'))&&visible(select)&&!visible(get('pop-ui'))&&
             !!select?.selectedOptions?.[0]?.textContent?.trim();
     }
@@ -1011,7 +1052,7 @@
             return;
         }
         // Allow the native mode change to finish repopulating its options.
-        if(preferredModeAt&&now-preferredModeAt<600)return;
+        if(preferredModeAt&&now-preferredModeAt<2200)return;
         const options=[...select.options];
         const fresh=liveUpdated>0&&!liveFailure&&now-liveUpdated<15000;
         let target=fresh?choosePreferredServer(options,liveCounts,select.value,wanted,cfg.preferredServerRegion):null;
@@ -1102,9 +1143,9 @@
     }
     function nxServerSelect(value){
         const native=get('server-select');
-        if(!nxServerCanSelect(native,value,cfg.serverLock,serverListVisible()))return false;
+        if(nxConnectionBusy()||!nxServerCanSelect(native,value,cfg.serverLock,serverListVisible()))return false;
         preferredManual=true;noteServerSwitch();
-        native.value=value;native.dispatchEvent(new Event('input',{bubbles:true}));native.dispatchEvent(new Event('change',{bubbles:true}));
+        native.value=value;native.dispatchEvent(new Event('change',{bubbles:true}));
         if(nxMobileIsTouch())nxServerExpanded=false;
         renderServerList();return true;
     }
@@ -3976,7 +4017,7 @@
         const dom=['leaderboard','leaderboard-container','leaderboard-wrapper','inventory','inventory-container','age-bar','xp-bar','minimap','minimap-wrapper','resources','resources-container','resource-container','game-canvas','top-wrap-right','tooltip','item-tooltip','upgrade-tooltip','pop-pack-builder'].map(id=>{
             const el=get(id);return el?{id,tag:el.tagName,visible:visible(el)}:null;
         }).filter(Boolean);
-        return JSON.stringify({version:'3.9.78',serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
+        return JSON.stringify({version:NX_VERSION,serverSwitch:{...switchStats},theme:cfg.gameTheme,hatSkin:cfg.winterHatSkin,hatSkinDraws,hatSkinUnmatched,gameVisible:hudPlaying,canvases:[...hudStats.canvases],drawCalls:hudStats.calls,restyledPanels:hudStats.rectangles,restyledImages:hudStats.images,restyledText:hudStats.text,spritePanels:hudStats.spritePanels,resourcePanels:hudStats.resourcePanels,cachedPanels:hudStats.cachedPanels,textSprites:hudStats.textSprites,nativeTooltipPaints:hudStats.nativeTooltipPaints||0,unmatchedStyles:[...hudStats.unmatched],path2D:hudStats.path2D,contextTypes:[...hudStats.contexts],zones:hudStats.zones,uiAssets:[...hudStats.assets],styles:[...hudStats.styles],dom},null,2);
     }
 
 
@@ -6276,6 +6317,85 @@
         card.append(title,note,button,status);return card;
     }
 
+
+    const nxNoticeVersion=v=>typeof v==='string'&&/^(?:0|[1-9]\d{0,3})(?:\.(?:0|[1-9]\d{0,3})){2,3}$/.test(v);
+    function nxVersionCompare(a,b){
+        if(!nxNoticeVersion(a)||!nxNoticeVersion(b))return 0;
+        const x=a.split('.').map(Number),y=b.split('.').map(Number);
+        for(let i=0;i<Math.max(x.length,y.length);i++){const d=(x[i]||0)-(y[i]||0);if(d)return Math.sign(d);}return 0;
+    }
+
+    const nxUpdateRaw='https://github.com/kurofunways-cpu/NEXUS/raw/refs/heads/main/NEXUS.user.js';
+    let nxNoticeBusy=false,nxNoticeNext=0,nxNoticePending=null;
+    function nxNoticeLink(version){return nxUpdateRaw+'?v='+encodeURIComponent(version);}
+    function nxNoticeShouldShow(version,current,dismissed){
+        return nxNoticeVersion(version)&&nxVersionCompare(version,current)>0&&(!nxNoticeVersion(dismissed)||nxVersionCompare(version,dismissed)>0);
+    }
+    async function nxNoticeFetch(url,timeout=6000){
+        const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
+        try{
+            const r=await fetch(url,{credentials:'omit',cache:'no-store',signal:controller.signal});
+            if(!r.ok)throw Error('Request failed ('+r.status+')');
+            return await r.text();
+        }finally{clearTimeout(timer);}
+    }
+    function nxNoticeRender(){
+        if(!document.body||document.hidden||alive||!visible(get('homepage'))||document.querySelector('dialog[open]'))return;
+        if(!nxNoticePending||!nxNoticeShouldShow(nxNoticePending,NX_VERSION,cfg.dismissedUpdateVersion))return;
+        if(get('nx-update-notice'))return;
+        const version=nxNoticePending,box=document.createElement('aside');box.id='nx-update-notice';box.setAttribute('role','status');
+        box.style.cssText='position:fixed;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:2147483640;width:min(420px,calc(100vw - 28px));box-sizing:border-box;padding:14px;background:#1f303d;color:#eef4f7;border:1px solid #658091;border-radius:12px;box-shadow:0 6px 24px #0005;font:14px/1.5 system-ui,sans-serif;text-align:left';
+        const title=document.createElement('strong');title.textContent='NEXUS update available';
+        const text=document.createElement('p');text.textContent='Version '+version+' is ready. Update before your next match.';
+        const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
+        const link=document.createElement('a');link.textContent='Update NEXUS';link.href=nxNoticeLink(version);link.target='_blank';link.rel='noopener noreferrer';
+        const later=document.createElement('button');later.type='button';later.textContent='Later';
+        for(const el of [link,later])el.style.cssText='display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 12px;border:1px solid #658091;border-radius:7px;background:#2c4354;color:#eef4f7;font:600 14px system-ui;text-decoration:none;cursor:pointer';
+        later.onclick=()=>{cfg.dismissedUpdateVersion=version;save();box.remove();};
+        for(const type of ['pointerdown','pointerup','mousedown','mouseup','click'])box.addEventListener(type,e=>e.stopPropagation());
+        actions.append(link,later);box.append(title,text,actions);document.body.append(box);
+    }
+    async function nxNoticePoll(){
+        if(document.hidden)return;
+        const box=get('nx-update-notice');if(box&&(alive||!visible(get('homepage'))))box.remove();
+        nxNoticeRender();
+        if(nxNoticeBusy||Date.now()<nxNoticeNext)return;
+        nxNoticeBusy=true;nxNoticeNext=Date.now()+120000+Math.floor(Math.random()*15000);
+        try{
+            const data=JSON.parse(await nxNoticeFetch(new URL('../update-notice',SECRET_ENDPOINT)));
+            nxNoticePending=nxNoticeVersion(data.version)?data.version:null;
+            const old=get('nx-update-notice');
+            if(old)old.remove();
+            nxNoticeRender();
+        }catch{/* Old Worker or offline: notifications are optional. */}
+        finally{nxNoticeBusy=false;}
+    }
+    function nxNoticeCard(){
+        const card=document.createElement('div');card.className='aio-appearance-card';
+        const title=document.createElement('div');title.className='aio-appearance-title';title.textContent='Update notification';
+        const note=document.createElement('p');note.textContent='Notify users running an older NEXUS version. The notice appears in their main menu.';
+        const button=document.createElement('button');button.type='button';button.className='aio-bind';button.textContent='Send update notification';
+        const status=document.createElement('p');status.setAttribute('role','status');
+        button.onclick=async()=>{
+            if(!secretAuthorized||!secretToken())return;
+            button.disabled=true;setText(status,'Checking published version…');
+            try{
+                const raw=await nxNoticeFetch('https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/main/NEXUS.meta.js?t='+Date.now());
+                const version=raw.match(/^\/\/\s*@version\s+(\S+)\s*$/m)?.[1];
+                if(!nxNoticeVersion(version)||nxVersionCompare(version,NX_VERSION)<0)throw Error('Could not verify published version.');
+                if(!window.confirm('Notify users to update to NEXUS '+version+'?')){setText(status,'Cancelled.');return;}
+                if(!secretAuthorized||!secretToken())return;
+                const r=await secretRequest('update-notice',{token:secretToken(),version});
+                if(!r.ok){if(r.status===401){secretStore('');secretSetAuthorized(false);}throw Error('Notification failed ('+(r.status||'unknown')+')');}
+                const saved=JSON.parse(await nxNoticeFetch(new URL('../update-notice',SECRET_ENDPOINT)));
+                if(saved.version!==version)throw Error('Could not verify notification.');
+                setText(status,'Update '+version+' notification published.');
+            }catch(e){setText(status,String(e?.message||e));}
+            finally{button.disabled=false;}
+        };
+        card.append(title,note,button,status);return card;
+    }
+
     function setupSlate(panel, content) {
         panel.classList.add('aio-slate-panel');
         content.classList.add('aio-slate-content');
@@ -6310,7 +6430,7 @@
                     const b=document.createElement('button');b.type='button';b.textContent='Lock Secret';b.className='aio-bind';b.addEventListener('click',secretLogout);
                     const status=document.createElement('p');status.id='nx-creator-module-status';status.textContent=secretModuleStatus;
                     const retry=document.createElement('button');retry.type='button';retry.className='aio-bind';retry.textContent='Update Auto Heal';retry.addEventListener('click',()=>void secretLoadModule(true));
-                    secret.append(p,b,status,retry,createSecretMillCard(),nxHudCard(true));root.append(secret);
+                    secret.append(p,b,status,retry,createSecretMillCard(),nxHudCard(true),nxNoticeCard());root.append(secret);
                     secretMountModule(secret);syncUI();
                 }
             }else if(secret)secret.remove();
@@ -7521,6 +7641,9 @@ function nxMobileInit(){
     installLocalSpinRenderer();
     nxSkidInit();
     void nxHudInitial();
+    setInterval(nxNoticePoll,5000);
+    window.addEventListener('focus',nxNoticePoll);
+    window.addEventListener('load',nxNoticePoll,{once:true});
     // Refresh only the visual overlay between packets; placement remains tick-driven.
     setInterval(()=>{upgradeRespawnTick();upgradeReplay();if(millJob&&!canMill())cancelMill(!manualSelection);if(!document.hidden){updateHudVisibility();upgradeHudTick();renderPlayerArrow();setupHomeTheme();syncServerLock();}},100);
     setInterval(()=>{if(!document.hidden){applyPreferredServer();renderServerList();refreshServerDirectory();setupHatShop();}},500);

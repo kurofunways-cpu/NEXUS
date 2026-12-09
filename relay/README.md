@@ -39,3 +39,8 @@ Deploy the updated Worker with `npx wrangler deploy` using the existing bindings
 ### Expanded global settings (v3.9.109)
 
 Redeploy the Worker (`npx wrangler deploy`) before publishing. The same authenticated endpoint now accepts a validated `preferences` object and returns schema 2 from GET. Includes Game HUD, Skid, public automations, server preferences, keyboard/controller mappings, built-in hat selections/favorites, collapsed sections and creator feature preferences (access remains separately gated). Public defaults do not contain passwords, tokens, private module data, native account settings, community uploads, personal upgrade history, or any user's consent. Peers/background settings are recommendations only; actual position-sharing switches require individual user action. Existing local choices are preserved on startup; users may explicitly apply defaults from Game HUD. Earlier visual-only presets remain compatible.
+
+
+### Update notices (v3.9.110)
+
+Redeploy the existing Worker with `npx wrangler deploy`. Secret → Send update notification reads the published metadata, then posts its version to `/secret/update-notice` using the creator token. The same authenticated storage transaction persists only a version number, never arbitrary links or messages. Clients v3.9.110+ check `/update-notice` approximately every two minutes while visible; an older installed version receives a nonmodal main-menu notice, even if peers are disabled. The update link is fixed to this repository with `?v=VERSION`. Clients installed before v3.9.110 cannot receive these notices until manually updated. The existing global settings and creator module are unchanged.

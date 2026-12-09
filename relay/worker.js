@@ -164,7 +164,15 @@ async function skinCatalogRequest(req,env,storage){
         return out;
     }
 
-const secretRoutes=new Set(['/secret/login','/secret/session','/secret/logout','/secret/module','/secret/skin-remove','/secret/hud-defaults']);
+
+    const nxNoticeVersion=v=>typeof v==='string'&&/^(?:0|[1-9]\d{0,3})(?:\.(?:0|[1-9]\d{0,3})){2,3}$/.test(v);
+    function nxVersionCompare(a,b){
+        if(!nxNoticeVersion(a)||!nxNoticeVersion(b))return 0;
+        const x=a.split('.').map(Number),y=b.split('.').map(Number);
+        for(let i=0;i<Math.max(x.length,y.length);i++){const d=(x[i]||0)-(y[i]||0);if(d)return Math.sign(d);}return 0;
+    }
+
+const secretRoutes=new Set(['/secret/login','/secret/session','/secret/logout','/secret/module','/secret/skin-remove','/secret/hud-defaults','/secret/update-notice']);
 const secretHeaders=origin=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Cache-Control':'no-store','Vary':'Origin','Content-Type':'application/json'});
 const secretResponse=(origin,status,data)=>new Response(JSON.stringify(data),{status,headers:secretHeaders(origin)});
 const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
@@ -181,6 +189,7 @@ async function secretAuth(req,env,storage){
   let body;try{const raw=await req.text();if(raw.length>limit)return reply(413);body=JSON.parse(raw);}catch{return reply(400);}
   const hud=path==='/secret/hud-defaults'?nxHudClean(body?.defaults):null;
   if(path==='/secret/hud-defaults'&&!hud)return reply(400);
+  if(path==='/secret/update-notice'&&!nxNoticeVersion(body?.version))return reply(400);
   const version=await digest(env.NEXUS_SECRET_PASSWORD);
   if(path==='/secret/login'){
     if(typeof body?.password!=='string'||body.password.length>128)return reply(400);
@@ -203,6 +212,10 @@ async function secretAuth(req,env,storage){
     if(!session||session.expires<=now||!equal(session.version,version)||!equal(session.hash,hash))return false;
     if(path==='/secret/logout')await tx.delete('secretSession');
     if(path==='/secret/hud-defaults')await tx.put('hud:defaults:v1',hud);
+    if(path==='/secret/update-notice'){
+      const old=await tx.get('update:notice:v1');
+      if(!nxNoticeVersion(old?.version)||nxVersionCompare(body.version,old.version)>=0)await tx.put('update:notice:v1',{version:body.version});
+    }
     return true;
   });
   if(!valid)return reply(401);
@@ -229,7 +242,7 @@ async function secretAuth(req,env,storage){
 export default {
   async fetch(req,env){
     const path=new URL(req.url).pathname;
-    if(path==='/hud-defaults'){
+    if(path==='/hud-defaults'||path==='/update-notice'){
       const origin=req.headers.get('Origin');if(!allowedOrigin(origin))return new Response('Forbidden',{status:403});
       if(req.method==='OPTIONS')return new Response(null,{status:204,headers:skinHeaders(origin)});
       if(req.method!=='GET')return skinReply(origin,405,{ok:false});
@@ -251,6 +264,11 @@ export default {
 };
 export class Room extends DurableObject {
   async fetch(req){
+    if(new URL(req.url).pathname==='/update-notice'){
+      const origin=req.headers.get('Origin');if(!allowedOrigin(origin)||req.method!=='GET')return new Response('Forbidden',{status:403});
+      const notice=await this.ctx.storage.get('update:notice:v1');
+      return skinReply(origin,200,{version:nxNoticeVersion(notice?.version)?notice.version:null});
+    }
     if(new URL(req.url).pathname==='/hud-defaults'){
       const origin=req.headers.get('Origin');if(!allowedOrigin(origin)||req.method!=='GET')return new Response('Forbidden',{status:403});
       return skinReply(origin,200,{schema:2,defaults:nxHudClean(await this.ctx.storage.get('hud:defaults:v1'))});
