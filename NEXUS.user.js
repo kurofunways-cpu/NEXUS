@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.119
+// @version      3.9.120
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,14 +12,14 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.119';
+    const NX_VERSION='3.9.120';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, katanaJackpoint:false, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...JSON.parse(JSON.stringify(stored)), collapsed: {...(stored.collapsed||{})},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -496,6 +496,7 @@
     }
     function resetLife() {
         nxAiBodyPending.clear();
+        nxSoundReset();
         nxSkidReset();
         secretModuleQuietSince=null;
         upgradeReset();
@@ -562,12 +563,13 @@
     // Protocol reference: Murka, Sploop.io Socket API (MIT), GreasyFork 550560.
     function scanPlayers(p, self) {
         if (p[0] !== 20 || (p.length - 1) % 19 !== 0 || !Number.isInteger(self)) return null;
-        const others = new Map();
+        const others = new Map(),soundTargets=cfg.katanaJackpoint===true?new Map():null;
         let own = null;
         for (let i = 1; i + 18 < p.length; i += 19) {
             if (p[i] !== 0) continue;
             const id = p[i+2] | (p[i+3] << 8);
             const pos = { globalId:p[i+1], x: p[i+4] | (p[i+5] << 8), y: p[i+6] | (p[i+7] << 8), item: p[i+10], hat: p[i+11], angle: p[i+9], health: p[i+13]*100/255, clown:!!(p[i+8]&128) };
+            if(soundTargets&&id!==self&&(!(p[i+8]&2)||p[i+13]===0))soundTargets.set(id,{...pos,id,clan:p[i+12]});
             if (p[i+8] & 2 || p[i+13] === 0) {
                 if (id === self) own = null;
                 else others.delete(id);
@@ -583,7 +585,69 @@
             directions.push({ id, globalId:pos.globalId, x:pos.x, y:pos.y, angle: Math.atan2(dy,dx), distance: Math.hypot(dx,dy), item:pos.item,hat:pos.hat });
         }
         directions.sort((a,b)=>a.distance-b.distance || a.id-b.id);
-        return { count: others.size, directions, globalId:own.globalId, item: own.item, hat:own.hat, angle: own.angle, x:own.x, y:own.y, health:own.health,clown:own.clown };
+        return { count: others.size, directions, globalId:own.globalId, item: own.item, hat:own.hat, angle: own.angle, x:own.x, y:own.y, health:own.health,clown:own.clown,soundTargets };
+    }
+
+    // Optional feedback only: never send game packets or modify attack state.
+    // The snapshots do not identify the attacker; attribute a health decrease
+    // conservatively to our own nearby, aimed Katana swing.
+    const nxSoundKatanaIds=new Set([17,36,37,40]);
+    const nxSoundState={previous:null,lastAttack:-Infinity,lastPlayed:-Infinity};
+    function nxSoundReset(){
+        nxSoundState.previous=null;nxSoundState.lastAttack=-Infinity;nxSoundState.lastPlayed=-Infinity;
+    }
+    function nxSoundAngleDistance(a,b){return Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)));}
+    function nxSoundSnapshot(state,scan,now,active,angle){
+        if(!scan||!(scan.soundTargets instanceof Map)||!Number.isFinite(now)){
+            state.previous=null;state.lastAttack=-Infinity;return false;
+        }
+        const armed=nxSoundKatanaIds.has(scan.item);
+        if(armed&&active)state.lastAttack=now;
+        const previous=state.previous;
+        state.previous={at:now,armed,x:scan.x,y:scan.y,angle,targets:scan.soundTargets};
+        if(!armed||!previous||!previous.armed||now<previous.at||now-previous.at>350||
+            now<state.lastAttack||now-state.lastAttack>210||now-state.lastPlayed<240)return false;
+        if(!Number.isFinite(angle)||!Number.isFinite(previous.angle))return false;
+        for(const [id,p] of scan.soundTargets){
+            const old=previous.targets.get(id);
+            if(!old||old.globalId!==p.globalId||!Number.isFinite(old.health)||!Number.isFinite(p.health))continue;
+            // Keep the explicit zero-HP record for lethal hits. A disappearing
+            // entity without such a record is never counted as a hit.
+            const loss=old.health-p.health;
+            if(loss<Math.min(12,old.health)||loss<=.5)continue;
+            const dx=p.x-scan.x,dy=p.y-scan.y,ox=old.x-previous.x,oy=old.y-previous.y;
+            const close=Math.hypot(dx,dy)<=175&&nxSoundAngleDistance(Math.atan2(dy,dx),angle)<=Math.PI*.39;
+            const wasClose=Math.hypot(ox,oy)<=175&&nxSoundAngleDistance(Math.atan2(oy,ox),previous.angle)<=Math.PI*.39;
+            if(!close&&!wasClose)continue;
+            state.lastPlayed=now;return true;
+        }
+        return false;
+    }
+    function nxSoundPlayJackpoint(){
+        try{
+            const synth=window.speechSynthesis,Utterance=window.SpeechSynthesisUtterance;
+            if(!synth||!Utterance||synth.speaking||synth.pending||synth.paused)return false;
+            const utterance=new Utterance('Jackpoint!');
+            utterance.lang='en-US';utterance.rate=1.5;utterance.pitch=1.05;utterance.volume=.8;
+            const voices=synth.getVoices?.()||[];
+            const voice=voices.find(v=>v.localService&&/^en-US$/i.test(v.lang))||voices.find(v=>v.localService&&/^en\b/i.test(v.lang));
+            if(voice)utterance.voice=voice;
+            synth.speak(utterance);return true;
+        }catch{return false;}
+    }
+    function nxSoundObserve(scan,now){
+        if(cfg.katanaJackpoint!==true||!alive||!scan||document.hidden){nxSoundReset();return;}
+        const angle=Array.isArray(aim)&&aim.length===2?((aim[0]|aim[1]<<8)*2*Math.PI/65535-Math.PI):scan.angle*2*Math.PI/255-Math.PI;
+        if(nxSoundSnapshot(nxSoundState,scan,now,attacking||autoAttacking,angle))nxSoundPlayJackpoint();
+    }
+    function nxSoundsPanel(){
+        const section=document.createElement('section');
+        section.innerHTML='<div class="aio-appearance-card"><div class="aio-appearance-title">Combat sounds</div><label class="aio-row">Jackpoint (Katana hit) <input id="nx-sound-jackpoint" type="checkbox"></label><p style="font:11px/1.45 system-ui;color:#aab8bf;margin:5px 3px 8px">Play a spoken effect for an estimated hit on another player with any Katana tier. Only you hear it.</p><div class="aio-row"><span>Sound preview</span><button type="button" class="aio-bind" id="nx-sound-preview">Play</button></div><div id="nx-sound-status" style="font:11px system-ui;color:#92b5c7;margin:4px 3px"></div></div>';
+        const input=section.querySelector('#nx-sound-jackpoint'),status=section.querySelector('#nx-sound-status');
+        input.checked=cfg.katanaJackpoint===true;
+        input.addEventListener('change',()=>{cfg.katanaJackpoint=input.checked;nxSoundReset();save();});
+        section.querySelector('#nx-sound-preview').addEventListener('click',()=>{status.textContent=nxSoundPlayJackpoint()?'Playing…':'Voice unavailable or busy. Try again.';});
+        collapseGroup(section,'Sounds');return section;
     }
 
     // Match relay peers to visible native players one-to-one. The game ID is
@@ -789,6 +853,7 @@
             ({hadPlayers,clearSince}=clearState(nearby,now,{hadPlayers,clearSince}));
             if(scan)ownNameplateState={hat:scan.hat,globalId:scan.globalId};
             lastPlayerTick=now; ownPosition=scan&&validPeerPosition(scan.x,scan.y)?{x:scan.x,y:scan.y,hat:scan.hat,globalId:scan.globalId}:null; heldItem=scan?.item ?? null; serverAim=scan ? [scan.angle,scan.angle] : null; snapshot++;
+            nxSoundObserve(scan,now);
             if(scan&&secretAuthorized)creatorTimingPacket(now,document.hidden);else creatorTimingLast=null;
             updateMillTravel(now);observeManual(now);settleMill(now);
             creatorClown=!!scan?.clown;
@@ -849,7 +914,7 @@
             }
             if ((p[0] === 0 || p[0] === 2) && p.length === 2){noteSelection(p[0],p[1]);holdOneManualSelection(p[0],p[1]);}
             if (p[0] === 13 && p.length === 3) aim = [p[1],p[2]];
-            if (p[0] === 19 || p[0] === 9) {nativeAttackKind=p[0];attacking = true;if(batchPending)batchPending.manual=true;holdOneManualAttack(true);}
+            if (p[0] === 19 || p[0] === 9) {if(cfg.katanaJackpoint===true&&nxSoundKatanaIds.has(heldItem))nxSoundState.lastAttack=performance.now();nativeAttackKind=p[0];attacking = true;if(batchPending)batchPending.manual=true;holdOneManualAttack(true);}
             if (p[0] === 18 || p[0] === 8){attacking = false;holdOneManualAttack(false);}
             if (p[0] === 23) {autoAttacking = p.length>1 ? !!p[1] : !autoAttacking;if(batchPending)batchPending.manual=true;}
             if (p[0] === 6 && p.length === 2) {
@@ -6370,7 +6435,7 @@
             top.after(nav);
         }
         const groups=[...content.children].filter(el=>el!==top && el!==nav && el.id!=='aio-options');
-        const tabs=new Map([['automation','Automation'],['appearance','Game HUD'],['hats','Hat skins'],['binds','Keybinds'],['gamepad','Gamepad'],['skid','Skid']]);
+        const tabs=new Map([['automation','Automation'],['appearance','Game HUD'],['hats','Hat skins'],['binds','Keybinds'],['gamepad','Gamepad'],['sounds','Sounds'],['skid','Skid']]);
         for (const group of groups) {
             const name=group.dataset.aioGroup;
             group.dataset.slateTab=name?'native:'+name:'native:other';
@@ -6405,8 +6470,8 @@
         }
         for (const group of groups) group.classList.toggle('aio-slate-hidden',group.dataset.slateTab!==cfg.slateTab);
         if (root) {
-            root.classList.toggle('aio-slate-hidden',!['automation','appearance','hats','binds','gamepad','skid','secret'].includes(cfg.slateTab));
-            const groupName={automation:'Automation',appearance:'Game HUD',hats:'Hat skins',binds:'Custom keybinds',gamepad:'Gamepad',skid:'Skid',secret:'Secret'}[cfg.slateTab];
+            root.classList.toggle('aio-slate-hidden',!['automation','appearance','hats','binds','gamepad','sounds','skid','secret'].includes(cfg.slateTab));
+            const groupName={automation:'Automation',appearance:'Game HUD',hats:'Hat skins',binds:'Custom keybinds',gamepad:'Gamepad',sounds:'Sounds',skid:'Skid',secret:'Secret'}[cfg.slateTab];
             for (const group of root.children) group.classList.toggle('aio-slate-hidden',group.dataset.aioGroup!==groupName);
         }
         for (const b of nav.children) {
@@ -6535,7 +6600,7 @@
                 const btn=document.createElement('button');btn.type='button';btn.className='aio-bind';btn.dataset.aioBind=field;
                 btn.addEventListener('click',()=>{capture=field;stop();syncUI();});row.append(btn);binds.append(row);
             }
-            collapseGroup(binds,'Custom keybinds'); root.append(nxPadPanel(),nxSkidPanel()); content.append(root); nxCompactSettings(root);syncUI();
+            collapseGroup(binds,'Custom keybinds'); root.append(nxPadPanel(),nxSoundsPanel(),nxSkidPanel()); content.append(root); nxCompactSettings(root);syncUI();
         }
         setupSlate(panel,content); restoreNative();
     }
