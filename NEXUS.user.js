@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.107
+// @version      3.9.108
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -2288,7 +2288,53 @@
         }
         return original.map(skin=>skin.id==='spike-rhino-beetle'&&collection==='spike'?{...skin,label:'Happy Face',authorSource:'players',src:'data:image/png;base64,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'}:replacement.has(skin.id)?{...skin,src:replacement.get(skin.id)}:skin);
     }
-    const nxHatCatalog=new Map([[1,nxRefreshHatArtwork('bush',nxBushArtwork())],[4,nxCrystalArtwork()],[5,nxRefreshHatArtwork('spike',nxSpikeArtwork())],[14,[]]]);
+
+    // Every NEXUS-authored skin gets the same two small, rounded hands as
+    // the Happy Face reference. Keep original artwork, dimensions and IDs.
+    // The catalog uses the native right-facing drawing convention.
+    const nxHatRasterHands={arctic:'#f0f3f7',explorer:'#e4cbaa',festive:'#f1e8e4',royal:'#edf1f3',shadow:'#56a9bd'};
+    function nxHatHandColor(svg,id){
+        if(!svg)return nxHatRasterHands[id]||'#e3d3b3';
+        const raw=svg.match(/\bfill="(#[0-9a-f]{6}|#[0-9a-f]{3})"/i)?.[1];
+        if(!raw)return '#e3d3b3';
+        let rgb=raw.slice(1);if(rgb.length===3)rgb=rgb.split('').map(x=>x+x).join('');
+        const n=parseInt(rgb,16),v=[n>>16&255,n>>8&255,n&255],lift=(v[0]+v[1]+v[2])/3<85?.16:.06;
+        return '#'+v.map(x=>Math.round(x+(255-x)*lift).toString(16).padStart(2,'0')).join('');
+    }
+    function nxHatHandsLayer(fill){
+        // Native art faces along +X. Two solid rounded paws, matched to the
+        // skin palette, are separated symmetrically around the avatar.
+        return '<g data-nx-hands="2" fill="'+fill+'" stroke="#2b3030" stroke-width="8" stroke-linejoin="round"><circle cx="181" cy="51" r="25"/><circle cx="181" cy="205" r="25"/></g>';
+    }
+    function nxHatWithHands(skin){
+        if(!skin||skin.id==='original'||skin.community||skin.authorSource==='players'||skin.nxHands===2)return skin;
+        const src=skin.src;
+        if(typeof src!=='string')return skin;
+        const prefix='data:image/svg+xml;charset=utf-8,';
+        let svg='',width=256,height=256,body='';
+        if(src.startsWith(prefix)){
+            try{svg=decodeURIComponent(src.slice(prefix.length));}catch{return skin;}
+            // Embed the original SVG as vector markup, not an external URL.
+            const root=svg.match(/^<svg\b[^>]*>/i)?.[0];
+            if(!root||!/<\/svg>\s*$/i.test(svg))return skin;
+            width=Number(root.match(/\bwidth="(\d+)"/)?.[1])||256;
+            height=Number(root.match(/\bheight="(\d+)"/)?.[1])||256;
+            // Keep the source's viewBox and coordinates. The outer viewport
+            // stays identical in aspect ratio and size to the old texture.
+            body=svg;
+        }else if(/^data:image\/(?:png|webp);base64,[A-Za-z0-9+/=]+$/.test(src)){
+            // The five legacy winter images are 96x96. Inline raster data
+            // avoids cross-origin requests and remains clipboard-exportable.
+            width=height=96;
+            body='<image href="'+src+'" xlink:href="'+src+'" x="0" y="0" width="'+width+'" height="'+height+'"/>';
+        }else return skin;
+        const hand=nxHatHandsLayer(nxHatHandColor(svg,skin.id));
+        const art='<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="'+width+'" height="'+height+'" viewBox="0 0 '+width+' '+height+'">'+body+'<g transform="scale('+(width/256)+' '+(height/256)+')">'+hand+'</g></svg>';
+        return {...skin,src:prefix+encodeURIComponent(art),nxHands:2};
+    }
+    function nxHatHandsCollection(list){return list.map(nxHatWithHands);}
+
+    const nxHatCatalog=new Map([[1,nxHatHandsCollection(nxRefreshHatArtwork('bush',nxBushArtwork()))],[4,nxHatHandsCollection(nxCrystalArtwork())],[5,nxHatHandsCollection(nxRefreshHatArtwork('spike',nxSpikeArtwork()))],[14,[]]]);
     const nxHatImages=new Map(),nxHatBitmapSources=new WeakMap(),nxNativeHatAssets=new Map();
     // The global community catalog is independent of the local collection.
     // Saved entries are IDs, while remote appearances are fetched on demand.
@@ -2775,7 +2821,7 @@
     }
 
     const winterHatImages=new Map(), winterHatBitmaps=new WeakSet();
-    const ALL_WINTER_SKINS=WINTER_HAT_SKINS;
+    const ALL_WINTER_SKINS=Object.freeze(nxHatHandsCollection(WINTER_HAT_SKINS));
     let hatSkinDraws=0;
     function validWinterSkin(id){return typeof id==='string'&&ALL_WINTER_SKINS.some(s=>s.id===id);}
     function selectedWinterSkin(){

@@ -28,3 +28,7 @@ A versão atual deve ser consultada em `NEXUS.meta.js`.
 ### Atualização manual
 
 Se o gerenciador oferecer Reinstalar em vez de Atualizar, conferir a versão instalada no painel e usar a função de verificar atualizações do gerenciador. Sempre incluir a versão atual como parâmetro `?v=` no link enviado ao usuário, para evitar o cache observado; o `@updateURL` aponta para os metadados e o `@downloadURL` para o script completo, ambos no formato GitHub `/raw/refs/heads/main/`.
+
+## Criação de skins
+
+Consultar [SKIN_GUIDELINES.md](SKIN_GUIDELINES.md) em todos os novos chats sobre arte. As skins próprias do NEXUS devem sempre ter duas mãozinhas redondas no estilo Happy Face.
