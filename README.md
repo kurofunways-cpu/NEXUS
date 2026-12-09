@@ -32,3 +32,7 @@ Se o gerenciador oferecer Reinstalar em vez de Atualizar, conferir a versão ins
 ## Criação de skins
 
 Consultar [SKIN_GUIDELINES.md](SKIN_GUIDELINES.md) em todos os novos chats sobre arte. As skins próprias do NEXUS devem sempre ter duas mãozinhas redondas no estilo Happy Face.
+
+## Skid — fidelidade aos scripts originais
+
+Em todos os novos chats, preservar literalmente os renderizadores, partículas, gradientes, cores, tamanhos, opacidades, velocidades, áudio e camadas de **todas** as opções visuais do script original. Não reinterpretar, modernizar ou substituir por uma aproximação. Para lmao, a referência é o arquivo original `message.txt` (lmao 99.9) fornecido pelo usuário. O NEXUS integra apenas os controles, as preferências salvas, o ciclo de inicialização e a leitura de pacotes já existente; não importa automações, alterações de texturas, falsificação de eventos ou outro WebSocket. A aparência do menu de configuração continua a do NEXUS. As opções permanecem opt-in e as preferências existentes são preservadas.

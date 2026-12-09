@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.110
+// @version      3.9.111
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.110';
+    const NX_VERSION='3.9.111';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -769,7 +769,7 @@
     let backgroundServiceAt=-Infinity;
     function handleBinary(p) {
         if(p[0]===15)nxSkidPingPacket(p);
-        if(p[0]===20&&(nxSkidLmao.arrows||nxSkidLmao.markers||nxSkidLmao.itemCounter))nxSkidTrack(p);
+        if(p[0]===20)nxSkidTrack(p);
         if(p[0]===34){upgradeOffer=null;return;}
         if(p[0]===36){observeCounter(p);return;}
         if (p[0] === 2 && p.length > 1) {
@@ -5941,14 +5941,14 @@
         nxSettingsSchedule();
     }
 
-    // SKID / lmao v100.0.0: visual-only adaptation. No external script,
+    // SKID / lmao 99.9: original visual implementation, integrated locally. No external script,
     // extra WebSocket, automation, texture swaps or remote executable code.
     const nxSkidModules=new Map();
     const nxSkidDefaults={hud:false,perfHud:false,shadows:false,blur:false,arrows:false,arrowSize:11,arrowEnemy:'#cc5151',arrowAlly:'#8ecc51',itemCounter:false,counterNormal:'#ffffff',counterFull:'#ff6b6b',markers:false,markerSize:5,markerMine:'#35d06a',markerAlly:'#3aa0ff',markerEnemy:'#ff3b3b',spinSpikes:false,spinSpeed:3.1,bubbles:false,bubbleSize:1,bubbleSpeed:1,bubblePalette:'client',bubbleColor:'#fff5eb',nightMode:false,nightDarkness:40,snow:false,snowColor:'#ffffff',rainDrizzle:false,rainRain:false,rainDownpour:false,rainStorm:false,rainFoggy:false,rainSound:false,rainVolume:40};
     const nxSkidRain=[['rainDrizzle','Drizzle',50,5,3],['rainRain','Rain',150,15,7],['rainDownpour','Downpour',300,15,7],['rainStorm','Storm',400,25,15],['rainFoggy','Foggy Rain',150,15,7]];
     const nxSkidGroups=[
         ['HUD & UI',[['hud','Ping / FPS'],['perfHud','Performance HUD'],['shadows','Player Shadows'],['blur','Edge Blur']]],
-        ['Overlays',[['arrows','Arrows'],['arrowSize','Arrow size',4,40,1],['arrowEnemy','Enemy color'],['arrowAlly','Ally color'],['itemCounter','Item Counter'],['counterNormal','Counter color'],['counterFull','Full counter color'],['markers','Spike Markers'],['markerSize','Marker size',2,40,1],['markerMine','My structures'],['markerAlly','Ally structures'],['markerEnemy','Enemy structures'],['spinSpikes','Spinning Spikes'],['spinSpeed','Spin speed',0,30,.1]]],
+        ['Overlays',[['arrows','Arrows'],['arrowSize','Arrow size',4,40,1],['arrowEnemy','Enemy color'],['arrowAlly','Ally color'],['itemCounter','Item Counter'],['counterNormal','Counter color'],['counterFull','Full counter color'],['markers','Spike Markers'],['markerSize','Marker size',4,40,1],['markerMine','My structures'],['markerAlly','Ally structures'],['markerEnemy','Enemy structures'],['spinSpikes','Spinning Spikes'],['spinSpeed','Spin speed',0,30,.1]]],
         ['Bubbles',[['bubbles','Bubbles'],['bubbleSize','Bubble size',.4,2.5,.05],['bubbleSpeed','Bubble speed',0,3,.05],['bubblePalette','Palette',['client','newyear','rainbow','caramel']],['bubbleColor','Custom color']]],
         ['Ambience',[['nightMode','Night Mode'],['nightDarkness','Darkness',0,90,1],['snow','Snow'],['snowColor','Snow color'],...nxSkidRain.map(r=>[r[0],r[1]]),['rainSound','Rain Sound / Thunder'],['rainVolume','Volume',0,100,1]]]
     ];
@@ -5965,139 +5965,926 @@
     }
     cfg.skid=cfg.skid&&typeof cfg.skid==='object'&&!Array.isArray(cfg.skid)?cfg.skid:{};
     cfg.skid.lmao=nxSkidNormalize(cfg.skid.lmao);
-    const nxSkidLmao=cfg.skid.lmao, nxSkidObjects=new Map(), nxSkidClans=new Map();
-    const nxSkidItemGroups=[['Wall',new Set([8]),100,/^inv_wood_wall/],['Spike',new Set([2,7,17]),30,/^inv_.*spike/],['Windmill',new Set([13,16]),8,/^inv_.*mill/],['Trap',new Set([6,10]),12,/^inv_(trap|boost)/]];
-    let nxSkidOwnOwner=null,nxSkidOwnClan=0,nxSkidPing=null,nxSkidCanvas=null,nxSkidCtx=null,nxSkidFrame=0,nxSkidLast=0,nxSkidFpsAt=0,nxSkidFrames=0,nxSkidFps=0,nxSkidParticles=[],nxSkidSignature='',nxSkidAudio=null;
-    function nxSkidReset(){nxSkidObjects.clear();nxSkidClans.clear();nxSkidOwnOwner=null;nxSkidOwnClan=0;nxSkidPing=null;}
-    function nxSkidTrack(p,now=performance.now()){
-        if(p[0]!==20||(p.length-1)%19||!alive)return;
-        for(let i=1;i+18<p.length;i+=19){
-            const type=p[i],owner=p[i+1],id=p[i+2]|p[i+3]<<8,x=p[i+4]|p[i+5]<<8,y=p[i+6]|p[i+7]<<8,flags=p[i+8],clan=p[i+12];
-            if(type===0){nxSkidClans.set(owner,clan);if(id===myId){nxSkidOwnOwner=owner;nxSkidOwnClan=clan;}continue;}
-            if(!nxSkidItemGroups.some(g=>g[1].has(type)))continue;
-            if(flags&2)nxSkidObjects.delete(id);else nxSkidObjects.set(id,{type,owner,x,y,clan,at:now});
+
+    // Original lmao 99.9 Visuals. Only configuration, packet feed and
+    // startup are bridged; no original automation or extra network hooks.
+    const nxSkidLmao=cfg.skid.lmao;
+    const nxSkidEngine=(()=>{
+        const config=Object.create(nxSkidLmao);
+        Object.defineProperties(config,{
+            markerColors:{get:()=>({mine:nxSkidLmao.markerMine,ally:nxSkidLmao.markerAlly,enemy:nxSkidLmao.markerEnemy})},
+            arrowColors:{get:()=>({enemy:nxSkidLmao.arrowEnemy,teammate:nxSkidLmao.arrowAlly})},
+            counterColors:{get:()=>({normal:nxSkidLmao.counterNormal,full:nxSkidLmao.counterFull})},
+            enemyDetect:{value:false}
+        });
+        const defaultConfig=nxSkidDefaults;
+        const player={get id(){return alive?myId:null;},get isAlive(){return alive;},x:0,y:0,sid:null,clan:0,ping:0};
+    const clampSize = (v) => {
+        v = parseInt(v, 10);
+        if (isNaN(v)) v = 5;
+        return Math.min(40, Math.max(2, v));
+    };
+
+    const clampNight = (v) => {
+        v = parseInt(v, 10);
+        if (isNaN(v)) v = defaultConfig.nightDarkness;
+        return Math.min(90, Math.max(0, v));
+    };
+    const clampSpin = (v) => {
+        v = parseFloat(v);
+        if (isNaN(v)) v = defaultConfig.spinSpeed;
+        return Math.min(30, Math.max(0, Math.round(v * 10) / 10));
+    };
+    const clampBubSize = (v) => {
+        v = parseFloat(v);
+        if (isNaN(v)) v = 1;
+        return Math.min(2.5, Math.max(0.4, Math.round(v * 100) / 100));
+    };
+    const clampBubSpeed = (v) => {
+        v = parseFloat(v);
+        if (isNaN(v)) v = 1;
+        return Math.min(3, Math.max(0, Math.round(v * 100) / 100));
+    };
+
+    const clampVol = (v) => {
+        v = parseInt(v, 10);
+        if (isNaN(v)) v = defaultConfig.rainVolume;
+        return Math.min(100, Math.max(0, v));
+    };
+
+    const SPIKE_TYPES = new Set([2, 7, 17]);
+    const TRAP_TYPES = new Set([6]);
+    const TRACKED_TYPES = new Set([2, 6, 7, 8, 10, 13, 16, 17]);
+    const ITEM_GROUPS = [
+        { name: 'Wall', types: new Set([8]), max: 100 },
+        { name: 'Spike', types: new Set([2, 7, 17]), max: 30 },
+        { name: 'Windmill', types: new Set([13, 16]), max: 8 },
+        { name: 'Trap', types: new Set([6, 10]), max: 12 }
+    ];
+
+    const SLOT_ICONS = [
+        [/inv_wood_wall/, 'Wall'],
+        [/inv_[a-z_]*spike/, 'Spike'],
+        [/inv_[a-z_]*mill/, 'Windmill'],
+        [/inv_(trap|boost)/, 'Trap']
+    ];
+
+    class Markers {
+        constructor(player, config) {
+            this.player = player; this.config = config;
+            this.objects = new Map();
+            this.players = new Map();
+            this.all = new Map();
+            this.stats = new Map();
+            this.debug = false;
+            this.tracks = new Map();
+            this.trapIds = new Set();
+            this.learned = new WeakMap();
+            this.slotCache = new WeakMap();
+            this._counts = null; this._countsAt = 0;
+
+            this.kindCache = new Map();
+
         }
-        for(const [id,o] of nxSkidObjects)if(now-o.at>15000)nxSkidObjects.delete(id);
-        while(nxSkidObjects.size>4096)nxSkidObjects.delete(nxSkidObjects.keys().next().value);
-    }
-    function nxSkidKind(o){
-        if(nxSkidOwnOwner!==null&&o.owner===nxSkidOwnOwner)return 'mine';
-        return nxSkidOwnClan&&(nxSkidClans.get(o.owner)??o.clan)===nxSkidOwnClan?'ally':'enemy';
-    }
-    function nxSkidCount(g,now){let n=0;if(nxSkidOwnOwner===null)return null;for(const o of nxSkidObjects.values())if(now-o.at<=15000&&g[1].has(o.type)&&nxSkidKind(o)==='mine')n++;return n;}
-    function nxSkidPingPacket(p){if(p[0]===15&&Number.isFinite(p[1])&&p[1]>=0&&p[1]<=60000)nxSkidPing=p[1];}
-    function nxSkidActive(){return alive&&!document.hidden&&!!get('game-canvas')&&!automationBlocked();}
-    function nxSkidRainActive(c){return nxSkidRain.filter(r=>c[r[0]]);}
-    function nxSkidOverlayWanted(c){return ['hud','perfHud','shadows','blur','arrows','markers','bubbles','nightMode','snow',...nxSkidRain.map(r=>r[0])].some(k=>c[k]);}
-    function nxSkidText(ctx,t,x,y,color='#fff',align='left'){
-        ctx.save();ctx.globalAlpha=1;ctx.font='bold 14px system-ui';ctx.textAlign=align;ctx.textBaseline='top';ctx.lineJoin='round';ctx.lineWidth=3;ctx.strokeStyle='#15191e';ctx.strokeText(t,x,y);ctx.fillStyle=color;ctx.fillText(t,x,y);ctx.restore();
-    }
-    function nxSkidParticlesReset(c,w,h){
-        nxSkidParticles=[];
-        const add=(kind,n,dy,dx)=>{for(let i=0;i<n;i++)nxSkidParticles.push({kind,x:Math.random()*w,y:Math.random()*h,r:kind==='snow'?2.5+Math.random()*4:kind==='bubble'?5+Math.random()*18:5+Math.random()*18,dy,dx,phase:Math.random()*6.28});};
-        if(c.snow)add('snow',40,1,.25);
-        if(c.bubbles)add('bubble',28,-.45,.18);
-        for(const [key,,n,dy,dx] of nxSkidRainActive(c))add(key,n,dy,dx);
-    }
-    function nxSkidPaintParticles(ctx,c,w,h,dt,now){
-        const sig=[w,h,c.snow,c.bubbles,...nxSkidRain.map(r=>c[r[0]])].join('/');
-        if(sig!==nxSkidSignature){nxSkidSignature=sig;nxSkidParticlesReset(c,w,h);}
-        const palettes={newyear:['#ffd700','#ffffff','#e12d41','#c3c3cd','#5aa5ff'],caramel:['#c68642','#e0ac69','#965a28','#f5debb','#784822']};
-        for(let i=0;i<nxSkidParticles.length;i++){
-            const p=nxSkidParticles[i],bubble=p.kind==='bubble',snow=p.kind==='snow',speed=bubble?c.bubbleSpeed:1;
-            p.x+=p.dx*dt*speed;p.y+=p.dy*dt*speed;
-            if(p.x>w+30)p.x=-30;if(p.x< -30)p.x=w+30;
-            if(p.y>h+30){p.y=-30;p.x=Math.random()*w;}if(p.y< -30){p.y=h+30;p.x=Math.random()*w;}
-            ctx.beginPath();
-            if(snow){ctx.globalAlpha=.75;ctx.fillStyle=c.snowColor;ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();}
-            else if(bubble){const palette=palettes[c.bubblePalette],color=c.bubblePalette==='rainbow'?'hsl('+Math.floor((i*37+now/50)%360)+' 80% 75%)':palette?palette[i%palette.length]:c.bubbleColor;
-                ctx.globalAlpha=.16;ctx.fillStyle=color;ctx.arc(p.x,p.y,p.r*c.bubbleSize,0,Math.PI*2);ctx.fill();ctx.globalAlpha=.45;ctx.strokeStyle=color;ctx.lineWidth=1;ctx.stroke();
-            }else{ctx.globalAlpha=p.kind==='rainFoggy'?.28:.5;ctx.strokeStyle='#b4c8ff';ctx.lineWidth=p.kind==='rainStorm'?2:1;ctx.moveTo(p.x,p.y);ctx.lineTo(p.x-p.dx,p.y-p.r);ctx.stroke();}
+        clear() {
+            this.objects.clear(); this.players.clear(); this.all.clear(); this.trapIds.clear(); this.tracks.clear();
+            this.kindCache.clear();
         }
-        ctx.globalAlpha=1;
-        if(c.rainFoggy){ctx.fillStyle='rgba(220,230,240,.12)';ctx.fillRect(0,0,w,h);}
-    }
-    function nxSkidRender(now){
-        nxSkidFrame=0;
-        const c=nxSkidLmao,game=get('game-canvas');
-        if(!nxSkidOverlayWanted(c)||document.hidden||!document.body){if(nxSkidCanvas)nxSkidCanvas.hidden=true;return;}
-        if(!nxSkidCanvas){
-            nxSkidCanvas=document.createElement('canvas');nxSkidCanvas.id='nx-skid-visuals';nxSkidCanvas.setAttribute('aria-hidden','true');
-            nxSkidCanvas.style.cssText='position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:8';
-            nxSkidCtx=nxSkidCanvas.getContext('2d');document.body.append(nxSkidCanvas);
-        }
-        if(!nxSkidCtx)return;
-        nxSkidCanvas.hidden=false;
-        const w=innerWidth,h=innerHeight,dpr=Math.min(2,devicePixelRatio||1),ctx=nxSkidCtx;
-        if(nxSkidCanvas.width!==Math.round(w*dpr)||nxSkidCanvas.height!==Math.round(h*dpr)){nxSkidCanvas.width=Math.round(w*dpr);nxSkidCanvas.height=Math.round(h*dpr);}
-        ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
-        const dt=nxSkidLast?Math.min(3,Math.max(0,(now-nxSkidLast)/16.667)):1;nxSkidLast=now;
-        if(!nxSkidFpsAt)nxSkidFpsAt=now;nxSkidFrames++;
-        if(now-nxSkidFpsAt>=500){nxSkidFps=Math.round(nxSkidFrames*1000/(now-nxSkidFpsAt));nxSkidFpsAt=now;nxSkidFrames=0;}
-        if(c.nightMode||c.blur){const g=ctx.createRadialGradient(w/2,h/2,Math.min(w,h)*.15,w/2,h/2,Math.hypot(w,h)*.55),a=c.nightMode?c.nightDarkness/100:0;g.addColorStop(0,'rgba(0,0,0,'+a+')');g.addColorStop(1,'rgba(0,0,0,'+Math.min(.95,a+.3+(c.blur?.15:0))+')');ctx.fillStyle=g;ctx.fillRect(0,0,w,h);}
-        // Edge blur is a real CSS backdrop blur, separate from the vignette.
-        let edge=get('nx-skid-edge-blur');
-        if(c.blur&&!edge){edge=document.createElement('div');edge.id='nx-skid-edge-blur';edge.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:8;backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);mask-image:radial-gradient(ellipse at center,transparent 58%,black 100%)';document.body.append(edge);}
-        if(edge)edge.hidden=!c.blur;
-        nxSkidPaintParticles(ctx,c,w,h,dt,now);
-        if(nxSkidActive()&&game){
-            const rect=game.getBoundingClientRect(),cx=rect.left+rect.width/2,cy=rect.top+rect.height/2,scale=Math.max(rect.width/1824,rect.height/1026),fresh=ownPosition&&now-lastPlayerTick<=1000;
-            if(c.hud){nxSkidText(ctx,nxSkidPing===null?'Ping N/A':nxSkidPing+' ms',14,14);nxSkidText(ctx,nxSkidFps+' FPS',14,33);}
-            if(c.perfHud){const mem=performance.memory?' | MEM '+Math.round(performance.memory.usedJSHeapSize/1048576)+' MB':' | MEM N/A';nxSkidText(ctx,'FPS '+nxSkidFps+mem+' | PING '+(nxSkidPing===null?'N/A':nxSkidPing+' ms'),w-14,14,'#e3e9ec','right');}
-            if(fresh){
-                const positions=[{x:ownPosition.x,y:ownPosition.y},...playerDirections];
-                if(c.shadows){ctx.save();ctx.filter='blur(4px)';ctx.fillStyle='rgba(0,0,0,.4)';for(const p of positions){ctx.beginPath();ctx.ellipse(cx+(p.x-ownPosition.x)*scale,cy+(p.y-ownPosition.y+12)*scale,16*scale,6*scale,0,0,Math.PI*2);ctx.fill();}ctx.restore();}
-                if(c.arrows){for(const p of playerDirections){if(p.distance<=16)continue;const a=p.angle,d=Math.min(116,p.distance-16)*scale,x=cx+Math.cos(a)*d,y=cy+Math.sin(a)*d,len=c.arrowSize*scale;ctx.strokeStyle=nxSkidOwnClan&&nxSkidClans.get(p.globalId)===nxSkidOwnClan?c.arrowAlly:c.arrowEnemy;ctx.lineWidth=Math.max(1,len*.45);ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x+Math.cos(a+2.5)*len,y+Math.sin(a+2.5)*len);ctx.lineTo(x,y);ctx.lineTo(x+Math.cos(a-2.5)*len,y+Math.sin(a-2.5)*len);ctx.stroke();}}
-                if(c.markers){for(const o of nxSkidObjects.values()){if(now-o.at>1000||![2,6,7,17].includes(o.type))continue;const x=cx+(o.x-ownPosition.x)*scale,y=cy+(o.y-ownPosition.y)*scale;if(x<0||y<0||x>w||y>h)continue;ctx.fillStyle={mine:c.markerMine,ally:c.markerAlly,enemy:c.markerEnemy}[nxSkidKind(o)];ctx.strokeStyle='#141414';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(x,y,Math.max(1,c.markerSize*scale),0,Math.PI*2);ctx.fill();ctx.stroke();}}
+        track(type, owner, id, x, y, flags, clan, health) {
+            if (type === 0) {
+                this.players.set(owner, clan);
+                if ((flags & 2) || health <= 0) this.tracks.delete(id);
+                else {
+                    const now = performance.now();
+                    let tr = this.tracks.get(id);
+                    if (!tr) {
+                        tr = { x, y, clan, t: now, sx: x, sy: y, px: x, py: y, t0: now, dur: 50 };
+                        this.tracks.set(id, tr);
+                    } else {
+                        tr.clan = clan;
+                        const jump = (x - tr.sx) * (x - tr.sx) + (y - tr.sy) * (y - tr.sy);
+                        if (jump > 400 * 400) {
+                            tr.x = tr.px = tr.sx = x;
+                            tr.y = tr.py = tr.sy = y;
+                            tr.t0 = now;
+                            tr.dur = 50;
+                        } else if (tr.x !== x || tr.y !== y) {
+                            tr.px = tr.sx;
+                            tr.py = tr.sy;
+                            tr.x = x;
+                            tr.y = y;
+                            tr.dur = Math.min(220, Math.max(45, now - tr.t));
+                            tr.t0 = now;
+                        }
+                        tr.t = now;
+                    }
+                }
+                return;
             }
+            if (flags & 2) this.all.delete(id); else this.all.set(id, { type, x, y });
+            if (!TRACKED_TYPES.has(type)) return;
+            if (flags & 2) { this.objects.delete(id); this.trapIds.delete(id); return; }
+            this.objects.set(id, { id, type, x, y, owner, clan, health });
+            if (TRAP_TYPES.has(type)) this.trapIds.add(id);
         }
-        nxSkidFrame=requestAnimationFrame(nxSkidRender);
+        kind(o) {
+            const now = performance.now();
+
+            if (o.owner === this.player.sid) return 'mine';
+
+            if (this.player.id && o.owner === this.player.id) return 'mine';
+
+            const myClan = this.player.clan;
+            const ownerClan = this.players.has(o.owner) ? this.players.get(o.owner) : o.clan;
+            let realKind = myClan && ownerClan === myClan ? 'ally' : 'enemy';
+
+
+            let cached = this.kindCache.get(o.id);
+            if (cached && cached.kind !== realKind && now - cached.time < 300) {
+                return cached.kind;
+            }
+            this.kindCache.set(o.id, { kind: realKind, time: now });
+            return realKind;
+        }
+        spriteCenter(ctx, img, args) {
+            let x, y, w, h;
+            if (args.length === 2) { x = args[0]; y = args[1]; w = img.width; h = img.height; }
+            else if (args.length === 4) { x = args[0]; y = args[1]; w = args[2]; h = args[3]; }
+            else if (args.length === 8) { x = args[4]; y = args[5]; w = args[6]; h = args[7]; }
+            else return null;
+
+            const m = ctx.getTransform();
+            const lx = x + w / 2, ly = y + h / 2;
+            const px = m.a * lx + m.c * ly + m.e;
+            const py = m.b * lx + m.d * ly + m.f;
+
+            const canvas = ctx.canvas;
+            const scale = Math.max(canvas.height / 1026, canvas.width / 1824);
+            return {
+                px, py, scale,
+                pw: w * Math.hypot(m.a, m.b), ph: h * Math.hypot(m.c, m.d),
+                wx: this.player.x + (px - canvas.width / 2) / scale,
+                wy: this.player.y + (py - canvas.height / 2) / scale
+            };
+        }
+        getCounts() {
+            const now = performance.now();
+            if (this._counts && now - this._countsAt < 150) return this._counts;
+            const counts = {};
+            for (const g of ITEM_GROUPS) counts[g.name] = 0;
+            for (const o of this.objects.values()) {
+                if (o.owner !== this.player.sid) continue;
+                for (const g of ITEM_GROUPS) if (g.types.has(o.type)) counts[g.name]++;
+            }
+            this._counts = counts; this._countsAt = now;
+            return counts;
+        }
+        drawSlotCount(ctx, img, args) {
+            if (!(img instanceof HTMLImageElement)) return;
+            let name = this.slotCache.get(img);
+            if (name === undefined) {
+                const src = (img.src || '').toLowerCase().split('?')[0].split('/').pop();
+                const hit = SLOT_ICONS.find(([re]) => re.test(src));
+                name = hit ? hit[1] : null;
+                this.slotCache.set(img, name);
+            }
+            if (!name || this.player.id === null || !this.player.isAlive) return;
+            const group = ITEM_GROUPS.find(g => g.name === name);
+            const c = this.spriteCenter(ctx, img, args);
+            if (!group || !c) return;
+            const count = this.getCounts()[name];
+            const s = c.scale;
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.globalAlpha = 1;
+            ctx.font = `bold ${Math.max(9, Math.round(19 * s))}px Montserrat, sans-serif`;
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'top';
+            ctx.lineJoin = 'round';
+            ctx.lineWidth = 3.5 * s;
+            ctx.strokeStyle = '#141414';
+            const text = count + '/' + group.max;
+            const x = c.px + c.pw / 2 - 4 * s, y = c.py - c.ph / 2 + 3 * s;
+            ctx.strokeText(text, x, y);
+            ctx.fillStyle = count >= group.max ? this.config.counterColors.full : this.config.counterColors.normal;
+            ctx.fillText(text, x, y);
+            ctx.restore();
+        }
+        debugSprite(ctx, img, args) {
+            if (this.player.id === null) return;
+            const c = this.spriteCenter(ctx, img, args);
+            if (!c) return;
+            let best = null, bestDist = 40 * 40;
+            for (const o of this.all.values()) {
+                const dx = o.x - c.wx, dy = o.y - c.wy;
+                const d = dx * dx + dy * dy;
+                if (d < bestDist) { bestDist = d; best = o; }
+            }
+            if (!best) return;
+            const key = (img.src || '?') + '|' + best.type;
+            this.stats.set(key, (this.stats.get(key) || 0) + 1);
+        }
+        nearest(types, c, maxDist = 90) {
+            let best = null, bestDist = maxDist * maxDist;
+            for (const o of this.objects.values()) {
+                if (!types.has(o.type)) continue;
+                const dx = o.x - c.wx, dy = o.y - c.wy;
+                const d = dx * dx + dy * dy;
+                if (d < bestDist) { bestDist = d; best = o; }
+            }
+            return best;
+        }
+        drawDot(ctx, c, obj) {
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.globalAlpha = 1;
+            ctx.beginPath();
+            ctx.arc(c.px, c.py, this.config.markerSize * c.scale, 0, Math.PI * 2);
+            ctx.fillStyle = this.config.markerColors[this.kind(obj)];
+            ctx.fill();
+            ctx.lineWidth = 2 * c.scale;
+            ctx.strokeStyle = '#141414';
+            ctx.stroke();
+            ctx.restore();
+        }
+        mark(ctx, sprite, img, args) {
+            if (this.player.id === null || !this.player.isAlive) return;
+            const c = this.spriteCenter(ctx, img, args);
+            if (!c) return;
+            const best = this.nearest(sprite === 'trap' ? TRAP_TYPES : SPIKE_TYPES, c);
+            if (best) this.drawDot(ctx, c, best);
+        }
+        markLearned(ctx, img, args) {
+            if (this.trapIds.size === 0 || this.player.id === null || !this.player.isAlive) return;
+            if (typeof img !== 'object' || img === null) return;
+            let st = this.learned.get(img);
+            if (!st) { st = { hits: 0, total: 0, ids: new Set(), trap: false, done: false }; this.learned.set(img, st); }
+            if (st.done) return;
+            const c = this.spriteCenter(ctx, img, args);
+            if (!c) return;
+
+            const near = this.nearest(TRAP_TYPES, c);
+            if (!st.trap) {
+                if (this.nearPlayer(c)) return;
+                st.total++;
+                if (near) { st.hits++; st.ids.add(near.id); }
+                if (st.total >= 40) {
+                    const ratio = st.hits / st.total;
+                    if (ratio >= 0.75 && st.ids.size >= 2) st.trap = true;
+                    else if (st.total >= 400 && ratio < 0.2) st.done = true;
+                }
+                if (!st.trap) return;
+            }
+            if (near) this.drawDot(ctx, c, near);
+        }
+        nearPlayer(c) {
+            const R2 = 90 * 90;
+            let dx = c.wx - this.player.x, dy = c.wy - this.player.y;
+            if (dx * dx + dy * dy < R2) return true;
+            const now = performance.now();
+            for (const [id, t] of this.tracks) {
+                if (id === this.player.id || now - t.t > 400) continue;
+                dx = c.wx - t.x; dy = c.wy - t.y;
+                if (dx * dx + dy * dy < R2) return true;
+            }
+            return false;
+        }
     }
-    function nxSkidWake(){
-        if(nxSkidOverlayWanted(nxSkidLmao)&&!document.hidden){if(!nxSkidFrame){nxSkidLast=0;nxSkidFpsAt=0;nxSkidFrames=0;nxSkidFrame=requestAnimationFrame(nxSkidRender);}}
-        else{if(nxSkidFrame)cancelAnimationFrame(nxSkidFrame);nxSkidFrame=0;if(nxSkidCanvas)nxSkidCanvas.hidden=true;const e=get('nx-skid-edge-blur');if(e)e.hidden=true;}
-        const edge=get('nx-skid-edge-blur');if(edge&&!nxSkidLmao.blur)edge.hidden=true;
-        nxSkidSoundTick();
+
+    class Visuals {
+        constructor(player, config, markers) {
+            this.player = player; this.config = config; this.markers = markers;
+            this.dpr = 1;
+            this.canvas = document.createElement('canvas');
+            this.canvas.id = 'macro-visuals';
+            this.canvas.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:9;';
+            this.ctx = this.canvas.getContext('2d');
+            this.frames = 0; this.fpsT = performance.now(); this.fps = 0;
+            window.addEventListener('resize', () => this.resize());
+            this.resize();
+            requestAnimationFrame(() => this.frame());
+        }
+        resize() {
+            this.dpr = window.devicePixelRatio || 1;
+            this.canvas.width = Math.round(window.innerWidth * this.dpr);
+            this.canvas.height = Math.round(window.innerHeight * this.dpr);
+        }
+        frame() {
+            requestAnimationFrame(() => this.frame());
+            if (!document.body) return;
+            if (!this.canvas.isConnected) {
+                document.body.appendChild(this.canvas);
+            }
+            const ctx = this.ctx, w = window.innerWidth, h = window.innerHeight;
+            ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+            ctx.clearRect(0, 0, w, h);
+            this.frames++;
+            const tn = performance.now();
+            if (tn - this.fpsT >= 1000) { this.fps = Math.round(this.frames * 1000 / (tn - this.fpsT)); this.frames = 0; this.fpsT = tn; }
+            const inGame = this.player.id !== null && this.player.isAlive;
+            if (!inGame) return;
+
+            if (this.config.shadows) this.drawShadows(ctx, w, h);
+            if (this.config.hud) this.drawHud(ctx);
+            if (this.config.arrows) this.drawTracers(ctx, w, h);
+            if (this.config.enemyDetect) this.drawEnemy(ctx, w, h);
+        }
+        drawShadows(ctx, w, h) {
+            const scale = Math.max(h / 1026, w / 1824);
+            const cx = w / 2, cy = h / 2;
+            const now = performance.now();
+            const me = this.markers.tracks.get(this.player.id);
+            let mx = this.player.x, my = this.player.y;
+            if (me) { this.glide(me, now); mx = me.sx; my = me.sy; }
+
+            ctx.save();
+            ctx.filter = 'blur(4px)';
+            for (const [id, t] of this.markers.tracks) {
+                if (now - t.t > 700) continue;
+                this.glide(t, now);
+                const dx = t.sx - mx, dy = t.sy - my;
+                const px = cx + dx * scale;
+                const py = cy + dy * scale;
+                ctx.beginPath();
+                ctx.ellipse(px, py + 12 * scale, 16 * scale, 6 * scale, 0, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(0,0,0,0.45)';
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+        drawHud(ctx) {
+            const ping = this.player.ping || 0;
+            ctx.save();
+            ctx.font = 'bold 14px Montserrat, sans-serif';
+            ctx.textBaseline = 'top';
+            ctx.lineJoin = 'round';
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = '#141414';
+            const t1 = ping + ' ms', t2 = this.fps + ' FPS';
+            ctx.strokeText(t1, 14, 14);
+            ctx.fillStyle = ping < 60 ? '#6dff8c' : ping < 120 ? '#ffd45e' : '#ff6b6b';
+            ctx.fillText(t1, 14, 14);
+            ctx.strokeText(t2, 14, 33);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(t2, 14, 33);
+            ctx.restore();
+        }
+        glide(t, now) {
+            const u = Math.min(1, (now - t.t0) / (t.dur || 50));
+            const s = u * u * (3 - 2 * u);
+            t.sx = t.px + (t.x - t.px) * s;
+            t.sy = t.py + (t.y - t.py) * s;
+        }
+        drawEnemy(ctx, w, h) {
+            const now = performance.now(), myClan = this.player.clan;
+            let best = null, bd = Infinity;
+            for (const [id, t] of this.markers.tracks) {
+                if (id === this.player.id || now - t.t > 700) continue;
+                if (myClan && t.clan === myClan) continue;
+                const dx = t.x - this.player.x, dy = t.y - this.player.y;
+                const d = dx * dx + dy * dy;
+                if (d < bd) { bd = d; best = t; }
+            }
+            if (!best) return;
+            const text = `Enemy ${Math.round(Math.sqrt(bd))} | ${Math.round(best.health ?? 100)}% HP`;
+            ctx.save();
+            ctx.font = 'bold 16px Montserrat, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+            ctx.lineJoin = 'round';
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = '#141414';
+            ctx.strokeText(text, w / 2, 70);
+            ctx.fillStyle = this.config.arrowColors.enemy;
+            ctx.fillText(text, w / 2, 70);
+            ctx.restore();
+        }
+        drawTracers(ctx, w, h) {
+            const scale = Math.max(h / 1026, w / 1824);
+            const cx = w / 2, cy = h / 2;
+            const myClan = this.player.clan;
+            const now = performance.now();
+            const me = this.markers.tracks.get(this.player.id);
+            let mx = this.player.x, my = this.player.y;
+            if (me) { this.glide(me, now); mx = me.sx; my = me.sy; }
+            ctx.lineCap = 'round';
+            for (const [id, t] of this.markers.tracks) {
+                if (now - t.t > 5000) { this.markers.tracks.delete(id); continue; }
+                if (id === this.player.id || now - t.t > 700) continue;
+                this.glide(t, now);
+                const dx = t.sx - mx, dy = t.sy - my;
+                const dist = Math.hypot(dx, dy);
+                if (dist < 1) continue;
+                const angle = Math.atan2(dy, dx);
+                const color = myClan && t.clan === myClan ? this.config.arrowColors.teammate : this.config.arrowColors.enemy;
+                ctx.strokeStyle = color;
+                const d = Math.min(116, dist - 16);
+                if (d <= 0) continue;
+                const ax = cx + Math.cos(angle) * d * scale;
+                const ay = cy + Math.sin(angle) * d * scale;
+                const size = this.config.arrowSize;
+                const len = size * scale;
+                ctx.globalAlpha = 0.6;
+                ctx.lineWidth = size * 0.45 * scale;
+                ctx.beginPath();
+                ctx.moveTo(ax + Math.cos(angle + 2.5) * len, ay + Math.sin(angle + 2.5) * len);
+                ctx.lineTo(ax, ay);
+                ctx.lineTo(ax + Math.cos(angle - 2.5) * len, ay + Math.sin(angle - 2.5) * len);
+                ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+        }
     }
-    function nxSkidSoundArm(e){
-        if(!e.isTrusted||!nxSkidLmao.rainSound||!nxSkidRainActive(nxSkidLmao).length)return;
-        if(nxSkidAudio){if(nxSkidAudio.ctx.state==='suspended')nxSkidAudio.ctx.resume().catch(()=>{});return;}
-        try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;const ctx=new AC(),buffer=ctx.createBuffer(1,ctx.sampleRate*2,ctx.sampleRate),d=buffer.getChannelData(0);let last=0;for(let i=0;i<d.length;i++){last=.96*last+.04*(Math.random()*2-1);d[i]=last*3;}
-            const src=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),gain=ctx.createGain();src.buffer=buffer;src.loop=true;filter.type='lowpass';filter.frequency.value=4000;gain.gain.value=0;src.connect(filter);filter.connect(gain);gain.connect(ctx.destination);src.start();nxSkidAudio={ctx,buffer,filter,gain,thunder:0};ctx.resume().catch(()=>{});nxSkidSoundTick();
-        }catch{}
-    }
-    function nxSkidSoundTick(){
-        const a=nxSkidAudio;if(!a)return;const c=nxSkidLmao,r=nxSkidRainActive(c),on=c.rainSound&&!document.hidden&&r.length,vol=on?c.rainVolume/100:0,t=a.ctx.currentTime;
-        a.gain.gain.setTargetAtTime(vol*(c.rainStorm?.5:c.rainDownpour?.38:c.rainDrizzle?.1:.22),t,.25);a.filter.frequency.setTargetAtTime(c.rainFoggy?1800:5000,t,.25);
-        if(on&&c.rainStorm&&vol>0&&a.ctx.state==='running'){
-            if(!a.thunder)a.thunder=performance.now()+3000;
-            else if(performance.now()>=a.thunder){a.thunder=performance.now()+7000+Math.random()*13000;try{const src=a.ctx.createBufferSource(),lp=a.ctx.createBiquadFilter(),g=a.ctx.createGain();src.buffer=a.buffer;src.loop=true;lp.type='lowpass';lp.frequency.value=180;g.gain.setValueAtTime(.001,t);g.gain.linearRampToValueAtTime(vol*.8+.001,t+.2);g.gain.exponentialRampToValueAtTime(.001,t+3);src.connect(lp);lp.connect(g);g.connect(a.ctx.destination);src.start(t);src.stop(t+3.1);src.onended=()=>{src.disconnect();lp.disconnect();g.disconnect();};}catch{}}
-        }else a.thunder=0;
-    }
-    function nxSkidInstallDraw(){
-        const proto=window.CanvasRenderingContext2D?.prototype;if(!proto||proto.__nxSkidDraw||typeof proto.drawImage!=='function')return;
-        Object.defineProperty(proto,'__nxSkidDraw',{value:true});const draw=proto.drawImage;
-        proto.drawImage=function(img,...args){
-            const c=nxSkidLmao;if(this.canvas?.id!=='game-canvas'||(!c.spinSpikes&&!c.itemCounter)||!alive||!img)return draw.apply(this,arguments);
-            const src=String(img.currentSrc||img.src||'').split(/[?#]/)[0],file=src.split('/').pop().toLowerCase();
-            const d=args.length===8?args.slice(4):args.length===4?args:args.length===2?[...args,img.naturalWidth||img.width,img.naturalHeight||img.height]:null;
-            let out;
-            if(c.spinSpikes&&d&&/^(spike|hard_spike|big_spike|ice_spike|castle_spike)\.(png|webp)$/.test(file)&&/\/img\/entity\//i.test(src)&&d.every(Number.isFinite)&&d[2]>0&&d[3]>0){
-                this.save();try{this.translate(d[0]+d[2]/2,d[1]+d[3]/2);this.rotate(performance.now()/1000*c.spinSpeed);out=draw.call(this,img,...(args.length===8?args.slice(0,4):[]),-d[2]/2,-d[3]/2,d[2],d[3]);}finally{this.restore();}
-            }else out=draw.apply(this,arguments);
-            if(c.itemCounter&&d&&d.every(Number.isFinite)){
-                const g=nxSkidItemGroups.find(g=>g[3].test(file)),now=performance.now();if(g){
-                    const n=nxSkidCount(g,now),m=this.getTransform(),x=d[0]+d[2],y=d[1],px=m.a*x+m.c*y+m.e,py=m.b*x+m.d*y+m.f,W=this.canvas.width,H=this.canvas.height;
-                    if(n!==null&&py>H*.68&&px>=0&&px<=W){this.save();try{this.setTransform(1,0,0,1,0,0);nxSkidText(this,'~'+n+'/'+g[2],px-3,py+3,n>=g[2]?c.counterFull:c.counterNormal,'right');}finally{this.restore();}}
+
+    class RainSystem {
+        constructor(config) {
+            this.config = config;
+            this.canvas = document.createElement('canvas');
+            this.canvas.id = 'rain-canvas';
+            this.canvas.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:99999998;';
+            this.ctx = this.canvas.getContext('2d');
+            this.drops = [];
+            this.resize();
+            window.addEventListener('resize', () => this.resize());
+            document.body.appendChild(this.canvas);
+            requestAnimationFrame(() => this.update());
+        }
+        resize() {
+            this.canvas.width = window.innerWidth;
+            this.canvas.height = window.innerHeight;
+            this.initDrops();
+        }
+        initDrops() {
+            this.drops = [];
+            const modes = {
+                Drizzle: this.config.rainDrizzle,
+                Rain: this.config.rainRain,
+                Downpour: this.config.rainDownpour,
+                Storm: this.config.rainStorm,
+                Foggy: this.config.rainFoggy
+            };
+            for (const [mode, active] of Object.entries(modes)) {
+                if (!active) continue;
+                let count = 0;
+                if (mode === 'Drizzle') count = 50;
+                else if (mode === 'Rain') count = 150;
+                else if (mode === 'Downpour') count = 300;
+                else if (mode === 'Storm') count = 400;
+                else if (mode === 'Foggy') count = 150;
+
+                for (let i = 0; i < count; i++) {
+                    this.drops.push(this.createDrop(mode, true));
                 }
             }
-            return out;
+        }
+        createDrop(mode, initial = false) {
+            const w = this.canvas.width, h = this.canvas.height;
+            const speedY = mode === 'Drizzle' ? 5 : (mode === 'Storm' ? 25 : 15);
+            const speedX = mode === 'Storm' ? 15 : (mode === 'Drizzle' ? 3 : 7);
+            const lean = h * speedX / speedY;
+            return {
+                x: Math.random() * (w + lean) - lean,
+                y: initial ? Math.random() * h : -20 - Math.random() * h * 0.3,
+                len: mode === 'Drizzle' ? Math.random() * 10 + 5 : Math.random() * 20 + 10,
+                speedY, speedX, lean,
+                opacity: mode === 'Foggy' ? 0.3 : 0.6,
+                type: mode
+            };
+        }
+        update() {
+            requestAnimationFrame(() => this.update());
+            const modes = {
+                Drizzle: this.config.rainDrizzle,
+                Rain: this.config.rainRain,
+                Downpour: this.config.rainDownpour,
+                Storm: this.config.rainStorm,
+                Foggy: this.config.rainFoggy
+            };
+            let hasActive = Object.values(modes).some(v => v);
+            this.canvas.style.display = hasActive ? 'block' : 'none';
+            if (!hasActive) return;
+
+            this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+            for (let i = 0; i < this.drops.length; i++) {
+                let d = this.drops[i];
+                d.x += d.speedX;
+                d.y += d.speedY;
+                if (d.y > this.canvas.height || d.x > this.canvas.width) {
+                    d.y = -20;
+                    d.x = Math.random() * (this.canvas.width + d.lean) - d.lean;
+                }
+
+                this.ctx.strokeStyle = d.type === 'Foggy' ? 'rgba(200, 200, 200, 0.5)' : 'rgba(180, 200, 255, 0.6)';
+                this.ctx.lineWidth = d.type === 'Drizzle' ? 1 : (d.type === 'Storm' ? 2 : 1.5);
+                this.ctx.beginPath();
+                this.ctx.moveTo(d.x, d.y);
+                this.ctx.lineTo(d.x - d.speedX, d.y - d.len);
+                this.ctx.stroke();
+            }
+            if (modes.Foggy) {
+                this.ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+                this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+            }
+        }
+    }
+
+    const RAIN_SOUNDS = {
+        Drizzle: { g: 0.10, lp: 4500 },
+        Rain: { g: 0.22, lp: 5500 },
+        Downpour: { g: 0.38, lp: 7000 },
+        Storm: { g: 0.50, lp: 8000 },
+        Foggy: { g: 0.20, lp: 1800 }
+    };
+
+    class RainSound {
+        constructor(config) {
+            this.config = config;
+            this.ctx = null; this.noise = null; this.gain = null; this.lp = null;
+            this.nextThunder = 0;
+            const arm = () => {
+                if (!this.config.rainSound || !['rainDrizzle','rainRain','rainDownpour','rainStorm','rainFoggy'].some(k=>this.config[k])) return;
+                try { this.ensure(); } catch { return; }
+                if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+            };
+            ['pointerdown', 'mousedown', 'keydown'].forEach(ev => window.addEventListener(ev, arm, true));
+            setInterval(() => this.tick(), 150);
+        }
+        ensure() {
+            if (this.ctx) return;
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return;
+            const ctx = this.ctx = new AC();
+            const len = ctx.sampleRate * 2;
+            const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+            const d = buf.getChannelData(0);
+            let b0 = 0, b1 = 0, b2 = 0;
+            for (let i = 0; i < len; i++) {
+                const w = Math.random() * 2 - 1;
+                b0 = 0.99765 * b0 + w * 0.0990460;
+                b1 = 0.96300 * b1 + w * 0.2965164;
+                b2 = 0.57000 * b2 + w * 1.0526913;
+                d[i] = (b0 + b1 + b2 + w * 0.1848) * 0.25;
+            }
+            this.noise = buf;
+            const src = ctx.createBufferSource();
+            src.buffer = buf; src.loop = true;
+            const hp = ctx.createBiquadFilter();
+            hp.type = 'highpass'; hp.frequency.value = 400;
+            this.lp = ctx.createBiquadFilter();
+            this.lp.type = 'lowpass'; this.lp.frequency.value = 5000;
+            this.gain = ctx.createGain();
+            this.gain.gain.value = 0;
+            src.connect(hp); hp.connect(this.lp); this.lp.connect(this.gain); this.gain.connect(ctx.destination);
+            src.start();
+        }
+        thunder(vol) {
+            const ctx = this.ctx;
+            if (!ctx || ctx.state !== 'running') return;
+            const src = ctx.createBufferSource();
+            src.buffer = this.noise;
+            const lp = ctx.createBiquadFilter();
+            lp.type = 'lowpass'; lp.frequency.value = 180;
+            const g = ctx.createGain();
+            const t = ctx.currentTime;
+            g.gain.setValueAtTime(0.0001, t);
+            g.gain.linearRampToValueAtTime(Math.max(0.0002, vol * 3), t + 0.15);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + 3.2);
+            src.connect(lp); lp.connect(g); g.connect(ctx.destination);
+            src.start(t, Math.random());
+            src.stop(t + 3.4);
+        }
+        tick() {
+            const c = this.config;
+            let best = null, foggy = false;
+            for (const [key, mode] of [['rainDrizzle', 'Drizzle'], ['rainRain', 'Rain'], ['rainDownpour', 'Downpour'], ['rainStorm', 'Storm'], ['rainFoggy', 'Foggy']]) {
+                if (!c[key]) continue;
+                if (mode === 'Foggy') foggy = true;
+                if (!best || RAIN_SOUNDS[mode].g > best.g) best = Object.assign({ mode }, RAIN_SOUNDS[mode]);
+            }
+            const vol = clampVol(c.rainVolume) / 100;
+            const target = c.rainSound && best ? best.g * vol : 0;
+            // Browser audio must be armed by a user gesture.
+            if (!this.ctx) return;
+            const t = this.ctx.currentTime;
+            this.gain.gain.setTargetAtTime(target, t, 0.25);
+            if (best) this.lp.frequency.setTargetAtTime(foggy ? Math.min(best.lp, 2500) : best.lp, t, 0.25);
+            if (target > 0 && best.mode === 'Storm') {
+                const now = performance.now();
+                if (!this.nextThunder) this.nextThunder = now + 3000;
+                else if (now > this.nextThunder) {
+                    this.thunder(vol * 0.3);
+                    this.nextThunder = now + 7000 + Math.random() * 13000;
+                }
+            } else this.nextThunder = 0;
+        }
+    }
+
+    const BUBBLE_PALETTES = {
+        newyear: ['255, 215, 0', '255, 255, 255', '225, 45, 65', '195, 195, 205', '90, 165, 255'],
+        caramel: ['198, 134, 66', '224, 172, 105', '150, 90, 40', '245, 222, 179', '120, 72, 34']
+    };
+
+    class BubbleSystem {
+        constructor(config) {
+            this.config = config;
+            this.canvas = document.createElement('canvas');
+            this.canvas.id = 'bubble-canvas';
+            this.canvas.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:99999990;display:none;';
+            this.ctx = this.canvas.getContext('2d');
+            this.w = 0; this.h = 0;
+            this.parts = [];
+            this.resize();
+            for (let i = 0; i < 55; i++) this.parts.push(this.make(false));
+            for (let i = 0; i < 16; i++) this.parts.push(this.make(true));
+            window.addEventListener('resize', () => this.resize());
+            (document.body || document.documentElement).appendChild(this.canvas);
+            requestAnimationFrame((t) => this.loop(t));
+        }
+        resize() {
+            this.w = this.canvas.width = window.innerWidth;
+            this.h = this.canvas.height = window.innerHeight;
+        }
+        make(ring) {
+            return {
+                ring,
+                x: Math.random() * this.w, y: Math.random() * this.h,
+                r: ring ? 6 + Math.random() * 11 : 1.5 + Math.random() * 2.5,
+                vx: (Math.random() - 0.5) * 0.35, vy: -0.15 - Math.random() * 0.35,
+                a: ring ? 0.35 + Math.random() * 0.45 : 0.4 + Math.random() * 0.55,
+                pulse: Math.random() * Math.PI * 2,
+                hue: Math.random() * 360,
+                ci: Math.floor(Math.random() * 5)
+            };
+        }
+        color(p, alpha, now) {
+            const pal = this.config.bubblePalette;
+            if (pal === 'rainbow') return `hsla(${(now * 0.03 + p.hue) % 360}, 100%, 68%, ${alpha})`;
+            let rgb;
+            if (BUBBLE_PALETTES[pal]) rgb = BUBBLE_PALETTES[pal][p.ci % BUBBLE_PALETTES[pal].length];
+            else {
+                const h = this.config.bubbleColor;
+                rgb = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(', ');
+            }
+            return `rgba(${rgb}, ${alpha})`;
+        }
+        loop(now) {
+            requestAnimationFrame((t) => this.loop(t));
+            const cfg = this.config;
+            if (!cfg.bubbles) { this.canvas.style.display = 'none'; return; }
+            this.canvas.style.display = 'block';
+            const ctx = this.ctx, w = this.w, h = this.h;
+            const size = clampBubSize(cfg.bubbleSize), speed = clampBubSpeed(cfg.bubbleSpeed);
+            const margin = 40 * size;
+            ctx.clearRect(0, 0, w, h);
+            for (const p of this.parts) {
+                p.x += p.vx * speed; p.y += p.vy * speed;
+                if (p.y < -margin) { p.y = h + margin; p.x = Math.random() * w; }
+                else if (p.y > h + margin) { p.y = -margin; p.x = Math.random() * w; }
+                if (p.x < -margin) p.x = w + margin;
+                if (p.x > w + margin) p.x = -margin;
+                const radius = p.r * size;
+                const alpha = p.a * (0.8 + 0.2 * Math.sin(now * 0.002 + p.pulse));
+                ctx.save();
+                if (p.ring) {
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+                    ctx.strokeStyle = this.color(p, alpha, now);
+                    ctx.lineWidth = Math.max(1.2, 2.4 * Math.sqrt(size));
+                    ctx.shadowColor = this.color(p, 0.6, now);
+                    ctx.shadowBlur = 8 * Math.sqrt(size);
+                    ctx.stroke();
+                } else {
+                    const gr = radius * 3.5;
+                    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, gr);
+                    g.addColorStop(0, this.color(p, alpha, now));
+                    g.addColorStop(0.4, this.color(p, alpha * 0.45, now));
+                    g.addColorStop(1, this.color(p, 0, now));
+                    ctx.fillStyle = g;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, gr, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+        }
+    }
+
+    class PerfHud {
+        constructor(player, config) {
+            this.player = player; this.config = config;
+            this.frames = 0; this.last = performance.now();
+            const el = document.createElement('div');
+            el.id = 'perf-hud';
+            el.style.cssText = 'position:fixed;top:8px;right:12px;z-index:10000;pointer-events:none;display:none;gap:10px;padding:4px 10px;background:rgba(15,17,20,0.85);border:1px solid rgba(255,255,255,0.14);border-radius:4px;font:600 11px Montserrat,monospace,sans-serif;letter-spacing:0.5px;color:#e2e8f0;text-shadow:0 1px 2px rgba(0,0,0,0.85);user-select:none;';
+            el.innerHTML = '<span><span style="color:#94a3b8">FPS </span><b id="perf-fps">--</b></span><span style="opacity:.3">|</span><span><span style="color:#94a3b8">MEM </span><b id="perf-mem">--</b></span><span style="opacity:.3">|</span><span><span style="color:#94a3b8">PING </span><b id="perf-ping">--</b></span>';
+            this.el = el;
+            (document.body || document.documentElement).appendChild(el);
+            this.fpsEl = el.querySelector('#perf-fps');
+            this.memEl = el.querySelector('#perf-mem');
+            this.pingEl = el.querySelector('#perf-ping');
+            requestAnimationFrame((t) => this.loop(t));
+        }
+        loop(now) {
+            requestAnimationFrame((t) => this.loop(t));
+            this.frames++;
+            if (now - this.last < 500) return;
+            const show = !!this.config.perfHud;
+            this.el.style.display = show ? 'flex' : 'none';
+            if (show) {
+                this.fpsEl.textContent = Math.round(this.frames * 1000 / (now - this.last));
+                const m = performance.memory;
+                this.memEl.textContent = m ? Math.round(m.usedJSHeapSize / 1048576) + ' MB' : 'N/A';
+                const ping = this.player.ping;
+                this.pingEl.textContent = ping > 0 ? ping + ' ms' : 'N/A';
+                this.pingEl.style.color = ping < 60 ? '#6dff8c' : ping < 120 ? '#ffd45e' : '#ff6b6b';
+            }
+            this.frames = 0; this.last = now;
+        }
+    }
+        const engineMarkers=new Markers(player,config);
+        function reset(){engineMarkers.clear();engineMarkers._counts=null;engineMarkers._countsAt=0;player.x=0;player.y=0;player.sid=null;player.clan=0;player.ping=0;}
+        function track(p){
+            if(p[0]!==20||(p.length-1)%19||!alive)return;
+            for(let i=1;i+18<p.length;i+=19){
+                const type=p[i],owner=p[i+1],id=p[i+2]|p[i+3]<<8,x=p[i+4]|p[i+5]<<8,y=p[i+6]|p[i+7]<<8,flags=p[i+8],clan=p[i+12],health=p[i+13]/255*100;
+                engineMarkers.track(type,owner,id,x,y,flags,clan,health);
+                if(type===0&&id===myId){player.x=x;player.y=y;player.clan=clan;player.sid=owner;}
+            }
+        }
+        function ping(p){if(p[0]===15&&Number.isFinite(p[1])&&p[1]>=0&&p[1]<=60000)player.ping=p[1];}
+        let started=false,drawInstalled=false,rain=null,bubble=null,visuals=null,perf=null,sound=null,night=null,blur=null,updateSnowConfig=null;
+        let lastRain='';
+        function installDraw(){
+            if(drawInstalled||!window.CanvasRenderingContext2D?.prototype)return;
+            drawInstalled=true;
+    const original_draw_image = CanvasRenderingContext2D.prototype.drawImage;
+    const spriteKinds = new WeakMap();
+    const spinSpikeNames = new Set(['spike.png', 'hard_spike.png', 'big_spike.png', 'ice_spike.png']);
+
+    function isSpinSpike(img) {
+        if (!(img instanceof HTMLImageElement) || !img.src) return false;
+        const file = img.src.toLowerCase().split('?')[0].split('/').pop();
+        return spinSpikeNames.has(file);
+    }
+
+    function spikeDest(img, args) {
+        if (args.length === 2) return { x: args[0], y: args[1], w: img.width, h: img.height, src: null };
+        if (args.length === 4) return { x: args[0], y: args[1], w: args[2], h: args[3], src: null };
+        if (args.length === 8) return { x: args[4], y: args[5], w: args[6], h: args[7], src: args.slice(0, 4) };
+        return null;
+    }
+
+    function drawSpinningSpike(ctx, img, args) {
+        const dest = spikeDest(img, args);
+        if (!dest || !dest.w || !dest.h) return false;
+        const speed = clampSpin(config.spinSpeed);
+        const rotation = (performance.now() / 1000 * speed) % (Math.PI * 2);
+        ctx.save();
+        ctx.translate(dest.x + dest.w / 2, dest.y + dest.h / 2);
+        ctx.rotate(rotation);
+        if (dest.src) original_draw_image.call(ctx, img, dest.src[0], dest.src[1], dest.src[2], dest.src[3], -dest.w / 2, -dest.h / 2, dest.w, dest.h);
+        else original_draw_image.call(ctx, img, -dest.w / 2, -dest.h / 2, dest.w, dest.h);
+        ctx.restore();
+        return true;
+    }
+
+    function spriteKind(img) {
+        if (!(img instanceof HTMLImageElement)) return null;
+        let kind = spriteKinds.get(img);
+        if (kind === undefined) {
+            const src = (img.src || '').toLowerCase();
+            kind = src.includes('trap') ? 'trap' : (src.includes('spike') ? 'spike' : null);
+            spriteKinds.set(img, kind);
+        }
+        return kind;
+    }
+
+    CanvasRenderingContext2D.prototype.drawImage = function (img, ...args) {
+        const cfg = config;
+        const spin = cfg && cfg.spinSpikes && this.canvas && this.canvas.id === 'game-canvas' && isSpinSpike(img);
+        let result;
+        if (spin && drawSpinningSpike(this, img, args)) result = undefined;
+        else result = original_draw_image.apply(this, arguments);
+        try {
+            const markers = engineMarkers;
+            if (markers && this.canvas && this.canvas.id === 'game-canvas') {
+                if (markers.debug && img instanceof HTMLImageElement) markers.debugSprite(this, img, args);
+                if (markers.config.itemCounter) markers.drawSlotCount(this, img, args);
+                if (markers.config.markers) {
+                    const sprite = spriteKind(img);
+                    if (sprite) markers.mark(this, sprite, img, args);
+                    else markers.markLearned(this, img, args);
+                }
+            }
+        } catch (err) {}
+        return result;
+    };
+        }
+        function wake(key){
+            if(!started)return;
+            const a=clampNight(config.nightDarkness)/100,edge=Math.min(a+.3,.92);
+            night.style.background='radial-gradient(rgba(0, 0, 0, '+a+') 40%, rgba(0, 0, 0, '+edge+') 100%)';
+            night.style.display=config.nightMode?'block':'none';
+            blur.style.display=config.blur?'block':'none';
+            updateSnowConfig();
+            const sig=['rainDrizzle','rainRain','rainDownpour','rainStorm','rainFoggy'].map(k=>config[k]).join('/');
+            if(lastRain!==sig||['nightMode','nightDarkness','snow','snowColor','blur'].includes(key)){lastRain=sig;rain.initDrops();}
+            rain.canvas.style.display=nxSkidRain.some(([k])=>config[k])?'block':'none';
+            bubble.canvas.style.display=config.bubbles?'block':'none';
+            if(!config.perfHud)perf.el.style.display='none';
+        }
+        function start(){
+            if(started||!document.body)return;
+            started=true;
+            night=document.createElement('div');night.className='night-card';night.id='nx-skid-night';
+            night.style.cssText='position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 8;';
+            blur=document.createElement('div');blur.id='nx-skid-edge-blur';
+            blur.style.cssText='position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 7; display: none; backdrop-filter: blur(8px); mask-image: radial-gradient(ellipse at center, transparent 40%, black 100%); -webkit-mask-image: radial-gradient(ellipse at center, transparent 40%, black 100%);';
+            document.body.append(night,blur);
+            visuals=new Visuals(player,config,engineMarkers);
+            rain=new RainSystem(config);
+            bubble=new BubbleSystem(config);
+            perf=new PerfHud(player,config);
+            sound=new RainSound(config);
+            {
+    const snowCanvas = document.createElement('canvas');
+    snowCanvas.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:99999999;';
+    const snowCtx = snowCanvas.getContext('2d');
+    const snowflakes = [];
+    const maxSnowflakes = 40;
+    let snowRGB = '255, 255, 255';
+
+    function applySnow() {
+        const cfg = config;
+        const hex = cfg.snowColor;
+        snowRGB = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(', ');
+        snowCanvas.style.display = cfg.snow ? 'block' : 'none';
+    }
+
+    function resizeSnow() {
+        snowCanvas.width = window.innerWidth;
+        snowCanvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeSnow);
+
+    function createSnowflake() {
+        return {
+            x: Math.random() * snowCanvas.width,
+            y: Math.random() * snowCanvas.height - snowCanvas.height,
+            radius: Math.random() * 4 + 2.5,
+            speedY: Math.random() * 1.5 + 0.5,
+            speedX: Math.random() * 1 - 0.5,
+            opacity: Math.random() * 0.2 + 0.8
         };
     }
+
+    function initSnow() {
+        resizeSnow();
+        for (let i = 0; i < maxSnowflakes; i++) snowflakes.push(createSnowflake());
+        if (!document.body.contains(snowCanvas)) document.body.appendChild(snowCanvas);
+        applySnow();
+        requestAnimationFrame(updateSnow);
+    }
+
+    function updateSnow() {
+        requestAnimationFrame(updateSnow);
+        if (!config.snow) return;
+        snowCtx.clearRect(0, 0, snowCanvas.width, snowCanvas.height);
+        for (let i = 0; i < snowflakes.length; i++) {
+            const flake = snowflakes[i];
+            flake.x += flake.speedX;
+            flake.y += flake.speedY;
+            if (flake.y > snowCanvas.height) { flake.y = -10; flake.x = Math.random() * snowCanvas.width; }
+            if (flake.x > snowCanvas.width) flake.x = 0;
+            if (flake.x < 0) flake.x = snowCanvas.width;
+            const gradient = snowCtx.createRadialGradient(flake.x, flake.y, 0, flake.x, flake.y, flake.radius);
+            gradient.addColorStop(0, `rgba(${snowRGB}, ${flake.opacity})`);
+            gradient.addColorStop(0.3, `rgba(${snowRGB}, ${flake.opacity * 0.9})`);
+            gradient.addColorStop(1, `rgba(${snowRGB}, 0)`);
+            snowCtx.fillStyle = gradient;
+            snowCtx.beginPath();
+            snowCtx.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
+            snowCtx.fill();
+        }
+    }
+                updateSnowConfig=applySnow;
+                initSnow();
+            }
+            wake();
+        }
+        function init(){installDraw();if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true});}
+        return {reset,track,ping,wake,init};
+    })();
+    function nxSkidReset(){nxSkidEngine.reset();}
+    function nxSkidTrack(p){nxSkidEngine.track(p);}
+    function nxSkidPingPacket(p){nxSkidEngine.ping(p);}
+    function nxSkidWake(key){nxSkidEngine.wake(key);}
+    function nxSkidInit(){nxSkidEngine.init();}
+
     function nxSkidLmaoPanel(){
         const wrap=document.createElement('div');wrap.className='aio-appearance-card';wrap.dataset.skidModule='lmao';
         const title=document.createElement('div');title.className='aio-appearance-title';title.textContent='lmao — Visuals';wrap.append(title);
-        const note=document.createElement('p');note.style.cssText='font:12px/1.5 system-ui;color:#aab8bf';note.textContent='Visual features only. Item Counter is an estimate based on recently observed structures (~). Rain audio starts after a user gesture.';wrap.append(note);
+        const note=document.createElement('p');note.style.cssText='font:12px/1.5 system-ui;color:#aab8bf';note.textContent='Original lmao 99.9 visual effects. Counters use observed game objects. Rain audio starts after a user gesture.';wrap.append(note);
         for(const [group,rows] of nxSkidGroups){
             const header=document.createElement('strong');header.textContent=group;header.style.cssText='display:block;margin:12px 0 4px;color:#92b5c7';wrap.append(header);
             for(const [key,label,min,max,step] of rows){
@@ -6108,7 +6895,7 @@
                 else if(typeof nxSkidDefaults[key]==='number'){input.type='number';input.min=min;input.max=max;input.step=step;input.className='aio-bind';input.style.width='76px';}
                 else input.type='color';
                 if(input.type==='checkbox')input.checked=nxSkidLmao[key];else input.value=nxSkidLmao[key];
-                input.addEventListener('change',()=>{const v=input.type==='checkbox'?input.checked:input.type==='number'?Number(input.value):input.value;Object.assign(nxSkidLmao,nxSkidNormalize({...nxSkidLmao,[key]:v}));if(input.type!=='checkbox')input.value=nxSkidLmao[key];save();nxSkidWake();if(key==='arrows')renderPlayerArrow();});
+                input.addEventListener('change',()=>{const v=input.type==='checkbox'?input.checked:input.type==='number'?Number(input.value):input.value;Object.assign(nxSkidLmao,nxSkidNormalize({...nxSkidLmao,[key]:v}));if(input.type!=='checkbox')input.value=nxSkidLmao[key];save();nxSkidWake(key);if(key==='arrows')renderPlayerArrow();});
                 row.append(input);wrap.append(row);
             }
         }
@@ -6116,7 +6903,7 @@
     }
     nxSkidModules.set('lmao',{panel:nxSkidLmaoPanel});
     function nxSkidPanel(){const el=document.createElement('section');for(const mod of nxSkidModules.values())el.append(mod.panel());collapseGroup(el,'Skid');return el;}
-    function nxSkidInit(){nxSkidInstallDraw();document.addEventListener('visibilitychange',nxSkidWake);window.addEventListener('resize',nxSkidWake);for(const type of ['pointerdown','keydown'])window.addEventListener(type,nxSkidSoundArm,true);setInterval(nxSkidSoundTick,500);if(document.body)nxSkidWake();else window.addEventListener('load',nxSkidWake,{once:true});}
+
 
 
     // Global HUD defaults: closed visual-only schema, identical client/relay.
