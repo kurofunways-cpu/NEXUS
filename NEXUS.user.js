@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.123
+// @version      3.9.124
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.123';
+    const NX_VERSION='3.9.124';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -50,7 +50,8 @@
     let playerArrows = new Map(), clearSince = null, hadPlayers = false;
     let heldItem = null, manualSelection = null, snapshot = 0, lastPlacedSnapshot = -1;
     let aim = null, serverAim = null, wood = null, stone = null, attacking = false, autoAttacking = false;
-    let creatorDirectionState=null;
+    let creatorDirectionState=null,creatorDirectionNativeSync=false;
+    const creatorDirectionPointer={};
     let millJob = null, inventory = [], restorePending = null;
     let manualUntil=0, batchPending=null, millFailures=0, retryAt=0, millCount=null, counterSignature=null, lastAttemptMove=0, restoreFault=false;
     const MILL_LIMIT=8, MANUAL_QUIET=300, MILL_ACK_QUIET=30, MILL_ACK_TIMEOUT=150;
@@ -911,7 +912,7 @@
                 syncUI();
             }
             if ((p[0] === 0 || p[0] === 2) && p.length === 2){noteSelection(p[0],p[1]);holdOneManualSelection(p[0],p[1]);}
-            if (p[0] === 13 && p.length === 3) aim = [p[1],p[2]];
+            if (p[0] === 13 && p.length === 3&&!creatorDirectionNativeSync) aim = [p[1],p[2]];
             if (p[0] === 19 || p[0] === 9) {nativeAttackKind=p[0];attacking = true;if(batchPending)batchPending.manual=true;holdOneManualAttack(true);}
             if (p[0] === 18 || p[0] === 8){attacking = false;holdOneManualAttack(false);}
             if (p[0] === 23) {autoAttacking = p.length>1 ? !!p[1] : !autoAttacking;if(batchPending)batchPending.manual=true;}
@@ -4633,7 +4634,7 @@
     },true);
     window.addEventListener('mouseup',e=>{if(e.isTrusted&&e.button===0)holdOneManualAttack(false);},true);
     window.addEventListener('blur',stop);
-    document.addEventListener('visibilitychange',()=>{stop();if(document.hidden)attacking=false;});
+    document.addEventListener('visibilitychange',()=>{stop();if(document.hidden)attacking=false;if(creatorDirectionState)creatorDirectionState.nativeDirty=true;});
     document.addEventListener('focusin',()=>{ if (editing()) stop(); });
     document.addEventListener('click', e => {
         if (!(e.target instanceof Element)) return;
@@ -4862,18 +4863,30 @@
     function creatorDirectionAllowed(){
         return !!(secretAuthorized&&secretModule&&alive&&ws?.readyState===1&&ws.bufferedAmount<2048&&
             !creatorPending&&!millJob&&!holdOneDown&&!holdSpinActive&&!qOneDown&&!foodKeyDown&&
-            !nxPadState?.buildType&&!manualSelection&&!capture&&!blocked()&&!automationBlocked()&&
-            holdOneWeaponSlot(heldItem)>=0);
+            !nxPadState?.buildType&&!manualSelection&&!capture&&
+            (document.hidden||!blocked())&&!automationBlocked()&&holdOneWeaponSlot(heldItem)>=0);
     }
     function creatorDirectionClear(restore=false){
         const previous=creatorDirectionState;creatorDirectionState=null;
-        if(!restore||!previous||previous.socket!==ws||!creatorDirectionAllowed()||!aim||aim.length!==2)return;
-        try{send(13,...aim);}catch{}
+        if(!restore||!previous||previous.socket!==ws||!creatorDirectionAllowed())return;
+        // Restore the physical pointer, not the last synthetic target.
+        let direction=aim;
+        if(!document.hidden&&holdSpinMouse){
+            const canvas=get('game-canvas'),rect=canvas?.getBoundingClientRect();
+            if(rect?.width>0&&rect?.height>0){
+                const x=holdSpinMouse.x-rect.left-rect.width/2,y=holdSpinMouse.y-rect.top-rect.height/2;
+                if(Math.hypot(x,y)>3)direction=spinAngleBytes(Math.atan2(y,x));
+                creatorDirectionNativeSync=true;
+                try{canvas.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,cancelable:true,composed:true,view:window,clientX:holdSpinMouse.x,clientY:holdSpinMouse.y}));}catch{}
+                finally{creatorDirectionNativeSync=false;}
+            }
+        }
+        if(direction?.length===2)try{aim=direction.slice();send(13,...direction);}catch{}
     }
     function creatorDirectionActive(now,checkUi=true){
         const d=creatorDirectionState;
         if(!d||!secretAuthorized||d.module!==secretModule||d.socket!==ws||d.life!==creatorLife||
-            now<d.at||now-d.at>250||!alive||document.hidden||opened||creatorPending||millJob||
+            now<d.at||now-d.at>1000||!alive||creatorPending||millJob||
             holdOneDown||holdSpinActive||qOneDown||foodKeyDown||nxPadState?.buildType||manualSelection||capture)return null;
         return !checkUi||creatorDirectionAllowed()?d:null;
     }
@@ -4885,19 +4898,32 @@
         const angle=creatorRuntimeCall('direction',[Object.freeze({now,life:creatorLife,players:Object.freeze(players)})],null);
         if(!Number.isFinite(angle)||Math.abs(angle)>Math.PI){creatorDirectionClear(true);return;}
         const direction=spinAngleBytes(angle),prior=creatorDirectionActive(now,false);
-        const base=aim?.length===2?(aim[0]|aim[1]<<8)*2*Math.PI/65535-Math.PI:angle;
-        const state={module:secretModule,socket:ws,life:creatorLife,at:now,angle,base,offset:0,
-            started:prior?.started??now,direction,sentAt:prior?.sentAt??-Infinity};
+        const changed=!prior||prior.direction[0]!==direction[0]||prior.direction[1]!==direction[1];
+        const state={module:secretModule,socket:ws,life:creatorLife,at:now,angle,direction,
+            sentAt:prior?.sentAt??-Infinity,nativeAt:prior?.nativeAt??-Infinity,nativeDirty:prior?.nativeDirty??true};
         creatorDirectionState=state;
-        if(!prior||prior.direction[0]!==direction[0]||prior.direction[1]!==direction[1]||now-state.sentAt>=120){
-            try{send(13,...direction);state.sentAt=now;}catch{creatorDirectionClear(false);}
+        // The network direction is packet-driven, including in a hidden
+        // tab. Do not rely on requestAnimationFrame or background timers.
+        if(changed||now-state.sentAt>=120){
+            try{send(13,...direction);state.sentAt=now;}catch{creatorDirectionClear(false);return;}
+        }
+        // Let the game render its own camera/avatar from its native pointer.
+        // Never feed private angles through the gamepad canvas-rotation hook.
+        // Do not generate any pointer events in a hidden document.
+        if(!document.hidden&&(changed||state.nativeDirty||now-state.nativeAt>=200)){
+            state.nativeDirty=false;
+            creatorDirectionNativeSync=true;
+            try{if(nxPadNativeAim(creatorDirectionPointer,angle,1))state.nativeAt=now;}
+            catch{}finally{creatorDirectionNativeSync=false;}
         }
     }
     function creatorDirectionPacket(p,data,now){
-        // Keep the original native packet for input bookkeeping; replace
-        // only its direction bytes when the authenticated capability is active.
+        // Keep physical mouse input available for restoration. Only native
+        // direction fields are replaced; never originate an attack packet.
         if(!p||p.length!==3||![13,9,19].includes(p[0]))return data;
-        const d=creatorDirectionActive(now);return d?new Uint8Array([p[0],...d.direction]):data;
+        const d=creatorDirectionActive(now);if(!d)return data;
+        if(p[0]===13&&!creatorDirectionNativeSync)d.nativeDirty=true;
+        return new Uint8Array([p[0],...d.direction]);
     }
     function creatorFrame(scan,now){
         if(!secretAuthorized||!secretModule||!alive||!scan||creatorPending||qOneDown)return;
@@ -7337,7 +7363,7 @@ function nxMobileInit(){
         s.nativeAimPoint=point;return true;
     }
     function nxPadVisualAim(){
-        const privateDirection=creatorDirectionActive(performance.now(),false);if(privateDirection)return privateDirection;
+        if(creatorDirectionActive(performance.now()))return null;
         const s=nxPadState;
         if(!s?.visualAim||!s.gameArmed||!s.armed||s.socket!==ws||!alive||document.hidden||holdSpinActive||cfg.nxGamepad?.localAimSync===false)return null;
         return s.visualAim;
