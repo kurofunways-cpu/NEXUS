@@ -1,14 +1,26 @@
-# NEXUS — regras permanentes para skins de chapéus
+# NEXUS — regras permanentes para skins
 
-- Criar inicialmente 20 artes distintas por tipo de chapéu; completar a coleção com 5 modelos adicionais quando apropriado, como as coleções atuais de 25. Nunca criar simples recolorações da mesma arte.
-- Cada skin feita por IA precisa incluir **duas mãozinhas redondas**, uma acima e outra abaixo do lado frontal, seguindo o exemplo Happy Face. Usar contorno escuro, forma legível e cores compatíveis com o desenho. Preservar a perspectiva superior e a orientação nativa do jogo.
-- O helper `nxHatHandsCollection` aplica o detalhe às artes próprias do NEXUS. Toda nova coleção deve passar por esse helper (ou marcar `nxHands:2` somente quando a arte já tiver exatamente o detalhe desenhado manualmente).
-- Preservar a silhueta, proporção, fundo transparente, estética Sploop.io, IDs existentes, favoritos, skins escolhidas, camadas das armas e funcionamento do catálogo. Evitar elementos que confundam a área de ataque ou escondam as armas.
-- Não alterar a arte original nativa, Happy Face (criação humana, categoria Players) nem artes de outros jogadores da Community sem autorização.
-- Verificar as artes no catálogo, clipboard e partida real. As posições e proporções das mãos podem precisar de ajuste visual após o teste no jogo.
+A partir de v3.9.113, substituir a antiga meta de 20–25 artes: **somente duas skins feitas por IA por tipo de chapéu**, 24 no total, para as 12 categorias. Manter a Happy Face original de autoria humana em Players e preservar a Community e os chapéus nativos.
 
-## Progresso
+- Ler o nome e a descrição da função de cada chapéu antes de criar a arte. Referências: https://sploop.io/ e https://greasyfork.org/es/scripts/541381-best-advanced-hack-in-2025-sploop-io/code (descrições de 11 chapéus no catálogo).
+- Estilo Happy Face: personagem visto de cima, rosto legível, contorno escuro grosso, cores planas, fundo transparente, duas mãozinhas redondas e direção frontal +X. Usar temas distintos coerentes com a função; não fazer apenas recolorações.
+- SVG 256×256, com o rosto central e mãos nos pontos (180,52) e (180,204); evitar sobreposição exagerada das armas.
+- Manter IDs estáveis, autorSource ai/players, favoritos e Community. Validar visualmente o jogo; não alterar a mecânica dos equipamentos.
+- As antigas 99 artes de IA foram retiradas do catálogo e do código atual. IDs antigos podem permanecer no histórico Git e no relay para compatibilidade com instalações anteriores.
 
-Winter Hat, Bush Hat, Crystal Gear e Spike Gear: 25 personalizações por coleção. Happy Face é a única criação humana integrada nessa contagem; as outras 99 artes recebem as mãozinhas.
+## Coleção atual
 
-Pendentes: Berserker Gear, Jungle Gear, Immunity Gear, Boost Hat, Apple Hat, Scuba Gear, Hood, Demolist.
+| Chapéu | Tema | Skins |
+|---|---|---|
+| Bush Hat | Camuflagem | Leaf Buddy / Mushroom Buddy |
+| Berserker Gear | Dano corpo a corpo | Rage Bull / Knockout |
+| Jungle Gear | Regeneração | Herbal Heart / Jungle Medic |
+| Crystal Gear | Redução de dano | Amethyst Guard / Ice Guardian |
+| Spike Gear | Reflexão de dano | Prickly Pal / Spike Shell |
+| Immunity Gear | Vida extra | Heart Guard / Golden Shield |
+| Boost Hat | Velocidade | Thunder Dash / Rocket Rush |
+| Apple Hat | Maçãs melhores | Crimson Apple / Golden Apple |
+| Scuba Gear | Velocidade no oceano | Bubble Diver / Octo Swim |
+| Hood | Invisibilidade imóvel | Quiet Ghost / Shadow Ninja |
+| Demolist | Destruição de construções | Wrecking Crew / Wall Breaker |
+| Winter Hat | Tema de inverno | Cozy Knit / Frosty Friend |
