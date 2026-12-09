@@ -36,3 +36,7 @@ Consultar [SKIN_GUIDELINES.md](SKIN_GUIDELINES.md) em todos os novos chats sobre
 ## Skid — fidelidade aos scripts originais
 
 Em todos os novos chats, preservar literalmente os renderizadores, partículas, gradientes, cores, tamanhos, opacidades, velocidades, áudio e camadas de **todas** as opções visuais do script original. Não reinterpretar, modernizar ou substituir por uma aproximação. Para lmao, a referência é o arquivo original `message.txt` (lmao 99.9) fornecido pelo usuário. O NEXUS integra apenas os controles, as preferências salvas, o ciclo de inicialização e a leitura de pacotes já existente; não importa automações, alterações de texturas, falsificação de eventos ou outro WebSocket. A aparência do menu de configuração continua a do NEXUS. As opções permanecem opt-in e as preferências existentes são preservadas.
+
+### Primeiro uso — NEXUS peers (v3.9.112)
+
+Novos usuários têm os dois interruptores de peers ativados ao aceitar o aviso inicial com OK, que informa o compartilhamento público de posição e skin do chapéu, inclusive em segundo plano. Fechar o aviso sem aceitar mantém ambos desligados. Preferências anteriores são preservadas. Os padrões globais de outras opções continuam a ser aplicados automaticamente; o botão de publicação fica no Secret, sem botão manual no Game HUD.

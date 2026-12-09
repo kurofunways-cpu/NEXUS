@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.111
+// @version      3.9.112
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.111';
+    const NX_VERSION='3.9.112';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -25,7 +25,7 @@
     };
     // Default both switches on after the first explicit sharing decision.
     // Existing choices, including an explicit opt-out, take precedence.
-    if(Object.prototype.hasOwnProperty.call(stored,'nexusPeers'))cfg.nexusDefaultOffered=true;
+    if(stored.nexusDefaultOffered===undefined&&Object.prototype.hasOwnProperty.call(stored,'nexusPeers'))cfg.nexusDefaultOffered=true;
     if(cfg.nexusPublicConsent!==true)cfg.nexusPeers=false;
     delete cfg.nexusRoom;
     delete cfg.winterHatForOthers;
@@ -5468,7 +5468,7 @@
         for(const [id,key] of [['aio-preferred-mode','preferredServerMode'],['aio-preferred-region','preferredServerRegion']]){const select=root.querySelector('#'+id);if(select){if(select.value!==cfg[key])select.value=cfg[key];select.disabled=!cfg.preferFrankfurt;}}
         const peerCheck=root.querySelector('#aio-nexus-peers');if(peerCheck)peerCheck.checked=!!cfg.nexusPeers;
         const bgCheck=root.querySelector('#aio-peer-background');if(bgCheck)bgCheck.checked=!!cfg.nexusBackground;
-        nxGlobalPeerHint();
+
         const state=!secretAuthorized?'Locked':!cfg.autoPowerMill?'Disabled':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':effectiveMillCount()>=MILL_LIMIT?(millCount===null?'Estimated mill limit reached · awaiting counter':'PowerMill limit reached (8/8)'):restoreFault?'Paused · select a weapon manually':manualSelection||performance.now()<manualUntil?'Paused · manual selection':batchPending?'Waiting for placement confirmation':performance.now()<retryAt?'Paused · placement retry':!movement?'Waiting for movement':millLastTry&&ownPosition&&ownPosition.x===millLastTry.x&&ownPosition.y===millLastTry.y?'Waiting for next position':'Ready to place';
         setText(root.querySelector('#aio-status'),state);
         root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Press a key':keyLabel(cfg[b.dataset.aioBind])));
@@ -7044,7 +7044,7 @@
                 group.classList.toggle('aio-collapsed',collapsed);
                 heading.textContent=(collapsed?'▸ ':'▾ ')+group.dataset.aioGroup;heading.setAttribute('aria-expanded',String(!collapsed));
             }
-            nxGlobalPeerHint();
+    
         }
     }
     async function nxHudFetch(requireV2=false){
@@ -7067,13 +7067,6 @@
             if(JSON.stringify(next)!==JSON.stringify(current))nxHudApply(next);
         }catch{/* Offline or older Worker: keep local settings. */}
         finally{nxGlobalDefaultsPending=false;}
-    }
-    function nxGlobalPeerHint(){
-        const hint=get('nx-global-peer-recommend');if(!hint)return;
-        const peers=!!cfg.nexusPeerSuggested&&!cfg.nexusPublicConsent;
-        const background=!!cfg.nexusBackgroundSuggested&&!cfg.nexusBackground;
-        hint.hidden=!peers&&!background;
-        setText(hint,peers?'Creator recommends enabling NEXUS peers.':background?'Creator recommends enabling background sharing.':'');
     }
     function nxHudCard(admin=false){
         const card=document.createElement('div');card.className='aio-appearance-card';
@@ -7343,7 +7336,7 @@
             const peers=document.createElement('div');peers.className='aio-appearance-card';
             peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">See other NEXUS players on your server and share your position and hat skin with them.</div><label class="aio-row">Share position and show yellow arrows <input type="checkbox" id="aio-nexus-peers"></label><label class="aio-row">Share while tab is in background <input type="checkbox" id="aio-peer-background"></label><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div><div id="aio-peer-detail" style="font:10px/1.5 system-ui;color:#aab8bf;overflow-wrap:anywhere"></div>';
             automation.append(peers);
-            const recommend=document.createElement('p');recommend.id='nx-global-peer-recommend';recommend.hidden=true;peers.append(recommend);
+
             peers.querySelector('#aio-nexus-peers').addEventListener('change',e=>{cfg.nexusPeers=e.target.checked;cfg.nexusPublicConsent=e.target.checked;cfg.nexusDefaultOffered=true;save();disconnectPeers();if(e.target.checked)directoryNext=0;peerTick();syncUI();});
             peers.querySelector('#aio-peer-background').addEventListener('change',e=>{cfg.nexusBackground=e.target.checked;save();peerTick();syncUI();});
             const appearance=document.createElement('section');
@@ -7353,7 +7346,7 @@
             const diagnosticBtn=document.createElement('button');diagnosticBtn.type='button';diagnosticBtn.className='aio-bind';diagnosticBtn.textContent='Copy HUD diagnostics';
             diagnosticBtn.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(hudDiagnostics());diagnosticBtn.textContent='Copied';}catch{const area=document.createElement('textarea');area.value=hudDiagnostics();area.readOnly=true;area.style.cssText='width:100%;height:130px;';diagnosticRow.after(area);area.select();}});
             diagnosticRow.append(document.createTextNode('Troubleshooting'),diagnosticBtn);appearance.append(diagnosticRow);
-            appearance.append(nxHudCard());root.append(appearance); collapseGroup(appearance,'Game HUD');
+            root.append(appearance); collapseGroup(appearance,'Game HUD');
             for(const [id,field] of [["aio-home-theme-toggle","homeTheme"],["aio-game-theme-toggle","gameTheme"],["aio-clean-menu","cleanMenu"],["aio-top-navigation","topNavigation"],["aio-show-logo","showLogo"],["aio-show-extras","showExtras"]]){
                 appearance.querySelector('#'+id).addEventListener('change',e=>{cfg[field]=e.target.checked;save();setupGameTheme();setupHomeTheme();syncServerLock();renderServerList();syncUI();});
             }
@@ -7425,17 +7418,67 @@
 
 
     const nxPeerWelcomeLanguages={
-        en:['English','Language','Play together','See other NEXUS players with yellow arrows. Turn on position and hat skin sharing in Automation.'],
-        pt:['Português','Idioma','Jogue junto','Veja outros jogadores NEXUS com setas amarelas. Ative o compartilhamento de posição e skin do chapéu em Automation.'],
-        de:['Deutsch','Sprache','Zusammen spielen','Sieh andere NEXUS-Spieler mit gelben Pfeilen. Aktiviere das Teilen deiner Position und deines Hut-Skins unter Automation.'],
-        es:['Español','Idioma','Juega en equipo','Ve a otros jugadores NEXUS con flechas amarillas. Activa el intercambio de posición y aspecto del sombrero en Automation.'],
-        fr:['Français','Langue','Jouez ensemble','Repérez les autres joueurs NEXUS grâce aux flèches jaunes. Activez le partage de votre position et du skin de votre chapeau dans Automation.'],
-        ru:['Русский','Язык','Играйте вместе','Видите других игроков NEXUS по жёлтым стрелкам. Включите обмен позицией и скином шляпы в Automation.'],
-        tr:['Türkçe','Dil','Birlikte oyna','Diğer NEXUS oyuncularını sarı oklarla gör. Konum ve şapka görünümü paylaşımını Automation bölümünden aç.'],
-        pl:['Polski','Język','Graj razem','Zobacz innych graczy NEXUS dzięki żółtym strzałkom. Włącz udostępnianie pozycji i skórki kapelusza w Automation.'],
-        it:['Italiano','Lingua','Gioca insieme','Vedi gli altri giocatori NEXUS con frecce gialle. Attiva la condivisione di posizione e skin del cappello in Automation.'],
-        uk:['Українська','Мова','Грайте разом','Бачте інших гравців NEXUS за жовтими стрілками. Увімкніть обмін позицією та скіном капелюха в Automation.']
-    };
+  "en": [
+    "English",
+    "Language",
+    "Play together",
+    "OK turns on yellow arrows and shares your game position and hat skin in the server’s public room, even in the background. Turn off anytime in Automation."
+  ],
+  "pt": [
+    "Português",
+    "Idioma",
+    "Jogue junto",
+    "OK ativa as setas amarelas e compartilha sua posição no jogo e skin do chapéu na sala pública do servidor, mesmo em segundo plano. Desative em Automation."
+  ],
+  "de": [
+    "Deutsch",
+    "Sprache",
+    "Zusammen spielen",
+    "OK aktiviert gelbe Pfeile und teilt deine Spielposition und deinen Hut-Skin im öffentlichen Serverraum, auch im Hintergrund. Unter Automation deaktivierbar."
+  ],
+  "es": [
+    "Español",
+    "Idioma",
+    "Juega en equipo",
+    "OK activa las flechas amarillas y comparte tu posición en el juego y el aspecto de tu sombrero en la sala pública del servidor, incluso en segundo plano. Desactívalo en Automation."
+  ],
+  "fr": [
+    "Français",
+    "Langue",
+    "Jouez ensemble",
+    "OK active les flèches jaunes et partage votre position en jeu et le skin de votre chapeau dans le salon public du serveur, même en arrière-plan. Désactivez dans Automation."
+  ],
+  "ru": [
+    "Русский",
+    "Язык",
+    "Играйте вместе",
+    "OK включает жёлтые стрелки и обмен позицией в игре и скином шляпы в публичной комнате сервера, даже в фоне. Отключить можно в Automation."
+  ],
+  "tr": [
+    "Türkçe",
+    "Dil",
+    "Birlikte oyna",
+    "OK sarı okları açar ve oyun konumunu, şapka görünümünü sunucunun herkese açık odasında arka planda da paylaşır. Automation bölümünden kapatabilirsin."
+  ],
+  "pl": [
+    "Polski",
+    "Język",
+    "Graj razem",
+    "OK włącza żółte strzałki i udostępnia pozycję w grze oraz skórkę kapelusza w publicznym pokoju serwera, także w tle. Wyłącz w Automation."
+  ],
+  "it": [
+    "Italiano",
+    "Lingua",
+    "Gioca insieme",
+    "OK attiva le frecce gialle e condivide la posizione in gioco e la skin del cappello nella stanza pubblica del server, anche in background. Disattiva in Automation."
+  ],
+  "uk": [
+    "Українська",
+    "Мова",
+    "Грайте разом",
+    "OK вмикає жовті стрілки та обмін позицією в грі й скіном капелюха в публічній кімнаті сервера, навіть у фоні. Вимкнути можна в Automation."
+  ]
+};
     function nxPeerWelcomeLanguage(preferred,languages){
         if(Object.prototype.hasOwnProperty.call(nxPeerWelcomeLanguages,preferred))return preferred;
         for(const tag of languages||[]){
@@ -7444,9 +7487,9 @@
         }
         return 'en';
     }
-    function nxPeerWelcomeChoice(language){
-        // Acknowledging the welcome is not consent to transmit position.
-        return {nexusDefaultOffered:true,nexusWelcomeLanguage:nxPeerWelcomeLanguage(language,[])};
+    function nxPeerWelcomeChoice(language,accepted){
+        const enabled=accepted===true;
+        return {nexusDefaultOffered:true,nexusWelcomeLanguage:nxPeerWelcomeLanguage(language,[]),nexusPeers:enabled,nexusPublicConsent:enabled,nexusBackground:enabled};
     }
     function nxPeerWelcome(){
         if(cfg.nexusDefaultOffered||!document.body||get('nx-peer-welcome'))return;
@@ -7461,15 +7504,17 @@
         const paint=()=>{const lang=nxPeerWelcomeLanguage(select.value,[]),t=nxPeerWelcomeLanguages[lang];d.lang=lang;[langText.textContent,title.textContent,body.textContent]=t.slice(1);};
         select.addEventListener('change',paint);paint();
         let finished=false;
-        const finish=()=>{
+        const finish=accepted=>{
             if(finished)return;finished=true;
-            Object.assign(cfg,nxPeerWelcomeChoice(select.value));save();
+            if(!cfg.nexusDefaultOffered)Object.assign(cfg,nxPeerWelcomeChoice(select.value,accepted));
+            else cfg.nexusWelcomeLanguage=nxPeerWelcomeLanguage(select.value,[]);
+            save();
             if(d.open&&typeof d.close==='function')d.close();d.remove();
-            syncUI();
+            disconnectPeers();if(cfg.nexusPeers&&cfg.nexusPublicConsent)directoryNext=0;peerTick();syncUI();
         };
-        ok.onclick=finish;
-        d.addEventListener('cancel',e=>{e.preventDefault();finish();});
-        d.addEventListener('close',finish);
+        ok.onclick=()=>finish(true);
+        d.addEventListener('cancel',e=>{e.preventDefault();finish(false);});
+        d.addEventListener('close',()=>finish(false));
         d.addEventListener('keydown',e=>e.stopPropagation());
         d.addEventListener('keyup',e=>e.stopPropagation());
         document.body.append(d);
