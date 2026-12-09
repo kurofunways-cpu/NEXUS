@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.98
+// @version      3.9.99
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -3956,7 +3956,8 @@
         if(s.started)resetHatOwnership(s,now);
         s.mode=mode;s.started=true;s.spawnAt=now;s.dom.clear();
         s.pending=null;s.attempts.clear();s.manualHat=null;s.manualUntil=0;
-        s.nextSend=now+HAT_SPAWN_SETTLE;
+        // Authoritative store packets can be used immediately; only DOM fallback settles.
+        s.nextSend=now;
     }
     function noteNativeHatRequest(socket,id,now){
         const s=hatSessions.get(socket);if(!s)return;
@@ -4067,8 +4068,10 @@
         if(s.mode===null){setText(status,'Waiting for game mode');return;}
         if(s.mode!=='sandbox'){setText(status,'Sandbox only');return;}
         if(automationBlocked()){setText(status,'Waiting for a match');return;}
-        if(now-s.spawnAt<HAT_SPAWN_SETTLE){setText(status,'Waiting for shop data');return;}
+        const settling=now-s.spawnAt<HAT_SPAWN_SETTLE;
         const list=hatBuyList(get('hat_menu_content'));
+        // Never trust a previous life's DOM labels during startup. The plan
+        // may still use explicit server ownership states, including state 0.
         recordHatDom(s,list,now);
         // The native player's currently equipped hat is positive ownership
         // evidence, not an instruction to toggle it again.
@@ -4077,10 +4080,13 @@
             if(s.pending?.id===ownPosition.hat)s.pending=null;
         }
         const plan=hatPurchasePlan(s,list,now);
+        // During the startup window, a missing state must be explicit in
+        // server data, even if a future DOM fallback changes its behavior.
+        if(settling)plan.ready=plan.ready.filter(id=>s.states.get(id)===0);
         if(s.pending&&now>=s.pending.until)s.pending=null;
         if(plan.owned.size===HAT_BUY_CATALOG.length){setText(status,'All 12 hats purchased · this server');return;}
         const progress=plan.owned.size+'/12 hats confirmed';
-        if(!plan.missing.length){setText(status,progress+' · waiting for shop data');return;}
+        if(!plan.missing.length){setText(status,settling?progress+' · waiting for server shop data':progress+' · waiting for shop data');return;}
         if(creatorPending||millJob||s.pending||socket.bufferedAmount>=2048||now<s.manualUntil||now<s.nextSend||hatShopUserInteracting()){
             setText(status,progress+' · waiting');return;
         }
