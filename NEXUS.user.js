@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.102
+// @version      3.9.103
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -6186,7 +6186,7 @@
             autoHats.querySelector('#aio-auto-hat-buy').checked=!!cfg.autoBuyHats;
             autoHats.querySelector('#aio-auto-hat-buy').addEventListener('change',e=>{cfg.autoBuyHats=e.target.checked;if(cfg.autoBuyHats)retryMissingHats();save();queueMicrotask(autoBuyHatTick);});
             const peers=document.createElement('div');peers.className='aio-appearance-card';
-            peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">Automatically discover participating NEXUS users on the same game server. The shared relay is configured centrally; no player URL or key is needed. When enabled, your in-game position, temporary game player ID and chosen hat skin are visible to anyone connected to the public server room.</div><label class="aio-row">Share position and show yellow arrows <input type="checkbox" id="aio-nexus-peers"></label><label class="aio-row">Share while tab is in background <input type="checkbox" id="aio-peer-background"></label><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div><div id="aio-peer-detail" style="font:10px/1.5 system-ui;color:#aab8bf;overflow-wrap:anywhere"></div>';
+            peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">See other NEXUS players on your server and share your position and hat skin with them.</div><label class="aio-row">Share position and show yellow arrows <input type="checkbox" id="aio-nexus-peers"></label><label class="aio-row">Share while tab is in background <input type="checkbox" id="aio-peer-background"></label><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div><div id="aio-peer-detail" style="font:10px/1.5 system-ui;color:#aab8bf;overflow-wrap:anywhere"></div>';
             automation.append(peers);
             peers.querySelector('#aio-nexus-peers').addEventListener('change',e=>{cfg.nexusPeers=e.target.checked;cfg.nexusPublicConsent=e.target.checked;cfg.nexusDefaultOffered=true;save();disconnectPeers();if(e.target.checked)directoryNext=0;peerTick();});
             peers.querySelector('#aio-peer-background').addEventListener('change',e=>{cfg.nexusBackground=e.target.checked;save();peerTick();});
