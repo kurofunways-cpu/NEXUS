@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.132
+// @version      3.9.133
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.132';
+    const NX_VERSION='3.9.133';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -6982,10 +6982,10 @@
     }
 
     const nxUpdateRaw='https://github.com/kurofunways-cpu/NEXUS/raw/refs/heads/main/NEXUS.user.js';
-    let nxNoticeBusy=false,nxNoticeNext=0,nxNoticePending=null;
+    let nxNoticeBusy=false,nxNoticeNext=0,nxNoticePending=null,nxNoticeInstallVersion=null;
     function nxNoticeLink(version){return nxUpdateRaw+'?v='+encodeURIComponent(version);}
     function nxNoticeShouldShow(version,current,dismissed){
-        return nxNoticeVersion(version)&&nxVersionCompare(version,current)>0&&(!nxNoticeVersion(dismissed)||nxVersionCompare(version,dismissed)>0);
+        return nxNoticeVersion(version)&&nxNoticeVersion(current)&&nxVersionCompare(version,current)>0&&(!nxNoticeVersion(dismissed)||nxVersionCompare(version,dismissed)>0);
     }
     async function nxNoticeFetch(url,timeout=6000){
         const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
@@ -6996,32 +6996,47 @@
         }finally{clearTimeout(timer);}
     }
     function nxNoticeRender(){
-        if(!document.body||document.hidden||alive||!visible(get('homepage'))||document.querySelector('dialog[open]'))return;
-        if(!nxNoticePending||!nxNoticeShouldShow(nxNoticePending,NX_VERSION,cfg.dismissedUpdateVersion))return;
-        if(get('nx-update-notice'))return;
-        const version=nxNoticePending,box=document.createElement('aside');box.id='nx-update-notice';box.setAttribute('role','status');
+        const old=get('nx-update-notice');
+        if(!nxNoticeShouldShow(nxNoticePending,NX_VERSION,cfg.dismissedUpdateVersion)){
+            nxNoticeInstallVersion=null;old?.remove();return;
+        }
+        if(!document.body||document.hidden||alive||!visible(get('homepage'))||document.querySelector('dialog[open]')){old?.remove();return;}
+        const version=nxNoticePending;
+        if(nxNoticeInstallVersion!==version)nxNoticeInstallVersion=null;
+        const installing=nxNoticeInstallVersion===version,phase=installing?'installing':'available';
+        if(old?.dataset.version===version&&old.dataset.phase===phase)return;
+        old?.remove();
+        const box=document.createElement('aside');box.id='nx-update-notice';box.setAttribute('role','status');
+        box.dataset.version=version;box.dataset.phase=phase;
         box.style.cssText='position:fixed;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:2147483640;width:min(420px,calc(100vw - 28px));box-sizing:border-box;padding:14px;background:#1f303d;color:#eef4f7;border:1px solid #658091;border-radius:12px;box-shadow:0 6px 24px #0005;font:14px/1.5 system-ui,sans-serif;text-align:left';
-        const title=document.createElement('strong');title.textContent='NEXUS update available';
-        const text=document.createElement('p');text.textContent='Version '+version+' is ready. Update before your next match.';
+        const title=document.createElement('strong');title.textContent=installing?'Finish NEXUS update':'NEXUS update available';
+        const text=document.createElement('p');text.textContent=installing
+            ?'After installing '+version+' in your userscript manager, reload this game tab. It is still running '+NX_VERSION+'.'
+            :'Version '+version+' is ready. Update before your next match.';
         const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
-        const link=document.createElement('a');link.textContent='Update NEXUS';link.href=nxNoticeLink(version);link.target='_blank';link.rel='noopener noreferrer';
+        const link=document.createElement('a');link.textContent=installing?'Open installer again':'Update NEXUS';link.href=nxNoticeLink(version);link.target='_blank';link.rel='noopener noreferrer';
+        const reload=document.createElement('button');reload.type='button';reload.textContent='Reload game';
         const later=document.createElement('button');later.type='button';later.textContent='Later';
-        for(const el of [link,later])el.style.cssText='display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 12px;border:1px solid #658091;border-radius:7px;background:#2c4354;color:#eef4f7;font:600 14px system-ui;text-decoration:none;cursor:pointer';
-        later.onclick=()=>{cfg.dismissedUpdateVersion=version;save();box.remove();};
+        for(const el of [link,reload,later])el.style.cssText='display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 12px;border:1px solid #658091;border-radius:7px;background:#2c4354;color:#eef4f7;font:600 14px system-ui;text-decoration:none;cursor:pointer';
+        // Opening the installer is not proof of installation. Keep the
+        // actual running version authoritative; never reload automatically.
+        link.addEventListener('click',()=>{
+            if(nxNoticePending!==version||!nxNoticeShouldShow(version,NX_VERSION,cfg.dismissedUpdateVersion))return;
+            nxNoticeInstallVersion=version;setTimeout(nxNoticeRender,0);
+        });
+        reload.onclick=()=>{if(!alive&&!document.hidden&&visible(get('homepage')))window.location.reload();};
+        later.onclick=()=>{cfg.dismissedUpdateVersion=version;nxNoticeInstallVersion=null;save();box.remove();};
         for(const type of ['pointerdown','pointerup','mousedown','mouseup','click'])box.addEventListener(type,e=>e.stopPropagation());
-        actions.append(link,later);box.append(title,text,actions);document.body.append(box);
+        actions.append(link);if(installing)actions.append(reload);actions.append(later);box.append(title,text,actions);document.body.append(box);
     }
     async function nxNoticePoll(){
         if(document.hidden)return;
-        const box=get('nx-update-notice');if(box&&(alive||!visible(get('homepage'))))box.remove();
         nxNoticeRender();
         if(nxNoticeBusy||Date.now()<nxNoticeNext)return;
         nxNoticeBusy=true;nxNoticeNext=Date.now()+120000+Math.floor(Math.random()*15000);
         try{
             const data=JSON.parse(await nxNoticeFetch(new URL('../update-notice',SECRET_ENDPOINT)));
             nxNoticePending=nxNoticeVersion(data.version)?data.version:null;
-            const old=get('nx-update-notice');
-            if(old)old.remove();
             nxNoticeRender();
         }catch{/* Old Worker or offline: notifications are optional. */}
         finally{nxNoticeBusy=false;}
