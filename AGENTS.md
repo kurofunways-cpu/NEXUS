@@ -2,6 +2,10 @@
 
 Read this file and the relevant project documentation from the current main branch before editing, testing or publishing anything. These rules apply to every agent, contributor, and new chat. Do not rely on a previous conversation or an assumed version.
 
+## Owner execution preference
+
+When the owner says "vamos la" (including "vamos lá") or explicitly requests a correction, execute the agreed change, validate it and publish it when permitted in the current task. Return the actual result, version, tests and commit rather than only a plan or another confirmation request. This does not waive any safety, scope, explicit owner approval, encryption or validation requirement below; report blockers instead of claiming completion.
+
 ## Secret: private-first, hot reload only
 
 - For any request concerning Secret (including Auto Heal, targeting, private UI, bug fixes, performance and background behavior), first inspect the existing encrypted module, its release manifest and the documented host API in relay/SECRET.md.
