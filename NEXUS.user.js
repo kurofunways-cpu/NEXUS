@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.138
+// @version      3.9.139
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.138';
+    const NX_VERSION='3.9.139';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -7150,13 +7150,22 @@
         if(!nxNoticeShouldShow(version,NX_VERSION,installing?null:ack)){
             nxNoticeInstallVersion=null;old?.remove();return;
         }
-        if(!document.body||document.hidden||alive||!visible(get('homepage'))||document.querySelector('dialog[open]')){old?.remove();return;}
-        const phase=installing?'installing':'available';
-        if(old?.dataset.version===version&&old.dataset.phase===phase)return;
+        if(!document.body||document.hidden||document.querySelector('dialog[open]')||(!alive&&!visible(get('homepage')))){old?.remove();return;}
+        const phase=installing?'installing':'available',mode=alive?'match':'menu';
+        if(old?.dataset.version===version&&old.dataset.phase===phase&&old.dataset.mode===mode)return;
         old?.remove();
         const box=document.createElement('aside');box.id='nx-update-notice';box.setAttribute('role','status');
-        box.dataset.version=version;box.dataset.phase=phase;
+        box.dataset.version=version;box.dataset.phase=phase;box.dataset.mode=mode;
         box.style.cssText='position:fixed;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:2147483640;width:min(420px,calc(100vw - 28px));box-sizing:border-box;padding:14px;background:#1f303d;color:#eef4f7;border:1px solid #658091;border-radius:12px;box-shadow:0 6px 24px #0005;font:14px/1.5 system-ui,sans-serif;text-align:left';
+        // During a match, show a compact passive notification. No controls,
+        // focus capture, or reload: clicks pass through to the game.
+        if(mode==='match'){
+            box.style.cssText+=';pointer-events:none;width:max-content;max-width:calc(100vw - 120px);padding:6px 12px;border-radius:8px;font-size:12px;text-align:center';
+            box.setAttribute('aria-live','polite');
+            const message=document.createElement('span');
+            message.textContent=installing?'NEXUS '+version+' — finish update after the match.':'NEXUS '+version+' available — update after the match.';
+            box.append(message);document.body.append(box);return;
+        }
         const title=document.createElement('strong');title.textContent=installing?'Finish NEXUS update':'NEXUS update available';
         const text=document.createElement('p');text.textContent=installing
             ?'After installing '+version+' in your userscript manager, reload this game tab. It is still running '+NX_VERSION+'.'
@@ -7184,7 +7193,9 @@
         if(document.hidden)return;
         nxNoticeRender();
         if(nxNoticeBusy||Date.now()<nxNoticeNext)return;
-        nxNoticeBusy=true;nxNoticeNext=Date.now()+120000+Math.floor(Math.random()*15000);
+        // A visible client checks continuously, even while playing. Jitter
+        // spreads requests across clients; the existing 5s timer bounds delay.
+        nxNoticeBusy=true;nxNoticeNext=Date.now()+30000+Math.floor(Math.random()*5000);
         try{
             const data=JSON.parse(await nxNoticeFetch(new URL('../update-notice',SECRET_ENDPOINT)));
             nxNoticePending=nxNoticeVersion(data.version)?data.version:null;
@@ -7195,7 +7206,7 @@
     function nxNoticeCard(){
         const card=document.createElement('div');card.className='aio-appearance-card';
         const title=document.createElement('div');title.className='aio-appearance-title';title.textContent='Update notification';
-        const note=document.createElement('p');note.textContent='Notify users running an older NEXUS version. The notice appears in their main menu.';
+        const note=document.createElement('p');note.textContent='Notify users running an older NEXUS version. A compact notice appears during matches; update controls appear in the main menu.';
         const button=document.createElement('button');button.type='button';button.className='aio-bind';button.textContent='Send update notification';
         const status=document.createElement('p');status.setAttribute('role','status');
         button.onclick=async()=>{
@@ -8518,6 +8529,7 @@ function nxMobileInit(){
     void nxHudInitial();
     setInterval(nxNoticePoll,5000);
     window.addEventListener('focus',nxNoticePoll);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)void nxNoticePoll();});
     window.addEventListener('load',nxNoticePoll,{once:true});
     // Refresh only the visual overlay between packets; placement remains tick-driven.
     setInterval(()=>{upgradeRespawnTick();upgradeReplay();if(millJob&&!canMill())cancelMill(!manualSelection);if(!document.hidden){updateHudVisibility();upgradeHudTick();renderPlayerArrow();setupHomeTheme();syncServerLock();}},100);
