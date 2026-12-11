@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.131
+// @version      3.9.132
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.131';
+    const NX_VERSION='3.9.132';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -2813,7 +2813,7 @@
     // The fallback is a screenshot-based estimate, not a measured native slot.
     const NX_RANK_CAL_KEY='NEXUS.rank.calibration.v2';
     const NX_RANK_BASE=Object.freeze({side:'right',w:1.45,h:1.60,gap:.24,dy:0});
-    const nxRankCalStats={nativeAssets:0,bodyAnchors:0,nameLabels:0,cachedRankPairs:0,candidatePairs:0,accepted:0,rejected:0,unmatched:0,offscreenRankAssets:0,canvasFallbackDraws:0,canvasFallbackErrors:0};
+    const nxRankCalStats={nativeAssets:0,bodyAnchors:0,nameLabels:0,cachedRankPairs:0,candidatePairs:0,accepted:0,rejected:0,unmatched:0,offscreenRankAssets:0,canvasFallbackDraws:0,canvasFallbackErrors:0,pixelReads:0,pixelErrors:0,pixelMatches:0,pixelCacheHits:0,nativeReplacements:0,cachedReplacements:0};
     function nxRankCalValid(c){
         return !!(c&&c.v===2&&['left','right'].includes(c.side)&&Number.isInteger(c.samples)&&c.samples>=5&&
             [c.w,c.h,c.gap,c.dy].every(Number.isFinite)&&c.w>=.25&&c.w<=4&&c.h>=.25&&c.h<=4&&c.gap>=0&&c.gap<=1.5&&Math.abs(c.dy)<=1.2);
@@ -2848,7 +2848,7 @@
         const el=get('nx-rank-cal-status');if(!el)return;
         const summary=nxRankCal?(nxRankCalStored?'Saved · ':'Measured (storage unavailable) · ')+nxRankCal.side+' · '+nxRankCal.samples+' consistent samples · '+nxRankCal.w.toFixed(2)+' × '+nxRankCal.h.toFixed(2)+' font sizes':
             'Provisional size · learning '+Math.min(5,nxRankCalSamples.length)+'/5. Stay near real ranks.';
-        el.textContent=summary+' | Native icons: '+nxRankCalStats.nativeAssets+' · Names: '+nxRankCalStats.nameLabels+' · Accepted: '+nxRankCalStats.accepted+' · Canvas draws: '+nxRankCalStats.canvasFallbackDraws+(nxRankCalMessage?' | '+nxRankCalMessage:'');
+        el.textContent=summary+' | Native icons: '+nxRankCalStats.nativeAssets+' · Pixel matches: '+nxRankCalStats.pixelMatches+' · Names: '+nxRankCalStats.nameLabels+' · Accepted: '+nxRankCalStats.accepted+' · Canvas draws: '+nxRankCalStats.canvasFallbackDraws+(nxRankCalMessage?' | '+nxRankCalMessage:'');
     }
     function nxRankCalObserve(rank,label,now){
         if(now-nxRankCalAt<100)return false;
@@ -2912,7 +2912,7 @@
         const img=nxRankImages.get(id);return img.complete&&img.naturalWidth>0&&img.naturalHeight>0?img:null;
     }
     function nxRankPreload(){
-        if(nxRankPreloaded||nxRankId(cfg.visualRank)<0&&!cfg.nexusPeers)return;
+        if(nxRankPreloaded)return;
         nxRankPreloaded=true;for(let i=0;i<nxRankNames.length;i++)nxRankImage(i);
     }
     function nxRankActive(){return alive&&ownPosition&&!document.hidden;}
@@ -2929,6 +2929,101 @@
     function nxRankAssetId(src){
         const m=typeof src==='string'&&src.match(/(?:^|\/)(?:big[-_])?rank[-_]?(\d+)\.(?:png|webp)(?:[?#].*)?$/i);
         return m?nxRankId(Number(m[1])):-1;
+    }
+    // Recognize a native badge by artwork, not just by the source filename.
+    // Read only small image/crop sources near confirmed names, never the world.
+    const nxRankSignatures=new Map(),nxRankPixelCache=new WeakMap(),nxRankScanCache=new WeakMap();
+    let nxRankScratch=null,nxRankScratchCtx=null,nxRankProbeAt=0,nxRankProbeCount=0;
+    function nxRankSignature(data,w,h,region={x:0,y:0,w,h}){
+        if(!data||data.length!==w*h*4)return null;
+        const x0=Math.max(0,Math.floor(region.x)),y0=Math.max(0,Math.floor(region.y)),x1=Math.min(w,Math.ceil(region.x+region.w)),y1=Math.min(h,Math.ceil(region.y+region.h));
+        let left=x1,right=-1,top=y1,bottom=-1,n=0;
+        for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)if(data[(y*w+x)*4+3]>=40){left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);n++;}
+        const bw=right-left+1,bh=bottom-top+1;if(n<8||bw<5||bh<5||bw/bh<.2||bw/bh>5)return null;
+        const N=16,a=new Float32Array(N*N*4);
+        for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+            const l=left+Math.floor(x*bw/N),r=left+Math.ceil((x+1)*bw/N),t=top+Math.floor(y*bh/N),bt=top+Math.ceil((y+1)*bh/N);
+            let count=0,A=0,R=0,G=0,B=0;
+            for(let yy=t;yy<bt;yy++)for(let xx=l;xx<r;xx++){const i=(yy*w+xx)*4,f=data[i+3]/255;A+=f;R+=data[i]*f/255;G+=data[i+1]*f/255;B+=data[i+2]*f/255;count++;}
+            const i=(y*N+x)*4;a[i]=R/count;a[i+1]=G/count;a[i+2]=B/count;a[i+3]=A/count;
+        }
+        return {a,ratio:bw/bh,box:{x:left,y:top,w:bw,h:bh}};
+    }
+    function nxRankSignatureDistance(a,b){
+        if(!a||!b||Math.abs(Math.log(a.ratio/b.ratio))>.42)return Infinity;
+        let alpha=0,color=0;
+        for(let i=0;i<a.a.length;i+=4){alpha+=Math.abs(a.a[i+3]-b.a[i+3]);color+=Math.abs(a.a[i]-b.a[i])+Math.abs(a.a[i+1]-b.a[i+1])+Math.abs(a.a[i+2]-b.a[i+2]);}
+        const n=a.a.length/4;return alpha/n*.65+color/(n*3)*.35;
+    }
+    function nxRankPixelMatch(sig,templates){
+        let best=Infinity,id=-1;
+        for(const [key,t] of templates){const d=nxRankSignatureDistance(sig,t);if(d<best){best=d;id=key;}}
+        return best<=.105?{id,distance:best}:null;
+    }
+    function nxRankSourceRect(img,args){
+        const w=img?.naturalWidth||img?.width,h=img?.naturalHeight||img?.height;
+        if(![w,h].every(Number.isFinite)||w<=0||h<=0)return null;
+        const b=args.length===8?{x:args[0],y:args[1],w:args[2],h:args[3]}:{x:0,y:0,w,h};
+        return [b.x,b.y,b.w,b.h].every(Number.isFinite)&&b.x>=0&&b.y>=0&&b.w>=5&&b.h>=5&&b.x+b.w<=w+.01&&b.y+b.h<=h+.01?b:null;
+    }
+    function nxRankProbeAllowed(now){
+        if(now-nxRankProbeAt>=100){nxRankProbeAt=now;nxRankProbeCount=0;}
+        if(nxRankProbeCount>=4)return false;nxRankProbeCount++;return true;
+    }
+    function nxRankReadPixels(img,b,orig,limit=96){
+        if(!img||img.id==='game-canvas'||!b||!orig?.drawImage)return null;
+        try{
+            if(!nxRankScratch){nxRankScratch=document.createElement('canvas');nxRankScratchCtx=nxRankScratch.getContext('2d',{willReadFrequently:true});}
+            const scale=Math.min(1,limit/Math.max(b.w,b.h)),w=Math.max(1,Math.round(b.w*scale)),h=Math.max(1,Math.round(b.h*scale));
+            nxRankScratch.width=w;nxRankScratch.height=h;
+            orig.drawImage.call(nxRankScratchCtx,img,b.x,b.y,b.w,b.h,0,0,w,h);
+            const data=nxRankScratchCtx.getImageData(0,0,w,h).data;nxRankCalStats.pixelReads++;return {data,w,h,sx:b.w/w,sy:b.h/h};
+        }catch{nxRankCalStats.pixelErrors++;return null;}
+    }
+    function nxRankTemplates(orig,now){
+        for(let id=0;id<nxRankNames.length;id++){
+            if(nxRankSignatures.has(id))continue;
+            const img=nxRankImage(id);if(!img)continue;
+            if(!nxRankProbeAllowed(now))break;
+            const p=nxRankReadPixels(img,nxRankSourceRect(img,[]),orig);
+            if(p){const sig=nxRankSignature(p.data,p.w,p.h);if(sig)nxRankSignatures.set(id,sig);}
+        }
+        return nxRankSignatures;
+    }
+    function nxRankRecognize(img,args,orig,rec,now){
+        const b=nxRankSourceRect(img,args);if(!b||b.w/b.h<.2||b.w/b.h>5)return null;
+        const templates=nxRankTemplates(orig,now);if(!templates.size)return null;
+        const key=[b.x,b.y,b.w,b.h].join(','),stamp=rec?.revision,stable=typeof img.src==='string'||Object.prototype.toString.call(img)==='[object ImageBitmap]';
+        let cache=nxRankPixelCache.get(img);const old=cache?.get(key);
+        if(old&&old.stamp===stamp&&old.templates===templates.size&&(stable||stamp!==undefined||now-old.at<250)){nxRankCalStats.pixelCacheHits++;return old.match;}
+        if(!nxRankProbeAllowed(now))return null;
+        const p=nxRankReadPixels(img,b,orig);if(!p)return null;
+        const match=nxRankPixelMatch(nxRankSignature(p.data,p.w,p.h),templates);
+        if(!cache){cache=new Map();nxRankPixelCache.set(img,cache);}if(cache.size>=64)cache.clear();
+        cache.set(key,{stamp,templates:templates.size,at:now,match});if(match)nxRankCalStats.pixelMatches++;return match;
+    }
+    function nxRankFindCachedBadge(img,text,rec,orig,now){
+        if(!text||!Number.isFinite(text.em)||text.em<=0||!img.width||!img.height||img.width*img.height>250000)return null;
+        const templates=nxRankTemplates(orig,now);if(!templates.size)return null;
+        const old=nxRankScanCache.get(img);if(old&&old.revision===rec.revision&&old.templates===templates.size)return old.box;
+        if(!nxRankProbeAllowed(now))return null;
+        const p=nxRankReadPixels(img,{x:0,y:0,w:img.width,h:img.height},orig,512);if(!p)return null;
+        const em=text.em,cy=text.y+text.h/2,regions=[
+            {x:Math.max(0,text.x-em*4.5),y:cy-em*2,w:Math.min(em*4.5,text.x)-em*.10,h:em*4},
+            {x:text.x+text.w+em*.10,y:cy-em*2,w:Math.min(em*4.5,img.width-text.x-text.w)-em*.10,h:em*4}];
+        let found=null;
+        for(const r of regions){
+            if(r.w<em*.3)continue;
+            const sig=nxRankSignature(p.data,p.w,p.h,{x:r.x/p.sx,y:r.y/p.sy,w:r.w/p.sx,h:r.h/p.sy});
+            if(!sig||!nxRankPixelMatch(sig,templates))continue;
+            const b={x:sig.box.x*p.sx,y:sig.box.y*p.sy,w:sig.box.w*p.sx,h:sig.box.h*p.sy};
+            if(!nxRankCalSample(b,text))continue;
+            if(found){found=null;break;}found=b;
+        }
+        nxRankScanCache.set(img,{revision:rec.revision,templates:templates.size,box:found});if(found)nxRankCalStats.pixelMatches++;return found;
+    }
+    function nxRankSlotSide(slot,label){
+        return label?(slot.x+slot.w/2<label.x+label.w/2?'left':'right'):nxRankCalValid(nxRankCal)?nxRankCal.side:NX_RANK_BASE.side;
     }
     function nxRankDest(img,args){
         const d=args.length===2?[...args,img.naturalWidth||img.width,img.naturalHeight||img.height]:args.length===4?args.slice():args.length===8?args.slice(4):null;
@@ -3019,18 +3114,25 @@
     function nxRankMarkNative(p,canvas,now){
         nxRankNative.set(p.id,{canvas,at:now,life:creatorLife});
     }
-    function nxRankNativeDraw(ctx,img,args){
-        if(!nxRankActive()||ctx.canvas?.id!=='game-canvas'||nxRankAssetId(img.currentSrc||img.src)<0)return null;
+    function nxRankNativeDraw(ctx,img,args,orig,rec){
+        if(!nxRankActive()||ctx.canvas?.id!=='game-canvas'||!img)return null;
         const d=nxRankDest(img,args),b=d&&hudBounds(ctx.getTransform(),...d),now=performance.now();
-        if(!b)return null;nxRankCalStats.nativeAssets++;
+        if(!b)return null;
+        if(nxRankAssetId(img.currentSrc||img.src)<0){
+            if(b.w/b.h<.2||b.w/b.h>5||b.h>ctx.canvas.height*.08||b.w>ctx.canvas.width*.13||rec?.draws?.length)return null;
+            const close=[...nxRankLabels.values()].filter(l=>nxRankFresh(l,ctx.canvas,now,150)&&nxRankCalSample(b,l.box));
+            if(!close.length||!nxRankRecognize(img,args,orig,rec,now))return null;
+        }
+        nxRankCalStats.nativeAssets++;
         if(nxRankCalPending.length<128)nxRankCalPending.push({box:b,canvas:ctx.canvas,at:now,life:creatorLife,frame:nxCommunityFrame});
         const p=nxRankSelectWearer(b,ctx.canvas,now,'','rank');if(!p)return null;
         nxRankRaw.set(p.id,{box:b,canvas:ctx.canvas,at:now,life:creatorLife,frame:nxCommunityFrame});nxRankCalPair(p,ctx.canvas,now);
+        nxRankMarkNative(p,ctx.canvas,now);
         const id=nxRankForPlayer(p,myId,cfg.visualRank,nexusPeers,now,nxRankSharing());if(id<0)return null;
         const image=nxRankImage(id);if(!image)return null;
-        const fit=nxRankFit(image,{x:d[0],y:d[1],w:d[2],h:d[3]});if(!fit)return null;
-        nxRankMarkNative(p,ctx.canvas,now);
-        return {image,args:[fit.x,fit.y,fit.w,fit.h]};
+        const l=nxRankLabels.get(p.id),side=nxRankSlotSide(b,nxRankFresh(l,ctx.canvas,now,150)?l.box:null);
+        const fit=nxRankFit(image,{x:d[0],y:d[1],w:d[2],h:d[3]},side);if(!fit)return null;
+        nxRankCalStats.nativeReplacements++;return {image,args:[fit.x,fit.y,fit.w,fit.h]};
     }
     function nxRankMapBox(b,img,args,m){
         if(!b||args.length===8)return null;
@@ -3042,27 +3144,33 @@
         if(!nxRankActive()||!rec?.draws?.length||rec.w!==img.width||rec.h!==img.height||args.length===8)return null;
         const label=String(rec.draws[0].text).trim();if(!label||rec.draws.some(d=>String(d.text).trim()!==label))return null;
         const text=rec.draws.find(d=>d.rankBox)?.rankBox||(!rec.mixed?{x:0,y:0,w:img.width,h:img.height}:null);
-        const box=nxRankMapBox(text,img,args,ctx.getTransform()),p=nxRankRememberLabel(ctx,label,box);
-        if(!p)return null;
-        if(rec.ranks?.length!==1)return {fallback:true,p,box};
-        const b=rec.ranks[0];
-        // Replace only an isolated icon rectangle. Keep native text and all
-        // unknown/mixed atlas content untouched when its geometry is ambiguous.
-        if(!text||b.x<0||b.y<0||b.x+b.w>img.width||b.y+b.h>img.height||
-           b.x<text.x+text.w&&b.x+b.w>text.x&&b.y<text.y+text.h&&b.y+b.h>text.y)return {fallback:true,p,box};
-        const now=performance.now(),nativeBox=nxRankMapBox(b,img,args,ctx.getTransform());
-        if(nativeBox&&box){nxRankCalStats.cachedRankPairs++;nxRankCalObserve(nativeBox,box,now);}
+        const box=nxRankMapBox(text,img,args,ctx.getTransform()),p=nxRankRememberLabel(ctx,label,box);if(!p)return null;
+        const now=performance.now(),b=rec.ranks?.length===1?rec.ranks[0]:nxRankFindCachedBadge(img,text,rec,orig,now);
+        if(!b)return {fallback:true,p,box};
+        if(!text||b.x<0||b.y<0||b.x+b.w>img.width+.01||b.y+b.h>img.height+.01||
+           b.x<text.x+text.w&&b.x+b.w>text.x&&b.y<text.y+text.h&&b.y+b.h>text.y)return null;
+        const nativeBox=nxRankMapBox(b,img,args,ctx.getTransform());if(!nativeBox)return null;
+        nxRankCalStats.cachedRankPairs++;nxRankCalObserve(nativeBox,box,now);nxRankMarkNative(p,ctx.canvas,now);
         const id=nxRankForPlayer(p,myId,cfg.visualRank,nexusPeers,now,nxRankSharing());if(id<0)return null;
         const image=nxRankImage(id);if(!image)return null;
-        const fit=nxRankFit(image,b);if(!fit)return null;
-        let cached=nxRankCopies.get(img);
-        if(cached?.revision===rec.revision&&cached.id===id){nxRankMarkNative(p,ctx.canvas,now);return cached.canvas;}
-        try{
-            const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const out=c.getContext('2d');if(!out)return null;
-            orig.drawImage.call(out,img,0,0);orig.clearRect.call(out,b.x,b.y,b.w,b.h);
-            orig.drawImage.call(out,image,fit.x,fit.y,fit.w,fit.h);
-            nxRankCopies.set(img,{revision:rec.revision,id,canvas:c});nxRankMarkNative(p,ctx.canvas,now);return c;
-        }catch{return null;}
+        const fit=nxRankFit(image,nativeBox,nxRankSlotSide(nativeBox,box));if(!fit)return null;
+        const key=[b.x,b.y,b.w,b.h].join(',');let cached=nxRankCopies.get(img);
+        if(cached?.revision!==rec.revision||cached?.key!==key){
+            try{
+                const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const out=c.getContext('2d');if(!out)return null;
+                orig.drawImage.call(out,img,0,0);orig.clearRect.call(out,Math.floor(b.x),Math.floor(b.y),Math.ceil(b.x+b.w)-Math.floor(b.x),Math.ceil(b.y+b.h)-Math.floor(b.y));
+                cached={revision:rec.revision,key,canvas:c};nxRankCopies.set(img,cached);
+            }catch{return null;}
+        }
+        // Remove the native badge only from a copy, then draw the replacement
+        // in world coordinates, allowing wider ranks beyond the old slot.
+        return {replacement:true,canvas:cached.canvas,image,fit};
+    }
+    function nxRankDrawCachedReplacement(ctx,rank,orig,args){
+        const result=orig.drawImage.call(ctx,rank.canvas,...args),b=rank.fit;
+        ctx.save();try{ctx.setTransform(1,0,0,1,0,0);orig.drawImage.call(ctx,rank.image,b.x,b.y,b.w,b.h);nxRankCalStats.cachedReplacements++;}
+        catch{nxRankCalStats.canvasFallbackErrors++;}finally{ctx.restore();}
+        return result;
     }
     function nxRankClear(){
         nxRankAnchors.clear();nxRankLabels.clear();nxRankNative.clear();nxRankRaw.clear();nxRankCalPending=[];
@@ -3500,10 +3608,11 @@
             }
             if(this.canvas?.id==='game-canvas'&&img){
                 nxRankCapture(this,img,args);
-                const rank=nxRankNativeDraw(this,img,args);if(rank)return orig.drawImage.call(this,rank.image,...rank.args);
-                const rankSprite=nxRankCached(this,img,args,spriteRecords.get(img)||nameplateBitmaps.get(img),orig);
+                const rankRecord=spriteRecords.get(img)||nameplateBitmaps.get(img);
+                const rank=nxRankNativeDraw(this,img,args,orig,rankRecord);if(rank)return orig.drawImage.call(this,rank.image,...rank.args);
+                const rankSprite=nxRankCached(this,img,args,rankRecord,orig);
                 if(rankSprite?.fallback){const result=orig.drawImage.call(this,img,...args);nxRankDrawFallback(this,rankSprite.p,rankSprite.box,orig.drawImage);return result;}
-                if(rankSprite)return orig.drawImage.call(this,rankSprite,...args);
+                if(rankSprite?.replacement)return nxRankDrawCachedReplacement(this,rankSprite,orig,args);
                 nxCommunityCaptureBody(this,img,args);
             }
             const cosmetic=nxAiHandDraw(this,img,args)||nxAiBodyDraw(this,img,args)||winterHatDraw(this,img,args)||nxHatDraw(this,img,args);
