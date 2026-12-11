@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.129
+// @version      3.9.130
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.129';
+    const NX_VERSION='3.9.130';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -391,7 +391,7 @@
         const ackFresh=peerRoomCount!==null&&now-peerLastAck<15000;
         setText(get('aio-peer-detail'),peerSocket?.readyState===1?'Room '+peerRoomTag+' · TX '+peerSent+' · RX '+peerReceived+(ackFresh?' · Relay accepted '+peerAccepted+' · Room users '+peerRoomCount:' · Awaiting relay status'):'');
     }
-    document.addEventListener('visibilitychange',()=>{if(document.hidden){clearPeerArrows();if(!cfg.nexusBackground)disconnectPeers();if(nxRankLayer)nxRankLayer.hidden=true;}else{peerTick();nxRankSchedule();}});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden){clearPeerArrows();if(!cfg.nexusBackground)disconnectPeers();}else{peerTick();nxRankSchedule();}});
 
     // Remember legal upgrade choices, scoped to the current game mode.
     // Protocol: server JSON [14, options], client binary [14, item], server clear 34.
@@ -2813,7 +2813,7 @@
     // The fallback is a screenshot-based estimate, not a measured native slot.
     const NX_RANK_CAL_KEY='NEXUS.rank.calibration.v2';
     const NX_RANK_BASE=Object.freeze({side:'right',w:1.45,h:1.60,gap:.24,dy:0});
-    const nxRankCalStats={nativeAssets:0,bodyAnchors:0,nameLabels:0,cachedRankPairs:0,candidatePairs:0,accepted:0,rejected:0,unmatched:0,offscreenRankAssets:0};
+    const nxRankCalStats={nativeAssets:0,bodyAnchors:0,nameLabels:0,cachedRankPairs:0,candidatePairs:0,accepted:0,rejected:0,unmatched:0,offscreenRankAssets:0,canvasFallbackDraws:0,canvasFallbackErrors:0};
     function nxRankCalValid(c){
         return !!(c&&c.v===2&&['left','right'].includes(c.side)&&Number.isInteger(c.samples)&&c.samples>=5&&
             [c.w,c.h,c.gap,c.dy].every(Number.isFinite)&&c.w>=.25&&c.w<=4&&c.h>=.25&&c.h<=4&&c.gap>=0&&c.gap<=1.5&&Math.abs(c.dy)<=1.2);
@@ -2848,7 +2848,7 @@
         const el=get('nx-rank-cal-status');if(!el)return;
         const summary=nxRankCal?(nxRankCalStored?'Saved · ':'Measured (storage unavailable) · ')+nxRankCal.side+' · '+nxRankCal.samples+' consistent samples · '+nxRankCal.w.toFixed(2)+' × '+nxRankCal.h.toFixed(2)+' font sizes':
             'Provisional size · learning '+Math.min(5,nxRankCalSamples.length)+'/5. Stay near real ranks.';
-        el.textContent=summary+' | Native icons: '+nxRankCalStats.nativeAssets+' · Names: '+nxRankCalStats.nameLabels+' · Accepted: '+nxRankCalStats.accepted+(nxRankCalMessage?' | '+nxRankCalMessage:'');
+        el.textContent=summary+' | Native icons: '+nxRankCalStats.nativeAssets+' · Names: '+nxRankCalStats.nameLabels+' · Accepted: '+nxRankCalStats.accepted+' · Canvas draws: '+nxRankCalStats.canvasFallbackDraws+(nxRankCalMessage?' | '+nxRankCalMessage:'');
     }
     function nxRankCalObserve(rank,label,now){
         if(now-nxRankCalAt<100)return false;
@@ -2896,8 +2896,8 @@
         return {x:which==='left'?label.x-gap-width:label.x+label.w+gap,y:label.y+label.h/2+dy-height/2,w:width,h:height};
     }
 
-    const nxRankAnchors=new Map(),nxRankLabels=new Map(),nxRankNative=new Map(),nxRankNodes=new Map(),nxRankImages=new Map(),nxRankCopies=new WeakMap();
-    let nxRankLayer=null,nxRankRaf=0,nxRankPreloaded=false;
+    const nxRankAnchors=new Map(),nxRankLabels=new Map(),nxRankNative=new Map(),nxRankImages=new Map(),nxRankCopies=new WeakMap();
+    let nxRankRaf=0,nxRankPreloaded=false;
     function nxRankForPlayer(wearer,self,local,peers,now,sharing){
         if(!wearer||[1,10].includes(wearer.hat))return -1;
         if(wearer.id===self)return nxRankId(local);
@@ -2981,6 +2981,27 @@
         if(p){nxRankCalStats.nameLabels++;nxRankLabels.set(p.id,{box,at:now,life:creatorLife,canvas:ctx.canvas,frame:nxCommunityFrame});nxRankCalPair(p,ctx.canvas,now);}
         return p;
     }
+    // Draw the fallback on the very same native nameplate pass. Never use a
+    // DOM overlay: it sits above scene dimming, tinting and canvas effects.
+    function nxRankDrawFallback(ctx,p,box,draw){
+        if(!p||!box||typeof draw!=='function'||ctx.canvas?.id!=='game-canvas'||!nxRankActive())return false;
+        const now=performance.now(),id=nxRankForPlayer(p,myId,cfg.visualRank,nexusPeers,now,nxRankSharing());
+        if(id<0||nxRankFresh(nxRankNative.get(p.id),ctx.canvas,now,200))return false;
+        const image=nxRankImage(id);if(!image)return false;
+        const b=nxRankCalBox(box,nxRankCal,cfg.rankFallbackSide);
+        if(![b.x,b.y,b.w,b.h].every(Number.isFinite)||b.w<=0||b.h<=0||
+           b.x+b.w<0||b.y+b.h<0||b.x>ctx.canvas.width||b.y>ctx.canvas.height)return false;
+        // Only change coordinates. Retain the game's alpha, filter, shadow,
+        // clipping and compositing. Subsequent native lighting/dimming also
+        // affects the fake badge because it is now part of the world bitmap.
+        ctx.save();
+        try{
+            ctx.setTransform(1,0,0,1,0,0);
+            draw.call(ctx,image,b.x,b.y,b.w,b.h);
+            nxRankCalStats.canvasFallbackDraws++;return true;
+        }catch{nxRankCalStats.canvasFallbackErrors++;return false;}
+        finally{ctx.restore();}
+    }
     function nxRankMarkNative(p,canvas,now){
         nxRankNative.set(p.id,{canvas,at:now,life:creatorLife});
     }
@@ -3011,12 +3032,13 @@
         const label=String(rec.draws[0].text).trim();if(!label||rec.draws.some(d=>String(d.text).trim()!==label))return null;
         const text=rec.draws.find(d=>d.rankBox)?.rankBox||(!rec.mixed?{x:0,y:0,w:img.width,h:img.height}:null);
         const box=nxRankMapBox(text,img,args,ctx.getTransform()),p=nxRankRememberLabel(ctx,label,box);
-        if(!p||rec.ranks?.length!==1)return null;
+        if(!p)return null;
+        if(rec.ranks?.length!==1)return {fallback:true,p,box};
         const b=rec.ranks[0];
         // Replace only an isolated icon rectangle. Keep native text and all
         // unknown/mixed atlas content untouched when its geometry is ambiguous.
         if(!text||b.x<0||b.y<0||b.x+b.w>img.width||b.y+b.h>img.height||
-           b.x<text.x+text.w&&b.x+b.w>text.x&&b.y<text.y+text.h&&b.y+b.h>text.y)return null;
+           b.x<text.x+text.w&&b.x+b.w>text.x&&b.y<text.y+text.h&&b.y+b.h>text.y)return {fallback:true,p,box};
         const now=performance.now(),nativeBox=nxRankMapBox(b,img,args,ctx.getTransform());
         if(nativeBox&&box){nxRankCalStats.cachedRankPairs++;nxRankCalObserve(nativeBox,box,now);}
         const id=nxRankForPlayer(p,myId,cfg.visualRank,nexusPeers,now,nxRankSharing());if(id<0)return null;
@@ -3031,55 +3053,12 @@
             nxRankCopies.set(img,{revision:rec.revision,id,canvas:c});return c;
         }catch{return null;}
     }
-    function nxRankPoint(a,label,r,W,H,nameWidth){
-        if(!a||!r||!(W>0&&H>0&&r.width>0&&r.height>0)||![a.x,a.y,a.scale,a.size].every(Number.isFinite))return null;
-        const sx=r.width/W,sy=r.height/H;
-        const measured=!!label,l=label||{x:a.x-nameWidth/2,y:a.y-(a.size/2+17)*a.scale-10*a.scale,w:nameWidth,h:20*a.scale,em:24*a.scale};
-        const b=nxRankCalBox(l,nxRankCal,cfg.rankFallbackSide);
-        const x=r.left+b.x*sx,y=r.top+b.y*sy,width=b.w*sx,height=b.h*sy;
-        if(![x,y,width,height].every(Number.isFinite)||width<=0||height<=0||x+width<r.left||x>r.left+r.width||y+height<r.top||y>r.top+r.height)return null;
-        return {x,y,width,height,measured};
-    }
     function nxRankClear(){
-        nxRankAnchors.clear();nxRankLabels.clear();nxRankNative.clear();nxRankRaw.clear();nxRankCalPending=[];nxRankNodes.clear();nxRankLayer?.remove();nxRankLayer=null;
+        nxRankAnchors.clear();nxRankLabels.clear();nxRankNative.clear();nxRankRaw.clear();nxRankCalPending=[];
     }
     function nxRankRender(){
         const canvas=get('game-canvas'),now=performance.now();nxRankCalFlush(canvas,now);
-        if(!alive||!ownPosition||!canvas||!canvas.isConnected||!document.body||document.hidden||opened||!visible(canvas)||now-lastPlayerTick>1000){
-            if(nxRankLayer)nxRankLayer.hidden=true;return;
-        }
-        const sharing=nxRankSharing(),rect=canvas.getBoundingClientRect(),W=canvas.width,H=canvas.height;
-        if(!(W>0&&H>0&&rect.width>0&&rect.height>0)){if(nxRankLayer)nxRankLayer.hidden=true;return;}
-        const active=new Set(),self=nxRankAnchors.get(myId),scale=nxRankFresh(self,canvas,now)?self.scale:Math.max(.05,H/850);
-        for(const p of nxRankWearers()){
-            const id=nxRankForPlayer(p,myId,cfg.visualRank,nexusPeers,now,sharing);if(id<0||nxRankFresh(nxRankNative.get(p.id),canvas,now,200))continue;
-            let a=nxRankAnchors.get(p.id);const l=nxRankLabels.get(p.id),label=nxRankFresh(l,canvas,now)?l.box:null;
-            if(!nxRankFresh(a,canvas,now)){
-                if(p.id!==myId&&!label)continue;
-                a={x:W/2+(p.x-ownPosition.x)*scale,y:H/2+(p.y-ownPosition.y)*scale,scale,size:90};
-            }
-            const name=nxRankName(p);
-            // Without a measured nickname use a conservative width estimate;
-            // the right edge of the badge stays outside the name.
-            if(!label&&!name)continue;
-            const point=nxRankPoint(a,label,rect,W,H,Math.max(24,name.length*15)*a.scale);if(!point)continue;
-            if(!nxRankLayer?.isConnected){
-                nxRankLayer=document.createElement('div');nxRankLayer.id='nx-rank-overlay';
-                nxRankLayer.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:998;overflow:hidden';
-                nxRankLayer.setAttribute('aria-hidden','true');document.body.append(nxRankLayer);nxRankNodes.clear();
-            }
-            let node=nxRankNodes.get(p.id);
-            if(!node){
-                node=document.createElement('img');node.draggable=false;node.alt='';
-                node.style.cssText='position:absolute;object-fit:fill;pointer-events:none';
-                nxRankLayer.append(node);nxRankNodes.set(p.id,node);
-            }
-            if(node.dataset.rank!==String(id)){node.dataset.rank=String(id);node.src=nxRankUrl(id);node.title='NEXUS cosmetic rank: '+nxRankNames[id];}
-            node.style.left=point.x+'px';node.style.top=point.y+'px';node.style.width=point.width+'px';node.style.height=point.height+'px';active.add(p.id);
-        }
-        for(const [id,node] of nxRankNodes)if(!active.has(id)){node.remove();nxRankNodes.delete(id);}
         for(const map of [nxRankAnchors,nxRankLabels,nxRankNative,nxRankRaw])for(const [id,a] of map)if(now-a.at>1000||a.life!==creatorLife)map.delete(id);
-        if(nxRankLayer)nxRankLayer.hidden=!active.size;
     }
     function nxRankSchedule(){
         nxRankPreload();if(nxRankRaf||document.hidden)return;
@@ -3511,7 +3490,9 @@
             if(this.canvas?.id==='game-canvas'&&img){
                 nxRankCapture(this,img,args);
                 const rank=nxRankNativeDraw(this,img,args);if(rank)return orig.drawImage.call(this,rank.image,...rank.args);
-                const rankSprite=nxRankCached(this,img,args,spriteRecords.get(img)||nameplateBitmaps.get(img),orig);if(rankSprite)return orig.drawImage.call(this,rankSprite,...args);
+                const rankSprite=nxRankCached(this,img,args,spriteRecords.get(img)||nameplateBitmaps.get(img),orig);
+                if(rankSprite?.fallback){const result=orig.drawImage.call(this,img,...args);nxRankDrawFallback(this,rankSprite.p,rankSprite.box,orig.drawImage);return result;}
+                if(rankSprite)return orig.drawImage.call(this,rankSprite,...args);
                 nxCommunityCaptureBody(this,img,args);
             }
             const cosmetic=nxAiHandDraw(this,img,args)||nxAiBodyDraw(this,img,args)||winterHatDraw(this,img,args)||nxHatDraw(this,img,args);
@@ -3566,7 +3547,10 @@
             proto[name]=function(text,x,y,...rest){
                 if(hideOwnStealthText(this,text,x,y,rest[0]))return;
                 if(name==='fillText'&&this.canvas?.id==='game-canvas'&&nxRankActive()){
-                    const label=String(text).trim();if(label&&nxRankWearers().some(p=>nxRankName(p)===label))nxRankRememberLabel(this,label,nxRankTextBox(this,label,x,y,rest[0]));
+                    const label=String(text).trim();if(label&&nxRankWearers().some(p=>nxRankName(p)===label)){
+                        const b=nxRankTextBox(this,label,x,y,rest[0]),p=nxRankRememberLabel(this,label,b);
+                        nxRankDrawFallback(this,p,b,orig.drawImage);
+                    }
                 }
                 recordText(this,name,text,x,y,rest);
                 if(active(this)&&(typeof text==='string'||typeof text==='number')&&String(text).length<=120){
