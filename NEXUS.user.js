@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.124
+// @version      3.9.125
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,14 +12,14 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.124';
+    const NX_VERSION='3.9.125';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
     const cfg = {
-        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, musicPlaylist:'PLBVbqGm8XQIg', winterHatSkin: 'original', hatSkinFavorites:[], hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, musicPlaylist:'PLBVbqGm8XQIg', visualRank:-1, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...JSON.parse(JSON.stringify(stored)), collapsed: {...(stored.collapsed||{})},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -2799,6 +2799,94 @@
         return p;
     }
 
+    // Official rank catalog, cosmetic local badge only. No account or packet changes.
+    const nxRankNames=Object.freeze(['Wood','Stone','Copper','Bronze','Silver','Gold','Diamond','Emerald','Ruby','Platinum','Amber','Mystic','Divine','Immortal','Draconic','Celestial','Radiant','Astral','Eternal']);
+    function nxRankId(value){
+        return Number.isInteger(value)&&value>=0&&value<nxRankNames.length?value:-1;
+    }
+    function nxRankUrl(id){
+        return nxRankId(id)<0?null:'https://sploop.io/img/ui/rank'+id+'.png';
+    }
+    let nxRankLoaded=null,nxRankLoadedId=-1;
+    const nxRankFrames=new WeakMap();
+    function nxRankImage(){
+        const id=nxRankId(cfg.visualRank);
+        if(id<0)return null;
+        if(nxRankLoadedId!==id||!nxRankLoaded){
+            nxRankLoadedId=id;nxRankLoaded=new Image();
+            nxRankLoaded.src=nxRankUrl(id);
+        }
+        return nxRankLoaded.complete&&nxRankLoaded.naturalWidth>0&&nxRankLoaded.naturalHeight>0?nxRankLoaded:null;
+    }
+    function nxRankName(){
+        if(!alive||!ownPosition||!ownNameplateState||[1,10].includes(ownNameplateState.hat)||performance.now()-lastPlayerTick>1000)return '';
+        return String(peerPlayerNames.get(ws)?.get(ownNameplateState.globalId)||ownSpawnNickname||'').trim();
+    }
+    function nxRankLabelBox(matrix,x,y,width,height,align,rtl,baseline){
+        if(!matrix||![matrix.a,matrix.b,matrix.c,matrix.d,matrix.e,matrix.f,x,y,width,height].every(Number.isFinite)||
+           Math.abs(matrix.b)>1e-5||Math.abs(matrix.c)>1e-5||matrix.a<=0||matrix.d<=0||width<=0||height<=0)return null;
+        const left=align==='left'||align==='start'&&!rtl||align==='end'&&rtl?x:align==='right'||align==='end'&&!rtl||align==='start'&&rtl?x-width:x-width/2;
+        const top=baseline==='top'||baseline==='hanging'?y:baseline==='middle'?y-height/2:y-height;
+        return {x:left*matrix.a+matrix.e,y:top*matrix.d+matrix.f,w:width*matrix.a,h:height*matrix.d,scale:Math.sqrt(matrix.a*matrix.d)};
+    }
+    function nxRankOwnBox(b,W,H,own,others){
+        if(!b||!own||![b.x,b.y,b.w,b.h,b.scale,W,H].every(Number.isFinite)||W<=0||H<=0||
+           b.scale<.05||b.scale>20||b.w<=0||b.h<=0||b.w>W*.4||b.h>H*.09)return false;
+        const cx=b.x+b.w/2,cy=b.y+b.h/2,dx=(cx-W/2)/b.scale,dy=(cy-H/2)/b.scale;
+        // Nameplates must stay around the local pivot, never in the HUD.
+        if(Math.abs(cx-W/2)>Math.min(W*.18,H*.15)||Math.abs(cy-H/2)>H*.22||Math.abs(dx)>55||Math.abs(dy)>150)return false;
+        // A nearby player with the same name could share the local nameplate
+        // area. In ambiguous overlaps prefer not drawing the cosmetic badge.
+        for(const p of others){
+            const px=p.x-own.x,py=p.y-own.y;
+            if(!Number.isFinite(px)||!Number.isFinite(py))continue;
+            if(Math.hypot(px,py)<90&&Math.abs(px-dx)<45&&Math.abs(py)<85)return false;
+        }
+        return true;
+    }
+    function nxRankPaint(ctx,b,label,draw){
+        if(nxRankId(cfg.visualRank)<0||ctx.canvas?.id!=='game-canvas'||document.hidden||!ctx.save||!ctx.setTransform)return false;
+        const nick=nxRankName();
+        if(!nick||String(label).trim()!==nick||!nxRankOwnBox(b,ctx.canvas.width,ctx.canvas.height,ownPosition,playerDirections)||nxRankFrames.get(ctx)===nxCommunityFrame)return false;
+        const image=nxRankImage();if(!image)return false;
+        const height=Math.min(36*b.scale,Math.max(14*b.scale,b.h*1.25)),width=height*image.naturalWidth/image.naturalHeight;
+        if(!Number.isFinite(width)||width<=0)return false;
+        const x=b.x+b.w+Math.max(3,4*b.scale),y=b.y+(b.h-height)/2;
+        ctx.save();
+        try{ctx.setTransform(1,0,0,1,0,0);draw.call(ctx,image,x,y,width,height);nxRankFrames.set(ctx,nxCommunityFrame);return true;}
+        catch{return false;}finally{ctx.restore();}
+    }
+    function nxRankText(ctx,label,x,y,maxWidth,draw){
+        if(nxRankId(cfg.visualRank)<0||ctx.canvas?.id!=='game-canvas'||String(label).trim()!==nxRankName()||!ctx.measureText)return;
+        const m=ctx.measureText(label),font=parseFloat(String(ctx.font).match(/\d+(?:\.\d+)?px/)?.[0]||'0');
+        const h=(m.actualBoundingBoxAscent||0)+(m.actualBoundingBoxDescent||0)||font;
+        const w=Number.isFinite(maxWidth)&&maxWidth>0?Math.min(m.width,maxWidth):m.width;
+        nxRankPaint(ctx,nxRankLabelBox(ctx.getTransform(),x,y,w,h,ctx.textAlign,ctx.direction==='rtl',ctx.textBaseline),label,draw);
+    }
+    function nxRankSprite(ctx,img,args,rec,draw){
+        if(nxRankId(cfg.visualRank)<0||ctx.canvas?.id!=='game-canvas'||!rec?.draws?.length||rec.w!==img.width||rec.h!==img.height)return;
+        const nick=nxRankName();if(!nick||!rec.draws.every(d=>String(d.text).trim()===nick))return;
+        const d=args.length===2?[...args,img.width,img.height]:args.length===4?args:args.length===8?args.slice(4):null;
+        if(!d)return;
+        const m=ctx.getTransform(),b=hudBounds(m,...d);if(!b)return;
+        nxRankPaint(ctx,{...b,scale:Math.sqrt(m.a*m.d)},nick,draw);
+    }
+    function nxRankPanel(){
+        const section=document.createElement('section'),card=document.createElement('div');card.className='aio-appearance-card';
+        const title=document.createElement('div');title.className='aio-appearance-title';title.textContent='Visual rank';
+        const label=document.createElement('label');label.className='aio-row';label.textContent='Fake rank (local only)';
+        const select=document.createElement('select');select.className='aio-bind';select.id='nx-visual-rank';select.style.cssText='max-width:60%;min-height:44px;background:#293e4d;color:#e3e9ec';
+        for(const [id,name] of [[-1,'Off'],...nxRankNames.map((name,id)=>[id,name])]){
+            const option=document.createElement('option');option.value=String(id);option.textContent=id<0?name:'#'+id+' '+name;select.append(option);
+        }
+        const preview=document.createElement('div');preview.style.cssText='display:flex;align-items:center;justify-content:center;gap:8px;min-height:64px;color:#e3e9ec';
+        const img=document.createElement('img');img.style.cssText='max-width:88px;height:44px;object-fit:contain';img.alt='';const text=document.createElement('strong');preview.append(img,text);
+        const note=document.createElement('p');note.style.cssText='font:11px/1.45 system-ui;color:#aab8bf;margin:5px 3px 9px';note.textContent='Displays an extra cosmetic badge next to your own in-game name. Your real rank stays unchanged. Other players cannot see it. Hidden when your name is hidden.';
+        function update(){const id=nxRankId(cfg.visualRank);select.value=String(id);img.hidden=id<0;if(id>=0){img.src=nxRankUrl(id);img.alt=nxRankNames[id];text.textContent=nxRankNames[id];nxRankImage();}else{img.removeAttribute('src');text.textContent='Disabled';}}
+        select.addEventListener('change',()=>{cfg.visualRank=nxRankId(Number(select.value));save();update();});
+        label.append(select);card.append(title,label,preview,note);section.append(card);update();collapseGroup(section,'Rank');return section;
+    }
+
     function setupCanvasTheme(){
         const proto=window.CanvasRenderingContext2D?.prototype;
         if(!proto||proto.__nxSlateInstalled)return;
@@ -3169,7 +3257,10 @@
                     if(p&&p.height<=this.canvas.height*.16&&ownStealthNameAt(nick,nick,p.x,p.y,this.canvas.width,this.canvas.height))return;
                 }
             }
-            if(this.canvas?.id==='game-canvas')nxCommunityCaptureBody(this,img,args);
+            if(this.canvas?.id==='game-canvas'&&img){
+                if(nxRankId(cfg.visualRank)>=0)nxRankSprite(this,img,args,spriteRecords.get(img)||nameplateBitmaps.get(img),orig.drawImage);
+                nxCommunityCaptureBody(this,img,args);
+            }
             const cosmetic=nxAiHandDraw(this,img,args)||nxAiBodyDraw(this,img,args)||winterHatDraw(this,img,args)||nxHatDraw(this,img,args);
             if(cosmetic){
                 if(cosmetic.skip)return;
@@ -3220,6 +3311,7 @@
             if(!orig[name])continue;
             proto[name]=function(text,x,y,...rest){
                 if(hideOwnStealthText(this,text,x,y,rest[0]))return;
+                if(name==='fillText'&&nxRankId(cfg.visualRank)>=0)nxRankText(this,text,x,y,rest[0],orig.drawImage);
                 recordText(this,name,text,x,y,rest);
                 if(active(this)&&(typeof text==='string'||typeof text==='number')&&String(text).length<=120){
                     const b=box(this,x,y,0,0),W=this.canvas.width,H=this.canvas.height;
@@ -6616,7 +6708,7 @@
             top.after(nav);
         }
         const groups=[...content.children].filter(el=>el!==top && el!==nav && el.id!=='aio-options');
-        const tabs=new Map([['automation','Automation'],['appearance','Game HUD'],['hats','Hat skins'],['binds','Keybinds'],['gamepad','Gamepad'],['sounds','Sounds'],['skid','Skid']]);
+        const tabs=new Map([['automation','Automation'],['appearance','Game HUD'],['hats','Hat skins'],['binds','Keybinds'],['gamepad','Gamepad'],['sounds','Sounds'],['rank','Rank'],['skid','Skid']]);
         for (const group of groups) {
             const name=group.dataset.aioGroup;
             group.dataset.slateTab=name?'native:'+name:'native:other';
@@ -6651,8 +6743,8 @@
         }
         for (const group of groups) group.classList.toggle('aio-slate-hidden',group.dataset.slateTab!==cfg.slateTab);
         if (root) {
-            root.classList.toggle('aio-slate-hidden',!['automation','appearance','hats','binds','gamepad','sounds','skid','secret'].includes(cfg.slateTab));
-            const groupName={automation:'Automation',appearance:'Game HUD',hats:'Hat skins',binds:'Custom keybinds',gamepad:'Gamepad',sounds:'Sounds',skid:'Skid',secret:'Secret'}[cfg.slateTab];
+            root.classList.toggle('aio-slate-hidden',!['automation','appearance','hats','binds','gamepad','sounds','rank','skid','secret'].includes(cfg.slateTab));
+            const groupName={automation:'Automation',appearance:'Game HUD',hats:'Hat skins',binds:'Custom keybinds',gamepad:'Gamepad',sounds:'Sounds',rank:'Rank',skid:'Skid',secret:'Secret'}[cfg.slateTab];
             for (const group of root.children) group.classList.toggle('aio-slate-hidden',group.dataset.aioGroup!==groupName);
         }
         for (const b of nav.children) {
@@ -6781,7 +6873,7 @@
                 const btn=document.createElement('button');btn.type='button';btn.className='aio-bind';btn.dataset.aioBind=field;
                 btn.addEventListener('click',()=>{capture=field;stop();syncUI();});row.append(btn);binds.append(row);
             }
-            collapseGroup(binds,'Custom keybinds'); root.append(nxPadPanel(),nxSoundsPanel(),nxSkidPanel()); content.append(root); nxCompactSettings(root);syncUI();
+            collapseGroup(binds,'Custom keybinds'); root.append(nxPadPanel(),nxSoundsPanel(),nxRankPanel(),nxSkidPanel()); content.append(root); nxCompactSettings(root);syncUI();
         }
         setupSlate(panel,content); restoreNative();
     }
