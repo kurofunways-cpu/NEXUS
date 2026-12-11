@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.137
+// @version      3.9.138
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.137';
+    const NX_VERSION='3.9.138';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -2824,7 +2824,7 @@
     // The fallback is a screenshot-based estimate, not a measured native slot.
     const NX_RANK_CAL_KEY='NEXUS.rank.calibration.v3';
     const NX_RANK_BASE=Object.freeze({side:'right',w:1.45,h:1.60,gap:.24,dy:0});
-    const nxRankCalStats={nativeAssets:0,bodyAnchors:0,nameLabels:0,cachedRankPairs:0,candidatePairs:0,accepted:0,rejected:0,unmatched:0,offscreenRankAssets:0,canvasFallbackDraws:0,canvasFallbackErrors:0,pixelReads:0,pixelErrors:0,pixelMatches:0,pixelCacheHits:0,nativeReplacements:0,cachedReplacements:0};
+    const nxRankCalStats={nativeAssets:0,bodyAnchors:0,nameLabels:0,cachedRankPairs:0,candidatePairs:0,accepted:0,rejected:0,unmatched:0,offscreenRankAssets:0,canvasFallbackDraws:0,canvasFallbackErrors:0,pixelReads:0,pixelErrors:0,pixelMatches:0,pixelCacheHits:0,nativeReplacements:0,cachedReplacements:0,styledAssets:0,styleErrors:0};
     function nxRankCalValid(c){
         return !!(c&&c.v===2&&['left','right'].includes(c.side)&&Number.isInteger(c.samples)&&c.samples>=5&&
             [c.w,c.h,c.gap,c.dy].every(Number.isFinite)&&c.w>=.25&&c.w<=4&&c.h>=.25&&c.h<=4&&c.gap>=0&&c.gap<=1.5&&Math.abs(c.dy)<=1.2);
@@ -2853,7 +2853,7 @@
         return {v:2,side:best[0].side,w:median('w'),h:median('h'),gap:median('gap'),dy:median('dy'),samples:best.length};
     }
     function nxRankCalReport(){
-        return {schema:2,version:NX_VERSION,calibration:nxRankCal,stored:nxRankCalStored,provisional:{...NX_RANK_BASE},pendingSamples:nxRankCalSamples.length,appearance:{fallbackAlpha:NX_RANK_FALLBACK_ALPHA,maxFakeAlpha:NX_RANK_FALLBACK_ALPHA,observed:nxRankObservedPaint},counts:{...nxRankCalStats},assets:nxRankNames.map((name,id)=>{const img=nxRankImages.get(id);return {id,name,width:img?.naturalWidth||0,height:img?.naturalHeight||0,ready:!!(img?.complete&&img.naturalWidth&&img.naturalHeight)};})};
+        return {schema:2,version:NX_VERSION,calibration:nxRankCal,stored:nxRankCalStored,provisional:{...NX_RANK_BASE},pendingSamples:nxRankCalSamples.length,appearance:{fallbackAlpha:NX_RANK_FALLBACK_ALPHA,outlineFloor:NX_RANK_OUTLINE_FLOOR,observed:nxRankObservedPaint},counts:{...nxRankCalStats},assets:nxRankNames.map((name,id)=>{const img=nxRankImages.get(id);return {id,name,width:img?.naturalWidth||0,height:img?.naturalHeight||0,ready:!!(img?.complete&&img.naturalWidth&&img.naturalHeight)};})};
     }
     function nxRankCalStatus(){
         const el=get('nx-rank-cal-status');if(!el)return;
@@ -2900,7 +2900,8 @@
     const nxRankAnchors=new Map(),nxRankLabels=new Map(),nxRankNative=new Map(),nxRankImages=new Map(),nxRankCopies=new WeakMap();
     // Keep recognition templates on canonical assets. Alternate families
     // are requested only after observing them in a native draw.
-    const nxRankVariantImages=new Map(),NX_RANK_FALLBACK_ALPHA=.70;
+    const nxRankVariantImages=new Map(),nxRankStyledImages=new WeakMap(),NX_RANK_FALLBACK_ALPHA=1;
+    const NX_RANK_OUTLINE_FLOOR=Object.freeze([42,45,35]);
     let nxRankRaf=0,nxRankPreloaded=false,nxRankObservedPaint=null;
     function nxRankForPlayer(wearer,self,local,peers,now,sharing){
         if(!wearer||[1,10].includes(wearer.hat))return -1;
@@ -2939,13 +2940,43 @@
     }
     function nxRankFallbackPaint(ctx){
         const paint=nxRankObservedPaint||{alpha:NX_RANK_FALLBACK_ALPHA,variant:null,smoothing:true,quality:'high'};
-        // The observed draw can have alpha=1 even when native opacity is
-        // baked into its artwork. Never let it cancel the screenshot-based
-        // opacity ceiling (original vs opaque fake, same grass background).
-        return {...paint,alpha:nxRankWorldAlpha(ctx.globalAlpha,paint.alpha),smoothing:true,quality:'high'};
+        // A whole-icon opacity cap desaturates the interior against grass.
+        // Keep scene opacity and correct the artwork's dark pixels instead.
+        return {...paint,alpha:nxRankAlpha(ctx.globalAlpha),smoothing:true,quality:'high'};
     }
     function nxRankWorldAlpha(current,observed=1){
-        return Math.min(NX_RANK_FALLBACK_ALPHA,nxRankAlpha(current),nxRankAlpha(observed));
+        return Math.min(nxRankAlpha(current),nxRankAlpha(observed));
+    }
+    function nxRankStylePixels(data){
+        // Screenshot comparison: original dark pixels cluster near RGB
+        // 47/49/40; opaque fake near 5/5/0. Brown interiors already agree.
+        // Lift near-neutral dark tones smoothly, without changing alpha
+        // or the saturated artwork. This is a fixed estimate, not a native
+        // asset measurement, and is shared by self and peer rendering.
+        for(let i=0;i<data.length;i+=4){
+            if(!data[i+3])continue;
+            const r=data[i],g=data[i+1],b=data[i+2],hi=Math.max(r,g,b),lo=Math.min(r,g,b);
+            const weight=Math.max(0,Math.min(1,(85-hi)/55))*Math.max(0,Math.min(1,(32-(hi-lo))/20));
+            if(!weight)continue;
+            for(let c=0;c<3;c++)data[i+c]=Math.round(data[i+c]+Math.max(0,NX_RANK_OUTLINE_FLOOR[c]-data[i+c])*weight);
+        }
+        return data;
+    }
+    function nxRankStyledImage(image,draw){
+        if(!image||typeof draw!=='function')return image;
+        if(nxRankStyledImages.has(image))return nxRankStyledImages.get(image);
+        const w=image.naturalWidth||image.width,h=image.naturalHeight||image.height;
+        if(!Number.isInteger(w)||!Number.isInteger(h)||w<=0||h<=0||w*h>262144)return image;
+        try{
+            const c=document.createElement('canvas');c.width=w;c.height=h;
+            const ctx=c.getContext('2d',{willReadFrequently:true});if(!ctx)throw Error('rank canvas');
+            draw.call(ctx,image,0,0,w,h);
+            const pixels=ctx.getImageData(0,0,w,h);nxRankStylePixels(pixels.data);ctx.putImageData(pixels,0,0);
+            nxRankStyledImages.set(image,c);nxRankCalStats.styledAssets++;return c;
+        }catch{
+            // A cross-origin/tainted asset must not break game rendering.
+            nxRankStyledImages.set(image,image);nxRankCalStats.styleErrors++;return image;
+        }
     }
     function nxRankApplyPaint(ctx,paint,mode='multiply'){
         const alpha=nxRankAlpha(paint?.alpha),current=nxRankAlpha(ctx.globalAlpha);
@@ -3171,12 +3202,13 @@
         const now=performance.now(),id=nxRankForPlayer(p,myId,cfg.visualRank,nexusPeers,now,nxRankSharing());
         const native=nxRankNative.get(p.id);
         if(id<0||nxRankFresh(native,ctx.canvas,now,120)&&nxCommunityFrame-native.frame>=0&&nxCommunityFrame-native.frame<=2)return false;
-        const paint=nxRankFallbackPaint(ctx),image=nxRankWorldImage(id,paint.variant);if(!image)return false;
+        const paint=nxRankFallbackPaint(ctx),raw=nxRankWorldImage(id,paint.variant);if(!raw)return false;
+        const image=nxRankStyledImage(raw,draw);
         const b=nxRankFallbackFit(image,box,nxRankCal,cfg.rankFallbackSide);
         if(!b||
            b.x+b.w<0||b.y+b.h<0||b.x>ctx.canvas.width||b.y>ctx.canvas.height)return false;
-        // Use observed native paint, or the screenshot-based opacity estimate
-        // when no native badge is available. Preserve scene composition.
+        // The preprocessed badge retains its original alpha and interior.
+        // Preserve the game's current scene composition.
         ctx.save();
         try{
             ctx.setTransform(1,0,0,1,0,0);
@@ -3207,7 +3239,8 @@
         nxRankMarkNative(p,ctx.canvas,now);
         nxRankLearnPaint(nxRankPaintRead(ctx,variant,bakedAlpha));
         const id=nxRankForPlayer(p,myId,cfg.visualRank,nexusPeers,now,nxRankSharing());if(id<0||id===nativeId)return null;
-        const image=nxRankWorldImage(id,variant);if(!image)return null;
+        const raw=nxRankWorldImage(id,variant);if(!raw)return null;
+        const image=nxRankStyledImage(raw,orig.drawImage);
         const side=nxRankSlotSide(b,nxRankLabelForFrame(p,ctx.canvas,now));
         const fit=nxRankFit(image,{x:d[0],y:d[1],w:d[2],h:d[3]},side);if(!fit)return null;
         nxRankCalStats.nativeReplacements++;return {image,args:[fit.x,fit.y,fit.w,fit.h],bakedAlpha};
@@ -3240,7 +3273,8 @@
         const paint=b.paint||{alpha:NX_RANK_FALLBACK_ALPHA,variant:null,smoothing:true,quality:'high'};
         nxRankLearnPaint({...paint,alpha:nxRankAlpha(ctx.globalAlpha)*nxRankAlpha(paint.alpha)});
         const id=nxRankForPlayer(p,myId,cfg.visualRank,nexusPeers,now,nxRankSharing());if(id<0||id===b.nativeId)return null;
-        const image=nxRankWorldImage(id,paint.variant);if(!image)return null;
+        const raw=nxRankWorldImage(id,paint.variant);if(!raw)return null;
+        const image=nxRankStyledImage(raw,orig.drawImage);
         const fit=nxRankFit(image,nativeBox,nxRankSlotSide(nativeBox,box));if(!fit)return null;
         const key=[b.x,b.y,b.w,b.h].join(',');let cached=nxRankCopies.get(img);
         if(cached?.revision!==rec.revision||cached?.key!==key){
