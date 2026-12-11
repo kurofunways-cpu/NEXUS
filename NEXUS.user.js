@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.125
+// @version      3.9.126
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.125';
+    const NX_VERSION='3.9.126';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -134,7 +134,7 @@
     // Opt-in server-wide in-game coordinate sharing. No player keys, nicknames
     // or credentials are sent. Participants must use the same relay.
     let ownPosition=null, ownSpawnNickname='', ownNameplateState=null, peerSocket=null, peerKey='', peerEpoch=0, peerConnectPending=false;
-    let peerRetryAt=0, peerLastSent=0, peerStatus='Disabled',peerRelayGear=false;
+    let peerRetryAt=0, peerLastSent=0, peerStatus='Disabled',peerRelayGear=false,peerRelayRank=false;
     let peerRoomTag='', peerSent=0, peerReceived=0, peerAccepted=0, peerRoomCount=null, peerLastAck=0;
     const nexusPeers=new Map(), nexusArrows=new Map();
     const peerPlayerNames=new WeakMap();
@@ -300,7 +300,7 @@
     }
     function disconnectPeers(){
         peerEpoch++;peerConnectPending=false;
-        const s=peerSocket;peerSocket=null;peerKey='';peerLastSent=0;peerRelayGear=false;
+        const s=peerSocket;peerSocket=null;peerKey='';peerLastSent=0;peerRelayGear=false;peerRelayRank=false;
         peerRoomTag='';peerSent=peerReceived=peerAccepted=peerLastAck=0;peerRoomCount=null;
         nexusPeers.clear();clearPeerArrows();
         if(s)try{s.close(1000,'Leaving room');}catch{}
@@ -314,7 +314,7 @@
         let m;try{m=JSON.parse(raw);}catch{return;}
         if(!m||typeof m!=='object')return;
         if(m.t==='status'){
-            peerRelayGear=m.gearSkins===1;
+            peerRelayGear=m.gearSkins===1;peerRelayRank=m.rankBadges===1;
             if(Number.isInteger(m.count)&&m.count>=1&&m.count<=64&&Number.isInteger(m.accepted)&&m.accepted>=0){peerRoomCount=m.count;peerAccepted=m.accepted;peerLastAck=now;}
             return;
         }
@@ -322,7 +322,7 @@
         if(m.t==='leave'){nexusPeers.delete(m.id);return;}
         if(m.t!=='position'||!validPeerPosition(m.x,m.y))return;
         if(nexusPeers.size>=64&&!nexusPeers.has(m.id))return;
-        nexusPeers.set(m.id,{x:m.x,y:m.y,at:now,gameId:validGamePlayerId(m.gameId)?m.gameId:null,hatSkin:validWinterSkin(m.hatSkin)?m.hatSkin:'original',gear:validatedPeerGear(m.gear)});peerReceived++;
+        nexusPeers.set(m.id,{x:m.x,y:m.y,at:now,gameId:validGamePlayerId(m.gameId)?m.gameId:null,hatSkin:validWinterSkin(m.hatSkin)?m.hatSkin:'original',gear:validatedPeerGear(m.gear),rank:nxRankId(m.rank)});peerReceived++;
     }
     async function connectPeers(options,key){
         peerConnectPending=true;
@@ -335,10 +335,10 @@
             peerRoomTag=room.slice(0,8);
             peerSent=peerReceived=peerAccepted=peerLastAck=0;peerRoomCount=null;
             const s=new NativeWebSocket(options.base+'/room/'+room);
-            peerSocket=s;peerRelayGear=false;peerStatus='Connecting…';
+            peerSocket=s;peerRelayGear=false;peerRelayRank=false;peerStatus='Connecting…';
             s.addEventListener('open',()=>{if(peerSocket===s){peerStatus='Connected';peerLastSent=-Infinity;publishPeerPosition(performance.now());}});
             s.addEventListener('message',e=>{if(peerSocket===s&&peerConfig()){acceptPeerMessage(e.data,performance.now());if(!document.hidden){renderNexusArrows(performance.now());renderPlayerArrow();}}});
-            s.addEventListener('close',()=>{if(peerSocket===s){peerSocket=null;peerRelayGear=false;nexusPeers.clear();clearPeerArrows();peerRetryAt=performance.now()+5000;peerStatus='Disconnected · retrying';}});
+            s.addEventListener('close',()=>{if(peerSocket===s){peerSocket=null;peerRelayGear=false;peerRelayRank=false;nexusPeers.clear();clearPeerArrows();peerRetryAt=performance.now()+5000;peerStatus='Disconnected · retrying';}});
             s.addEventListener('error',()=>{if(peerSocket===s){peerStatus='Connection failed';try{s.close();}catch{}}});
         }catch{if(epoch===peerEpoch){peerStatus='Connection failed';peerRetryAt=performance.now()+5000;}}
         finally{if(epoch===peerEpoch)peerConnectPending=false;}
@@ -371,7 +371,7 @@
     }
     function publishPeerPosition(now){
         if(!peerConfig()||peerSocket?.readyState!==1||now-peerLastSent<500||peerSocket.bufferedAmount>=4096)return;
-        try{originalSend.call(peerSocket,JSON.stringify({t:'position',x:ownPosition.x,y:ownPosition.y,...(validGamePlayerId(myId)?{gameId:myId}:{}),hatSkin:validWinterSkin(selectedWinterSkin().id)?selectedWinterSkin().id:'original',...(peerRelayGear?{gear:ownPeerGear()}: {})}));peerLastSent=now;peerSent++;}catch{}
+        try{originalSend.call(peerSocket,JSON.stringify({t:'position',x:ownPosition.x,y:ownPosition.y,...(validGamePlayerId(myId)?{gameId:myId}:{}),hatSkin:validWinterSkin(selectedWinterSkin().id)?selectedWinterSkin().id:'original',...(peerRelayGear?{gear:ownPeerGear()}: {}),...(peerRelayRank?{rank:nxRankId(cfg.visualRank)}:{})}));peerLastSent=now;peerSent++;}catch{}
     }
     function peerTick(){
         const now=performance.now();
@@ -391,7 +391,7 @@
         const ackFresh=peerRoomCount!==null&&now-peerLastAck<15000;
         setText(get('aio-peer-detail'),peerSocket?.readyState===1?'Room '+peerRoomTag+' · TX '+peerSent+' · RX '+peerReceived+(ackFresh?' · Relay accepted '+peerAccepted+' · Room users '+peerRoomCount:' · Awaiting relay status'):'');
     }
-    document.addEventListener('visibilitychange',()=>{if(document.hidden){clearPeerArrows();if(!cfg.nexusBackground)disconnectPeers();}else peerTick();});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden){clearPeerArrows();if(!cfg.nexusBackground)disconnectPeers();if(nxRankLayer)nxRankLayer.hidden=true;}else{peerTick();nxRankSchedule();}});
 
     // Remember legal upgrade choices, scoped to the current game mode.
     // Protocol: server JSON [14, options], client binary [14, item], server clear 34.
@@ -500,6 +500,7 @@
     function resetLife() {
         creatorDirectionClear(false);
         nxAiBodyPending.clear();
+        nxRankClear();
         secretLastScan=null;
         nxSkidReset();
         secretModuleQuietSince=null;
@@ -865,7 +866,7 @@
             holdOneAdvance(now);publishPeerPosition(now);
             upgradeReplay();
             if(document.hidden&&now-backgroundServiceAt>=250){backgroundServiceAt=now;if(cfg.autoBuyHats)autoBuyHatTick(now);if(cfg.nexusPeers&&cfg.nexusBackground)peerTick();}
-            if(!document.hidden){recordWinterPositions(now);renderNexusArrows(now);renderPlayerArrow();syncUI();}
+            if(!document.hidden){recordWinterPositions(now);renderNexusArrows(now);renderPlayerArrow();syncUI();nxRankSchedule();}
             autoMill(); }
     }
     window.WebSocket = new Proxy(window.WebSocket, {
@@ -2807,83 +2808,87 @@
     function nxRankUrl(id){
         return nxRankId(id)<0?null:'https://sploop.io/img/ui/rank'+id+'.png';
     }
-    let nxRankLoaded=null,nxRankLoadedId=-1;
-    const nxRankFrames=new WeakMap();
-    function nxRankImage(){
-        const id=nxRankId(cfg.visualRank);
-        if(id<0)return null;
-        if(nxRankLoadedId!==id||!nxRankLoaded){
-            nxRankLoadedId=id;nxRankLoaded=new Image();
-            nxRankLoaded.src=nxRankUrl(id);
+    // Independent cosmetic badge overlay; no nickname rasterization needed.
+    const nxRankAnchors=new Map(),nxRankNodes=new Map();
+    let nxRankLayer=null,nxRankRaf=0;
+    function nxRankForPlayer(wearer,self,local,peers,now,sharing){
+        if(!wearer||[1,10].includes(wearer.hat))return -1;
+        if(wearer.id===self)return nxRankId(local);
+        if(!sharing)return -1;
+        const matches=[...peers.values()].filter(p=>p.gameId===wearer.id&&now>=p.at&&now-p.at<=1500&&Math.hypot(wearer.x-p.x,wearer.y-p.y)<=350);
+        return matches.length===1?nxRankId(matches[0].rank):-1;
+    }
+    function nxRankSharing(){return !!(cfg.nexusPeers&&cfg.nexusPublicConsent&&peerSocket?.readyState===1);}
+    function nxRankCapture(ctx,img,args){
+        if(!alive||!ownPosition||document.hidden||ctx.canvas?.id!=='game-canvas'||!nxCommunityBodyAsset(img.currentSrc||img.src||nxHatSource(img)))return;
+        if(nxRankId(cfg.visualRank)<0&&(!nxRankSharing()||![...nexusPeers.values()].some(p=>nxRankId(p.rank)>=0)))return;
+        const now=performance.now(),b=nxCommunityDrawFrame(img,args,ctx.getTransform());
+        const wearer=nxAiLayerWearer(b,ctx.canvas.width,ctx.canvas.height,ownPosition,playerDirections,myId,now,winterPositionHistory,'body');
+        if(!wearer)return;
+        nxRankAnchors.set(wearer.id,{x:b.x,y:b.y,scale:b.scale,size:Math.max(b.frame.w,b.frame.h),at:now,life:creatorLife,canvas:ctx.canvas});
+    }
+    function nxRankPoint(a,r,W,H){
+        if(!a||!r||!(W>0&&H>0&&r.width>0&&r.height>0)||![a.x,a.y,a.scale,a.size].every(Number.isFinite))return null;
+        const sx=r.width/W,sy=r.height/H,x=r.left+a.x*sx,y=r.top+(a.y-(a.size/2+17)*a.scale)*sy;
+        if(x<r.left||x>r.left+r.width||y<r.top||y>r.top+r.height)return null;
+        return {x,y,height:Math.max(14,Math.min(32,26*a.scale*sy))};
+    }
+    function nxRankClear(){
+        nxRankAnchors.clear();nxRankNodes.clear();nxRankLayer?.remove();nxRankLayer=null;
+    }
+    function nxRankRender(){
+        const canvas=get('game-canvas'),now=performance.now();
+        if(!alive||!ownPosition||!canvas||!canvas.isConnected||!document.body||document.hidden||opened||!visible(canvas)||now-lastPlayerTick>1000){
+            if(nxRankLayer)nxRankLayer.hidden=true;return;
         }
-        return nxRankLoaded.complete&&nxRankLoaded.naturalWidth>0&&nxRankLoaded.naturalHeight>0?nxRankLoaded:null;
-    }
-    function nxRankName(){
-        if(!alive||!ownPosition||!ownNameplateState||[1,10].includes(ownNameplateState.hat)||performance.now()-lastPlayerTick>1000)return '';
-        return String(peerPlayerNames.get(ws)?.get(ownNameplateState.globalId)||ownSpawnNickname||'').trim();
-    }
-    function nxRankLabelBox(matrix,x,y,width,height,align,rtl,baseline){
-        if(!matrix||![matrix.a,matrix.b,matrix.c,matrix.d,matrix.e,matrix.f,x,y,width,height].every(Number.isFinite)||
-           Math.abs(matrix.b)>1e-5||Math.abs(matrix.c)>1e-5||matrix.a<=0||matrix.d<=0||width<=0||height<=0)return null;
-        const left=align==='left'||align==='start'&&!rtl||align==='end'&&rtl?x:align==='right'||align==='end'&&!rtl||align==='start'&&rtl?x-width:x-width/2;
-        const top=baseline==='top'||baseline==='hanging'?y:baseline==='middle'?y-height/2:y-height;
-        return {x:left*matrix.a+matrix.e,y:top*matrix.d+matrix.f,w:width*matrix.a,h:height*matrix.d,scale:Math.sqrt(matrix.a*matrix.d)};
-    }
-    function nxRankOwnBox(b,W,H,own,others){
-        if(!b||!own||![b.x,b.y,b.w,b.h,b.scale,W,H].every(Number.isFinite)||W<=0||H<=0||
-           b.scale<.05||b.scale>20||b.w<=0||b.h<=0||b.w>W*.4||b.h>H*.09)return false;
-        const cx=b.x+b.w/2,cy=b.y+b.h/2,dx=(cx-W/2)/b.scale,dy=(cy-H/2)/b.scale;
-        // Nameplates must stay around the local pivot, never in the HUD.
-        if(Math.abs(cx-W/2)>Math.min(W*.18,H*.15)||Math.abs(cy-H/2)>H*.22||Math.abs(dx)>55||Math.abs(dy)>150)return false;
-        // A nearby player with the same name could share the local nameplate
-        // area. In ambiguous overlaps prefer not drawing the cosmetic badge.
-        for(const p of others){
-            const px=p.x-own.x,py=p.y-own.y;
-            if(!Number.isFinite(px)||!Number.isFinite(py))continue;
-            if(Math.hypot(px,py)<90&&Math.abs(px-dx)<45&&Math.abs(py)<85)return false;
+        const sharing=nxRankSharing(),rect=canvas.getBoundingClientRect(),W=canvas.width,H=canvas.height;
+        if(!(W>0&&H>0&&rect.width>0&&rect.height>0)){if(nxRankLayer)nxRankLayer.hidden=true;return;}
+        const active=new Set();
+        for(const wearer of [{...ownPosition,id:myId},...playerDirections]){
+            const id=nxRankForPlayer(wearer,myId,cfg.visualRank,nexusPeers,now,sharing);if(id<0)continue;
+            let a=nxRankAnchors.get(wearer.id);
+            if(!a||a.canvas!==canvas||a.life!==creatorLife||now-a.at>300||now<a.at){
+                // Local fallback works for opaque cached avatars. Remote
+                // players require a recent observed native body anchor.
+                if(wearer.id!==myId)continue;
+                a={x:W/2,y:H/2,scale:Math.max(.05,H/850),size:90};
+            }
+            const point=nxRankPoint(a,rect,W,H);if(!point)continue;
+            if(!nxRankLayer?.isConnected){
+                nxRankLayer=document.createElement('div');nxRankLayer.id='nx-rank-overlay';
+                nxRankLayer.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:998;overflow:hidden';
+                nxRankLayer.setAttribute('aria-hidden','true');document.body.append(nxRankLayer);nxRankNodes.clear();
+            }
+            let node=nxRankNodes.get(wearer.id);
+            if(!node){
+                node=document.createElement('img');node.draggable=false;node.alt='';
+                node.style.cssText='position:absolute;width:auto;object-fit:contain;transform:translate(-50%,-100%);filter:drop-shadow(0 1px 2px #17242c);pointer-events:none';
+                nxRankLayer.append(node);nxRankNodes.set(wearer.id,node);
+            }
+            if(node.dataset.rank!==String(id)){node.dataset.rank=String(id);node.src=nxRankUrl(id);node.title='NEXUS cosmetic rank: '+nxRankNames[id];}
+            node.style.left=point.x+'px';node.style.top=point.y+'px';node.style.height=point.height+'px';active.add(wearer.id);
         }
-        return true;
+        for(const [id,node] of nxRankNodes)if(!active.has(id)){node.remove();nxRankNodes.delete(id);}
+        for(const [id,a] of nxRankAnchors)if(now-a.at>1000||a.life!==creatorLife)nxRankAnchors.delete(id);
+        if(nxRankLayer)nxRankLayer.hidden=!active.size;
     }
-    function nxRankPaint(ctx,b,label,draw){
-        if(nxRankId(cfg.visualRank)<0||ctx.canvas?.id!=='game-canvas'||document.hidden||!ctx.save||!ctx.setTransform)return false;
-        const nick=nxRankName();
-        if(!nick||String(label).trim()!==nick||!nxRankOwnBox(b,ctx.canvas.width,ctx.canvas.height,ownPosition,playerDirections)||nxRankFrames.get(ctx)===nxCommunityFrame)return false;
-        const image=nxRankImage();if(!image)return false;
-        const height=Math.min(36*b.scale,Math.max(14*b.scale,b.h*1.25)),width=height*image.naturalWidth/image.naturalHeight;
-        if(!Number.isFinite(width)||width<=0)return false;
-        const x=b.x+b.w+Math.max(3,4*b.scale),y=b.y+(b.h-height)/2;
-        ctx.save();
-        try{ctx.setTransform(1,0,0,1,0,0);draw.call(ctx,image,x,y,width,height);nxRankFrames.set(ctx,nxCommunityFrame);return true;}
-        catch{return false;}finally{ctx.restore();}
-    }
-    function nxRankText(ctx,label,x,y,maxWidth,draw){
-        if(nxRankId(cfg.visualRank)<0||ctx.canvas?.id!=='game-canvas'||String(label).trim()!==nxRankName()||!ctx.measureText)return;
-        const m=ctx.measureText(label),font=parseFloat(String(ctx.font).match(/\d+(?:\.\d+)?px/)?.[0]||'0');
-        const h=(m.actualBoundingBoxAscent||0)+(m.actualBoundingBoxDescent||0)||font;
-        const w=Number.isFinite(maxWidth)&&maxWidth>0?Math.min(m.width,maxWidth):m.width;
-        nxRankPaint(ctx,nxRankLabelBox(ctx.getTransform(),x,y,w,h,ctx.textAlign,ctx.direction==='rtl',ctx.textBaseline),label,draw);
-    }
-    function nxRankSprite(ctx,img,args,rec,draw){
-        if(nxRankId(cfg.visualRank)<0||ctx.canvas?.id!=='game-canvas'||!rec?.draws?.length||rec.w!==img.width||rec.h!==img.height)return;
-        const nick=nxRankName();if(!nick||!rec.draws.every(d=>String(d.text).trim()===nick))return;
-        const d=args.length===2?[...args,img.width,img.height]:args.length===4?args:args.length===8?args.slice(4):null;
-        if(!d)return;
-        const m=ctx.getTransform(),b=hudBounds(m,...d);if(!b)return;
-        nxRankPaint(ctx,{...b,scale:Math.sqrt(m.a*m.d)},nick,draw);
+    function nxRankSchedule(){
+        if(nxRankRaf||document.hidden)return;
+        nxRankRaf=requestAnimationFrame(()=>{nxRankRaf=0;nxRankRender();if(alive&&(nxRankId(cfg.visualRank)>=0||nxRankNodes.size||nxRankSharing()))nxRankSchedule();});
     }
     function nxRankPanel(){
         const section=document.createElement('section'),card=document.createElement('div');card.className='aio-appearance-card';
         const title=document.createElement('div');title.className='aio-appearance-title';title.textContent='Visual rank';
-        const label=document.createElement('label');label.className='aio-row';label.textContent='Fake rank (local only)';
+        const label=document.createElement('label');label.className='aio-row';label.textContent='Fake rank';
         const select=document.createElement('select');select.className='aio-bind';select.id='nx-visual-rank';select.style.cssText='max-width:60%;min-height:44px;background:#293e4d;color:#e3e9ec';
         for(const [id,name] of [[-1,'Off'],...nxRankNames.map((name,id)=>[id,name])]){
             const option=document.createElement('option');option.value=String(id);option.textContent=id<0?name:'#'+id+' '+name;select.append(option);
         }
         const preview=document.createElement('div');preview.style.cssText='display:flex;align-items:center;justify-content:center;gap:8px;min-height:64px;color:#e3e9ec';
         const img=document.createElement('img');img.style.cssText='max-width:88px;height:44px;object-fit:contain';img.alt='';const text=document.createElement('strong');preview.append(img,text);
-        const note=document.createElement('p');note.style.cssText='font:11px/1.45 system-ui;color:#aab8bf;margin:5px 3px 9px';note.textContent='Displays an extra cosmetic badge next to your own in-game name. Your real rank stays unchanged. Other players cannot see it. Hidden when your name is hidden.';
-        function update(){const id=nxRankId(cfg.visualRank);select.value=String(id);img.hidden=id<0;if(id>=0){img.src=nxRankUrl(id);img.alt=nxRankNames[id];text.textContent=nxRankNames[id];nxRankImage();}else{img.removeAttribute('src');text.textContent='Disabled';}}
-        select.addEventListener('change',()=>{cfg.visualRank=nxRankId(Number(select.value));save();update();});
+        const note=document.createElement('p');note.style.cssText='font:11px/1.45 system-ui;color:#aab8bf;margin:5px 3px 9px';note.textContent='Displays a cosmetic badge above your character. Other updated NEXUS users in your room can see it when both have NEXUS Peers enabled. The real account rank never changes.';
+        function update(){const id=nxRankId(cfg.visualRank);select.value=String(id);img.hidden=id<0;if(id>=0){img.src=nxRankUrl(id);img.alt=nxRankNames[id];text.textContent=nxRankNames[id];}else{img.removeAttribute('src');text.textContent='Disabled';}}
+        select.addEventListener('change',()=>{cfg.visualRank=nxRankId(Number(select.value));save();update();nxRankSchedule();peerTick();});
         label.append(select);card.append(title,label,preview,note);section.append(card);update();collapseGroup(section,'Rank');return section;
     }
 
@@ -3258,7 +3263,7 @@
                 }
             }
             if(this.canvas?.id==='game-canvas'&&img){
-                if(nxRankId(cfg.visualRank)>=0)nxRankSprite(this,img,args,spriteRecords.get(img)||nameplateBitmaps.get(img),orig.drawImage);
+                nxRankCapture(this,img,args);
                 nxCommunityCaptureBody(this,img,args);
             }
             const cosmetic=nxAiHandDraw(this,img,args)||nxAiBodyDraw(this,img,args)||winterHatDraw(this,img,args)||nxHatDraw(this,img,args);
@@ -3311,7 +3316,6 @@
             if(!orig[name])continue;
             proto[name]=function(text,x,y,...rest){
                 if(hideOwnStealthText(this,text,x,y,rest[0]))return;
-                if(name==='fillText'&&nxRankId(cfg.visualRank)>=0)nxRankText(this,text,x,y,rest[0],orig.drawImage);
                 recordText(this,name,text,x,y,rest);
                 if(active(this)&&(typeof text==='string'||typeof text==='number')&&String(text).length<=120){
                     const b=box(this,x,y,0,0),W=this.canvas.width,H=this.canvas.height;

@@ -44,3 +44,7 @@ Redeploy the Worker (`npx wrangler deploy`) before publishing. The same authenti
 ### Update notices (v3.9.110)
 
 Redeploy the existing Worker with `npx wrangler deploy`. Secret → Send update notification reads the published metadata, then posts its version to `/secret/update-notice` using the creator token. The same authenticated storage transaction persists only a version number, never arbitrary links or messages. Clients v3.9.110+ check `/update-notice` approximately every two minutes while visible; an older installed version receives a nonmodal main-menu notice, even if peers are disabled. The update link is fixed to this repository with `?v=VERSION`. Clients installed before v3.9.110 cannot receive these notices until manually updated. The existing global settings and creator module are unchanged.
+
+
+### Visual ranks (v3.9.126)
+Redeploy the existing Worker with `npx wrangler deploy`. It advertises `rankBadges:1` and relays a bounded rank ID (0–18 or -1 off) in existing consenting peer position messages. Updated clients render cosmetic badges above visible characters using native body anchors; the local player has a center fallback. Both clients must enable NEXUS Peers and use the updated relay for remote badges. Real account ranks are unchanged; IDs are unauthenticated cosmetic preferences. No new secrets or bindings are required.

@@ -1,6 +1,7 @@
 // NEXUS opt-in position relay. Cloudflare Durable Objects.
 import { DurableObject } from 'cloudflare:workers';
 const allowedOrigin=o=>o==='https://sploop.io'||(/^https:\/\/[a-z0-9-]+\.sploop\.io$/i.test(o||''));
+const rankBadge=value=>Number.isInteger(value)&&value>=0&&value<=18?value:-1;
 const position=m=>m&&m.t==='position'&&Number.isInteger(m.x)&&Number.isInteger(m.y)&&m.x>=0&&m.x<=65535&&m.y>=0&&m.y<=65535;
 // Relay only a bounded cosmetic ID, never image bytes or arbitrary URLs.
 const gearSkin=value=>{
@@ -293,12 +294,12 @@ export class Room extends DurableObject {
     const now=Date.now();if(now-state.last<400)return;
     state.last=now;state.accepted=(state.accepted||0)+1;
     if(!state.ack||now-state.ack>=3000){
-      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted,gearSkins:1,communitySkins:1}));}catch{}
+      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted,gearSkins:1,communitySkins:1,rankBadges:1}));}catch{}
       state.ack=now;
     }
     ws.serializeAttachment(state);
     const gear=gearSkin(m.gear);
-    this.broadcast(ws,{t:'position',id:state.id,x:m.x,y:m.y,...(gear?{gear}:{}),...(Number.isInteger(m.gameId)&&m.gameId>=0&&m.gameId<=65535?{gameId:m.gameId}:{}),...(["original","arctic","explorer","festive","royal","shadow","wolf","fox","penguin","owl","dragon","yeti","rabbit","reindeer","panda","snowman","viking","samurai","knight","astronaut","cyber","witch","mushroom","crystal","phantom","crown","face-cozy-knit","face-frosty"].includes(m.hatSkin)?{hatSkin:m.hatSkin}:{})});
+    this.broadcast(ws,{t:'position',id:state.id,x:m.x,y:m.y,rank:rankBadge(m.rank),...(gear?{gear}:{}),...(Number.isInteger(m.gameId)&&m.gameId>=0&&m.gameId<=65535?{gameId:m.gameId}:{}),...(["original","arctic","explorer","festive","royal","shadow","wolf","fox","penguin","owl","dragon","yeti","rabbit","reindeer","panda","snowman","viking","samurai","knight","astronaut","cyber","witch","mushroom","crystal","phantom","crown","face-cozy-knit","face-frosty"].includes(m.hatSkin)?{hatSkin:m.hatSkin}:{})});
   }
   async webSocketClose(ws){const s=ws.deserializeAttachment();if(s)this.broadcast(ws,{t:'leave',id:s.id});}
   async webSocketError(ws){const s=ws.deserializeAttachment();if(s)this.broadcast(ws,{t:'leave',id:s.id});try{ws.close(1011,'Connection error');}catch{}}
