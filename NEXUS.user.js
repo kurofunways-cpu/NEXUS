@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.136
+// @version      3.9.137
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.136';
+    const NX_VERSION='3.9.137';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -2853,7 +2853,7 @@
         return {v:2,side:best[0].side,w:median('w'),h:median('h'),gap:median('gap'),dy:median('dy'),samples:best.length};
     }
     function nxRankCalReport(){
-        return {schema:2,version:NX_VERSION,calibration:nxRankCal,stored:nxRankCalStored,provisional:{...NX_RANK_BASE},pendingSamples:nxRankCalSamples.length,appearance:{fallbackAlpha:NX_RANK_FALLBACK_ALPHA,observed:nxRankObservedPaint},counts:{...nxRankCalStats},assets:nxRankNames.map((name,id)=>{const img=nxRankImages.get(id);return {id,name,width:img?.naturalWidth||0,height:img?.naturalHeight||0,ready:!!(img?.complete&&img.naturalWidth&&img.naturalHeight)};})};
+        return {schema:2,version:NX_VERSION,calibration:nxRankCal,stored:nxRankCalStored,provisional:{...NX_RANK_BASE},pendingSamples:nxRankCalSamples.length,appearance:{fallbackAlpha:NX_RANK_FALLBACK_ALPHA,maxFakeAlpha:NX_RANK_FALLBACK_ALPHA,observed:nxRankObservedPaint},counts:{...nxRankCalStats},assets:nxRankNames.map((name,id)=>{const img=nxRankImages.get(id);return {id,name,width:img?.naturalWidth||0,height:img?.naturalHeight||0,ready:!!(img?.complete&&img.naturalWidth&&img.naturalHeight)};})};
     }
     function nxRankCalStatus(){
         const el=get('nx-rank-cal-status');if(!el)return;
@@ -2900,7 +2900,7 @@
     const nxRankAnchors=new Map(),nxRankLabels=new Map(),nxRankNative=new Map(),nxRankImages=new Map(),nxRankCopies=new WeakMap();
     // Keep recognition templates on canonical assets. Alternate families
     // are requested only after observing them in a native draw.
-    const nxRankVariantImages=new Map(),NX_RANK_FALLBACK_ALPHA=.72;
+    const nxRankVariantImages=new Map(),NX_RANK_FALLBACK_ALPHA=.70;
     let nxRankRaf=0,nxRankPreloaded=false,nxRankObservedPaint=null;
     function nxRankForPlayer(wearer,self,local,peers,now,sharing){
         if(!wearer||[1,10].includes(wearer.hat))return -1;
@@ -2939,8 +2939,13 @@
     }
     function nxRankFallbackPaint(ctx){
         const paint=nxRankObservedPaint||{alpha:NX_RANK_FALLBACK_ALPHA,variant:null,smoothing:true,quality:'high'};
-        // Do not dim a world draw twice if the native alpha is already active.
-        return {...paint,alpha:Math.min(nxRankAlpha(ctx.globalAlpha),paint.alpha)};
+        // The observed draw can have alpha=1 even when native opacity is
+        // baked into its artwork. Never let it cancel the screenshot-based
+        // opacity ceiling (original vs opaque fake, same grass background).
+        return {...paint,alpha:nxRankWorldAlpha(ctx.globalAlpha,paint.alpha),smoothing:true,quality:'high'};
+    }
+    function nxRankWorldAlpha(current,observed=1){
+        return Math.min(NX_RANK_FALLBACK_ALPHA,nxRankAlpha(current),nxRankAlpha(observed));
     }
     function nxRankApplyPaint(ctx,paint,mode='multiply'){
         const alpha=nxRankAlpha(paint?.alpha),current=nxRankAlpha(ctx.globalAlpha);
@@ -3208,10 +3213,12 @@
         nxRankCalStats.nativeReplacements++;return {image,args:[fit.x,fit.y,fit.w,fit.h],bakedAlpha};
     }
     function nxRankDrawNativeReplacement(ctx,rank,orig){
-        if(rank.bakedAlpha===1)return orig.drawImage.call(ctx,rank.image,...rank.args);
         ctx.save();
-        try{nxRankApplyPaint(ctx,{alpha:rank.bakedAlpha});return orig.drawImage.call(ctx,rank.image,...rank.args);}
-        finally{ctx.restore();}
+        try{
+            const alpha=nxRankWorldAlpha(ctx.globalAlpha,nxRankAlpha(ctx.globalAlpha)*nxRankAlpha(rank.bakedAlpha));
+            nxRankApplyPaint(ctx,{alpha,smoothing:true,quality:'high'},'absolute');
+            return orig.drawImage.call(ctx,rank.image,...rank.args);
+        }finally{ctx.restore();}
     }
     function nxRankMapBox(b,img,args,m){
         if(!b||args.length===8)return null;
@@ -3249,7 +3256,12 @@
     }
     function nxRankDrawCachedReplacement(ctx,rank,orig,args){
         const result=orig.drawImage.call(ctx,rank.canvas,...args),b=rank.fit;
-        ctx.save();try{ctx.setTransform(1,0,0,1,0,0);nxRankApplyPaint(ctx,rank.paint);orig.drawImage.call(ctx,rank.image,b.x,b.y,b.w,b.h);nxRankCalStats.cachedReplacements++;}
+        ctx.save();try{
+            ctx.setTransform(1,0,0,1,0,0);
+            const alpha=nxRankWorldAlpha(ctx.globalAlpha,nxRankAlpha(ctx.globalAlpha)*nxRankAlpha(rank.paint?.alpha));
+            nxRankApplyPaint(ctx,{alpha,smoothing:true,quality:'high'},'absolute');
+            orig.drawImage.call(ctx,rank.image,b.x,b.y,b.w,b.h);nxRankCalStats.cachedReplacements++;
+        }
         catch{nxRankCalStats.canvasFallbackErrors++;}finally{ctx.restore();}
         return result;
     }
