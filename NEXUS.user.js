@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.139
+// @version      3.9.140
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.139';
+    const NX_VERSION='3.9.140';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -2824,15 +2824,26 @@
     // The fallback is a screenshot-based estimate, not a measured native slot.
     const NX_RANK_CAL_KEY='NEXUS.rank.calibration.v3';
     const NX_RANK_BASE=Object.freeze({side:'right',w:1.45,h:1.60,gap:.24,dy:0});
+    // Ship the existing geometry to every installation. A preset is not
+    // a local measurement; keep its sample count at zero.
+    const NX_RANK_PRESET=Object.freeze({v:2,...NX_RANK_BASE,samples:0,source:'preset'});
     const nxRankCalStats={nativeAssets:0,bodyAnchors:0,nameLabels:0,cachedRankPairs:0,candidatePairs:0,accepted:0,rejected:0,unmatched:0,offscreenRankAssets:0,canvasFallbackDraws:0,canvasFallbackErrors:0,pixelReads:0,pixelErrors:0,pixelMatches:0,pixelCacheHits:0,nativeReplacements:0,cachedReplacements:0,styledAssets:0,styleErrors:0};
     function nxRankCalValid(c){
+        if(c?.source==='preset')return c.v===2&&c.samples===0&&['side','w','h','gap','dy'].every(k=>c[k]===NX_RANK_PRESET[k]);
         return !!(c&&c.v===2&&['left','right'].includes(c.side)&&Number.isInteger(c.samples)&&c.samples>=5&&
             [c.w,c.h,c.gap,c.dy].every(Number.isFinite)&&c.w>=.25&&c.w<=4&&c.h>=.25&&c.h<=4&&c.gap>=0&&c.gap<=1.5&&Math.abs(c.dy)<=1.2);
     }
     function nxRankCalRead(){
         try{const c=JSON.parse(localStorage.getItem(NX_RANK_CAL_KEY));return nxRankCalValid(c)&&c.side==='right'?c:null;}catch{return null;}
     }
-    let nxRankCal=nxRankCalRead(),nxRankCalSamples=[],nxRankCalAt=-Infinity,nxRankCalStored=!!nxRankCal,nxRankCalPending=[],nxRankCalMessage='',nxRankCalUiAt=-Infinity;
+    function nxRankCalLoad(){
+        const saved=nxRankCalRead();if(saved)return {cal:saved,stored:true};
+        const cal={...NX_RANK_PRESET};let stored=false;
+        try{localStorage.setItem(NX_RANK_CAL_KEY,JSON.stringify(cal));stored=true;}catch{}
+        return {cal,stored};
+    }
+    const nxRankInitialCal=nxRankCalLoad();
+    let nxRankCal=nxRankInitialCal.cal,nxRankCalSamples=[],nxRankCalAt=-Infinity,nxRankCalStored=nxRankInitialCal.stored,nxRankCalPending=[],nxRankCalMessage='',nxRankCalUiAt=-Infinity;
     const nxRankRaw=new Map();
     function nxRankCalSample(rank,label){
         if(!rank||!label||![rank.x,rank.y,rank.w,rank.h,label.x,label.y,label.w,label.h,label.em].every(Number.isFinite)||
@@ -2857,8 +2868,8 @@
     }
     function nxRankCalStatus(){
         const el=get('nx-rank-cal-status');if(!el)return;
-        const summary=nxRankCal?(nxRankCalStored?'Saved · ':'Measured (storage unavailable) · ')+nxRankCal.side+' · '+nxRankCal.samples+' consistent samples · '+nxRankCal.w.toFixed(2)+' × '+nxRankCal.h.toFixed(2)+' font sizes':
-            'Provisional size · learning '+Math.min(5,nxRankCalSamples.length)+'/5. Stay near real ranks.';
+        const summary=nxRankCal?.source==='preset'?'Built-in geometry ready'+(nxRankCalStored?' · saved':' · storage unavailable')+' · optional refinement '+Math.min(5,nxRankCalSamples.length)+'/5':
+            (nxRankCalStored?'Saved · ':'Measured (storage unavailable) · ')+nxRankCal.side+' · '+nxRankCal.samples+' consistent samples · '+nxRankCal.w.toFixed(2)+' × '+nxRankCal.h.toFixed(2)+' font sizes';
         el.textContent=summary+' | Native icons: '+nxRankCalStats.nativeAssets+' · Pixel matches: '+nxRankCalStats.pixelMatches+' · Names: '+nxRankCalStats.nameLabels+' · Accepted: '+nxRankCalStats.accepted+' · Canvas draws: '+nxRankCalStats.canvasFallbackDraws+(nxRankCalMessage?' | '+nxRankCalMessage:'');
     }
     function nxRankCalObserve(rank,label,now){
@@ -2873,10 +2884,11 @@
         nxRankCalStatus();return true;
     }
     function nxRankCalReset(){
-        nxRankCal=null;nxRankCalSamples=[];nxRankCalAt=-Infinity;nxRankCalStored=false;nxRankRaw.clear();nxRankCalPending=[];
+        nxRankCal={...NX_RANK_PRESET};nxRankCalSamples=[];nxRankCalAt=-Infinity;nxRankCalStored=false;nxRankRaw.clear();nxRankCalPending=[];
         for(const k of Object.keys(nxRankCalStats))nxRankCalStats[k]=0;
         try{localStorage.removeItem(NX_RANK_CAL_KEY);localStorage.removeItem('NEXUS.rank.calibration.v1');localStorage.removeItem('NEXUS.rank.calibration.v2');}catch{}
-        nxRankCalMessage='Reset complete. Learning again.';nxRankCalStatus();
+        try{localStorage.setItem(NX_RANK_CAL_KEY,JSON.stringify(nxRankCal));nxRankCalStored=true;}catch{}
+        nxRankCalMessage='Built-in geometry restored. Ready now.';nxRankCalStatus();
     }
     function nxRankCalPair(p,canvas,now){
         const r=nxRankRaw.get(p.id),l=nxRankLabels.get(p.id);
@@ -2989,7 +3001,9 @@
         nxRankPreloaded=true;for(let i=0;i<nxRankNames.length;i++)nxRankImage(i);
     }
     function nxRankActive(){return alive&&ownPosition&&!document.hidden;}
-    function nxRankName(p){return String(peerPlayerNames.get(ws)?.get(p.globalId)||(p.id===myId?ownSpawnNickname:'')||'').trim();}
+    function nxRankServerName(p){return String(peerPlayerNames.get(ws)?.get(p.globalId)||'').trim();}
+    function nxRankName(p){return nxRankServerName(p)||String(p.id===myId?ownSpawnNickname||'':'').trim();}
+    function nxRankGuestName(label){return typeof label==='string'&&/^Sploop\.io#\d{1,10}$/i.test(label);}
     function nxRankWearers(){return [{...ownPosition,id:myId},...playerDirections];}
     function nxRankFresh(a,c,now,ttl=350){return !!(a&&a.canvas===c&&a.life===creatorLife&&now>=a.at&&now-a.at<=ttl);}
     function nxRankCapture(ctx,img,args){
@@ -3128,7 +3142,9 @@
     }
     function nxRankLabelForFrame(p,canvas,now){
         const l=nxRankLabels.get(p.id);
-        if(!nxRankFresh(l,canvas,now,120)||l.label!==nxRankName(p))return null;
+        if(!nxRankFresh(l,canvas,now,120)||l.globalId!==p.globalId)return null;
+        const serverName=nxRankServerName(p);
+        if(l.label!==nxRankName(p)&&!(l.inferred&&!serverName&&nxRankGuestName(l.label)))return null;
         if(l.frame===nxCommunityFrame)return l.box;
         // A rank may be drawn before its nickname. Reproject the last
         // confirmed nickname by this player's motion, not a neighbour's.
@@ -3169,14 +3185,31 @@
             candidates.push({p,d:Math.hypot(dx,dy+65)});
         }
         candidates.sort((a,b)=>a.d-b.d);
-        return candidates.length&&(!candidates[1]||candidates[1].d-candidates[0].d>18)?candidates[0].p:null;
+        if(candidates.length)return !candidates[1]||candidates[1].d-candidates[0].d>18?candidates[0].p:null;
+        // Guest names may be drawn before the server sends the name table.
+        // Match only the game's generated guest format, using a tight
+        // nameplate-to-body check. Known names and nearby ambiguous bodies
+        // must never be overridden.
+        if(!nxRankGuestName(label))return null;
+        const spatial=[];
+        for(const p of nxRankWearers()){
+            const a=nxRankScreenAnchor(p,canvas,now);
+            if(!Number.isFinite(a.scale)||a.scale<=0)continue;
+            const dx=(cx-a.x)/a.scale,dy=(cy-a.y)/a.scale;
+            if(Math.abs(dx)>55||dy<-125||dy>-18)continue;
+            spatial.push({p,dx,dy,d:Math.hypot(dx,dy+65)});
+        }
+        spatial.sort((a,b)=>a.d-b.d);
+        const first=spatial[0],second=spatial[1];
+        if(!first||Math.abs(first.dx)>24||first.dy<-105||first.dy>-30||second&&second.d-first.d<=22||nxRankServerName(first.p))return null;
+        return first.p;
     }
     function nxRankRememberLabel(ctx,label,box){
         if(!box||!label)return null;
         const now=performance.now(),p=nxRankSelectWearer(box,ctx.canvas,now,label,'name');
         if(p){
             nxRankCalStats.nameLabels++;
-            nxRankLabels.set(p.id,{label,box,anchor:nxRankScreenAnchor(p,ctx.canvas,now),at:now,life:creatorLife,canvas:ctx.canvas,frame:nxCommunityFrame});
+            nxRankLabels.set(p.id,{label,box,globalId:p.globalId,inferred:label!==nxRankName(p),anchor:nxRankScreenAnchor(p,ctx.canvas,now),at:now,life:creatorLife,canvas:ctx.canvas,frame:nxCommunityFrame});
             nxRankCalPair(p,ctx.canvas,now);
         }
         return p;
@@ -3320,7 +3353,7 @@
         }
         const preview=document.createElement('div');preview.style.cssText='display:flex;align-items:center;justify-content:center;gap:8px;min-height:64px;color:#e3e9ec';
         const img=document.createElement('img');img.style.cssText='max-width:88px;height:44px;object-fit:contain';img.alt='';const text=document.createElement('strong');preview.append(img,text);
-        const note=document.createElement('p');note.style.cssText='font:11px/1.45 system-ui;color:#aab8bf;margin:5px 3px 9px';note.textContent='Displays a cosmetic badge in the native rank slot when recognized; otherwise uses locally learned geometry. Auto learns from real ranks even with Fake rank Off. Other updated NEXUS users in your room can see it when both have NEXUS Peers enabled. The real account rank never changes.';
+        const note=document.createElement('p');note.style.cssText='font:11px/1.45 system-ui;color:#aab8bf;margin:5px 3px 9px';note.textContent='Displays a cosmetic badge in the native rank slot when recognized; otherwise uses built-in geometry from the first launch, optionally refined from real ranks even with Fake rank Off. Other updated NEXUS users in your room can see it when both have NEXUS Peers enabled. The real account rank never changes.';
         function update(){const id=nxRankId(cfg.visualRank);select.value=String(id);img.hidden=id<0;if(id>=0){img.src=nxRankUrl(id);img.alt=nxRankNames[id];text.textContent=nxRankNames[id];}else{img.removeAttribute('src');text.textContent='Disabled';}}
         select.addEventListener('change',()=>{cfg.visualRank=nxRankId(Number(select.value));save();update();nxRankSchedule();peerTick();});
         const cal=document.createElement('div');cal.className='aio-appearance-card';
@@ -3328,11 +3361,11 @@
         const status=document.createElement('p');status.id='nx-rank-cal-status';status.style.cssText='font:12px/1.45 system-ui;color:#aab8bf';
         const sideRow=document.createElement('label');sideRow.className='aio-row';sideRow.textContent='Fallback side';
         const side=document.createElement('select');side.className='aio-bind';
-        for(const [v,t] of [['auto','Auto (right until measured)'],['right','Right'],['left','Left']]){const o=document.createElement('option');o.value=v;o.textContent=t;side.append(o);}
+        for(const [v,t] of [['auto','Auto (right)'],['right','Right'],['left','Left']]){const o=document.createElement('option');o.value=v;o.textContent=t;side.append(o);}
         side.value=['left','right'].includes(cfg.rankFallbackSide)?cfg.rankFallbackSide:'auto';
         side.addEventListener('change',()=>{cfg.rankFallbackSide=side.value;save();nxRankSchedule();});sideRow.append(side);
         const row=document.createElement('div');row.className='aio-row';row.style.flexWrap='wrap';
-        const reset=document.createElement('button');reset.type='button';reset.className='aio-bind';reset.textContent='Recalibrate';reset.addEventListener('click',()=>{nxRankCalReset();nxRankSchedule();nxRankCalStatus();});
+        const reset=document.createElement('button');reset.type='button';reset.className='aio-bind';reset.textContent='Restore defaults';reset.addEventListener('click',()=>{nxRankCalReset();nxRankSchedule();nxRankCalStatus();});
         const copy=document.createElement('button');copy.type='button';copy.className='aio-bind';copy.textContent='Copy measurements';
         const report=document.createElement('textarea');report.readOnly=true;report.hidden=true;report.rows=5;report.style.cssText='width:100%;box-sizing:border-box;user-select:text;-webkit-user-select:text';
         copy.addEventListener('click',async()=>{const data=JSON.stringify(nxRankCalReport(),null,2);report.value=data;report.hidden=false;try{await navigator.clipboard.writeText(data);copy.textContent='Copied';nxRankCalMessage='Diagnostic copied.';}catch{report.focus();report.select();nxRankCalMessage='Select and copy the diagnostic text below.';}nxRankCalStatus();});
@@ -3796,7 +3829,7 @@
             proto[name]=function(text,x,y,...rest){
                 if(hideOwnStealthText(this,text,x,y,rest[0]))return;
                 if(name==='fillText'&&this.canvas?.id==='game-canvas'&&nxRankActive()){
-                    const label=String(text).trim();if(label&&nxRankWearers().some(p=>nxRankName(p)===label)){
+                    const label=String(text).trim();if(label&&(nxRankGuestName(label)||nxRankWearers().some(p=>nxRankName(p)===label))){
                         const b=nxRankTextBox(this,label,x,y,rest[0]),p=nxRankRememberLabel(this,label,b);
                         nxRankDrawFallback(this,p,b,orig.drawImage);
                     }
