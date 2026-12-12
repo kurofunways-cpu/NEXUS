@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.140
+// @version      3.9.141
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -5715,9 +5715,34 @@
             if(now-lastSend>=100){lastSend=now;burst=0;}if(burst>=4)return false;
             try{ws.send(new Uint8Array(packet));burst++;return true;}catch{return false;}
         }
+        // One non-latching use of a confirmed, selected construction. Policy
+        // belongs to the authenticated module, not to this capability.
+        let lastUseAt=-Infinity,lastUseFrame=-1,lastUseLife=-1;
+        function placeSelected(id){
+            const now=performance.now();
+            const costs={7:[20,5],9:[30,30],18:[30,30],20:[30,10]};
+            const cost=costs[id];
+            if(!active()||!Number.isInteger(id)||!cost||id!==heldItem||!inventory.includes(id)||
+                !alive||!ownPosition||performance.now()-lastPlayerTick>250||
+                ws?.readyState!==1||ws.bufferedAmount>=2048||creatorPending||millJob||
+                holdOneDown||holdSpinActive||qOneDown||foodKeyDown||manualSelection||capture||
+                attacking||autoAttacking||nxPadState?.attackOwned||blocked()||automationBlocked()||
+                !Number.isFinite(wood)||!Number.isFinite(stone)||wood<cost[0]||stone<cost[1])return false;
+            const direction=aim||serverAim;
+            if(!direction||direction.length!==2||!direction.every(x=>Number.isInteger(x)&&x>=0&&x<=255))return false;
+            if(lastUseLife===creatorLife&&(now-lastUseAt<100||lastUseFrame===snapshot))return false;
+            lastUseAt=now;lastUseFrame=snapshot;lastUseLife=creatorLife;
+            try{
+                send(19,...direction);
+                send(18);
+                // Leave the selected construction and native input state unchanged.
+                manualUntil=Math.max(manualUntil,now+MANUAL_QUIET);
+                return true;
+            }catch{try{send(18);}catch{}return false;}
+        }
         const api=Object.freeze({version:2,active,cleanup:own,listen,on,
             timeout:(fn,ms)=>timer(fn,ms),interval:(fn,ms)=>timer(fn,ms,true),
-            game:Object.freeze({state:()=>!disposed&&secretAuthorized?secretGameState():null,send:sendGameplay})});
+            game:Object.freeze({state:()=>!disposed&&secretAuthorized?secretGameState():null,send:sendGameplay,placeSelected})});
         scope={api,panel:null,has:type=>active()&&!!handlers.get(type)?.size,
             emit(type,value){if(!active())return;for(const fn of [...(handlers.get(type)||[])])if(active())safe(()=>fn(value));},
             dispose(){if(disposed)return;disposed=true;for(const fn of [...cleanups].reverse())if(cleanups.delete(fn))safe(fn);handlers.clear();scope.panel?.remove();scope.panel=null;}};
