@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.146
+// @version      3.9.147
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.146';
+    const NX_VERSION='3.9.147';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -22,7 +22,7 @@
     const nxGlobalOriginalNative={...read('SploopSavedSettings'),...(stored.native||{})};
     const nxGlobalOriginalKeys=read('keybinds');
     const cfg = {
-        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, musicPlaylist:'PLBVbqGm8XQIg', visualRank:-1, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, musicPlaylist:'PLBVbqGm8XQIg', visualRank:-1, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, showNexusPeerArrows:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...JSON.parse(JSON.stringify(stored)), collapsed: {...(stored.collapsed||{})},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -297,9 +297,12 @@
         const base=selectedRelay();
         return base?{base,game}:null;
     }
-    function clearPeerArrows(){
+    function clearYellowPeerArrows(){
         for(const a of nexusArrows.values())a.remove();
-        nexusArrows.clear();clearPeerHatList();
+        nexusArrows.clear();
+    }
+    function clearPeerArrows(){
+        clearYellowPeerArrows();clearPeerHatList();
     }
     function disconnectPeers(){
         peerEpoch++;peerConnectPending=false;
@@ -350,6 +353,7 @@
         for(const [id,p] of nexusPeers)if(now-p.at>3500)nexusPeers.delete(id);
         renderPeerHatList(now);
         if(blocked()||!peerConfig()||!document.body||automationBlocked()){clearPeerArrows();return;}
+        if(!cfg.showNexusPeerArrows){clearYellowPeerArrows();return;}
         const active=new Set(),positions=[];
         const matches=matchNexusPlayers(playerDirections,nexusPeers,now,myId);
         for(const [id,p] of nexusPeers){
@@ -680,7 +684,7 @@
         if (!show) { for (const arrow of playerArrows.values()) arrow.hidden = true; return; }
         if (!document.body) return;
         const active = new Set(), positioned = [];
-        const matches=peerConfig()?matchNexusPlayers(playerDirections,nexusPeers,performance.now(),myId):new Map();
+        const matches=cfg.showNexusPeerArrows&&peerConfig()?matchNexusPlayers(playerDirections,nexusPeers,performance.now(),myId):new Map();
         const yellowIds=new Set([...matches.values()].map(t=>t.id));
         for (const target of playerDirections) {
             if(yellowIds.has(target.id))continue;
@@ -5427,6 +5431,7 @@
         const preferCheck=root.querySelector('#aio-prefer-frankfurt'); if(preferCheck)preferCheck.checked=cfg.preferFrankfurt;
         for(const [id,key] of [['aio-preferred-mode','preferredServerMode'],['aio-preferred-region','preferredServerRegion']]){const select=root.querySelector('#'+id);if(select){if(select.value!==cfg[key])select.value=cfg[key];select.disabled=!cfg.preferFrankfurt;}}
         const peerCheck=root.querySelector('#aio-nexus-peers');if(peerCheck)peerCheck.checked=!!cfg.nexusPeers;
+        const yellowCheck=root.querySelector('#aio-peer-arrows');if(yellowCheck)yellowCheck.checked=!!cfg.showNexusPeerArrows;
         const bgCheck=root.querySelector('#aio-peer-background');if(bgCheck)bgCheck.checked=!!cfg.nexusBackground;
 
         const state=!secretAuthorized?'Locked':!cfg.autoPowerMill?'Disabled':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':effectiveMillCount()>=MILL_LIMIT?(millCount===null?'Estimated mill limit reached · awaiting counter':'PowerMill limit reached (8/8)'):restoreFault?'Paused · select a weapon manually':manualSelection||performance.now()<manualUntil?'Paused · manual selection':batchPending?'Waiting for placement confirmation':performance.now()<retryAt?'Paused · placement retry':!movement?'Waiting for movement':millLastTry&&ownPosition&&ownPosition.x===millLastTry.x&&ownPosition.y===millLastTry.y?'Waiting for next position':'Ready to place';
@@ -7627,10 +7632,11 @@
             autoHats.querySelector('#aio-auto-hat-buy').checked=!!cfg.autoBuyHats;
             autoHats.querySelector('#aio-auto-hat-buy').addEventListener('change',e=>{cfg.autoBuyHats=e.target.checked;if(cfg.autoBuyHats)retryMissingHats();save();queueMicrotask(autoBuyHatTick);});
             const peers=document.createElement('div');peers.className='aio-appearance-card';
-            peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">See other NEXUS players on your server and share your position and hat skin with them.</div><label class="aio-row">Share position and show yellow arrows <input type="checkbox" id="aio-nexus-peers"></label><label class="aio-row">Share while tab is in background <input type="checkbox" id="aio-peer-background"></label><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div><div id="aio-peer-detail" style="font:10px/1.5 system-ui;color:#aab8bf;overflow-wrap:anywhere"></div>';
+            peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">See other NEXUS players on your server and share your position and hat skin with them.</div><label class="aio-row">Share position and sync skins <input type="checkbox" id="aio-nexus-peers"></label><label class="aio-row">Show yellow arrows <input type="checkbox" id="aio-peer-arrows"></label><label class="aio-row">Share while tab is in background <input type="checkbox" id="aio-peer-background"></label><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div><div id="aio-peer-detail" style="font:10px/1.5 system-ui;color:#aab8bf;overflow-wrap:anywhere"></div>';
             automation.append(peers);
 
             peers.querySelector('#aio-nexus-peers').addEventListener('change',e=>{cfg.nexusPeers=e.target.checked;cfg.nexusPublicConsent=e.target.checked;cfg.nexusDefaultOffered=true;save();disconnectPeers();if(e.target.checked)directoryNext=0;peerTick();syncUI();});
+            peers.querySelector('#aio-peer-arrows').addEventListener('change',e=>{cfg.showNexusPeerArrows=e.target.checked;save();renderNexusArrows(performance.now());renderPlayerArrow();syncUI();});
             peers.querySelector('#aio-peer-background').addEventListener('change',e=>{cfg.nexusBackground=e.target.checked;save();peerTick();syncUI();});
             const appearance=document.createElement('section');
             appearance.className='aio-appearance-section';
