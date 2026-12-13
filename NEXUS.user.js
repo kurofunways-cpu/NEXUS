@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.144
+// @version      3.9.145
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.144';
+    const NX_VERSION='3.9.145';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -2523,10 +2523,10 @@
         const filter=make('select','aio-community-input');
         for(const [id,name] of NX_HAT_FAMILIES){const option=make('option','',name);option.value=id;filter.append(option);}
         const reload=button('Refresh'),openUpload=button('Publish skin');
-        const toolbar=make('div','aio-community-toolbar');toolbar.append(filter,reload,openUpload);
-        const status=make('div','aio-hat-selected'),grid=make('div','aio-skin-grid'),pager=make('div','aio-community-toolbar');
-        const prev=button('‹'),next=button('›'),pageLabel=make('span','aio-hat-selected');pager.append(prev,pageLabel,next);
-        let entries=[],page=0,loaded=false,request=0,opened=false;
+        const toolbar=make('div','aio-community-toolbar');toolbar.append(reload,openUpload);
+        const status=make('div','aio-hat-selected'),catalog=make('div','aio-community-catalog');
+        const collapsed=new Set();let observer=null;
+        let entries=[],loaded=false,request=0,opened=false;
         const editor=make('div','aio-community-editor');editor.hidden=true;
         const name=make('input','aio-community-input');name.type='text';name.placeholder='Skin name';name.maxLength=32;
         const file=make('input','aio-community-input');file.type='file';file.accept=nxMobileIsTouch()?'image/png,image/webp,image/jpeg,.png,.webp,.jpg,.jpeg':'image/png,image/webp';
@@ -2595,7 +2595,8 @@
         const publish=button('Publish publicly'),cancel=button('Cancel');
         const notice=make('div','aio-hat-selected','Public upload · use an image you have permission to share.');
         const editButtons=make('div','aio-community-toolbar');editButtons.append(publish,cancel);
-        editor.append(name,file,backgroundTools,guide,preview,fitInfo,controls,reset,test,notice,editButtons);
+        const categoryRow=make('label','aio-community-slider');categoryRow.append(make('span','','Hat category'),filter);
+        editor.append(categoryRow,name,file,backgroundTools,guide,preview,fitInfo,controls,reset,test,notice,editButtons);
         function draw(){
             const ctx=output.getContext('2d');ctx.clearRect(0,0,128,128);
             const layout=editorLayout();
@@ -2650,10 +2651,18 @@
             img.onerror=()=>{URL.revokeObjectURL(url);if(token===loading)status.textContent='Could not open image';};img.src=url;
         });
         function render(){
-            const hat=Number(filter.value),items=nxSkinSort(entries.filter(x=>x.hat===hat),hat),pages=Math.max(1,Math.ceil(items.length/12));
-            page=Math.max(0,Math.min(pages-1,page));grid.replaceChildren();
-            prev.disabled=page===0;next.disabled=page>=pages-1;pageLabel.textContent=(page+1)+' / '+pages;
-            for(const meta of items.slice(page*12,page*12+12)){
+            observer?.disconnect();catalog.replaceChildren();
+            const pending=new Map(),fallback=[];
+            const loadImage=async(img,meta)=>{if(!img.isConnected)return;const record=await nxCommunityLoad(meta.id);if(img.isConnected&&record?.hat===meta.hat)img.src=record.src;};
+            observer=typeof IntersectionObserver==='function'?new IntersectionObserver(changes=>{for(const change of changes){if(!change.isIntersecting)continue;const img=change.target,meta=pending.get(img);observer?.unobserve(img);pending.delete(img);if(meta)void loadImage(img,meta);}}):null;
+            for(const [hat,category] of NX_HAT_FAMILIES){
+                const items=nxSkinSort(entries.filter(x=>x.hat===hat),hat);
+                const group=make('div','aio-community-category'),header=button(''),grid=make('div','aio-skin-grid');
+                header.classList.add('aio-community-category-toggle');
+                const paint=()=>{const closed=collapsed.has(hat);grid.hidden=closed;header.textContent=(closed?'▸ ':'▾ ')+category+' ('+items.length+')';header.setAttribute('aria-expanded',String(!closed));};
+                header.addEventListener('click',()=>{if(collapsed.has(hat))collapsed.delete(hat);else collapsed.add(hat);paint();});
+                paint();group.append(header,grid);catalog.append(group);
+                for(const meta of items){
                 const tile=make('div','aio-community-tile'),img=make('img','');img.alt=meta.label;img.draggable=false;
                 const label=make('span','',meta.label),toggle=button(nxCommunityInstalled(meta.id,meta.hat)?'Remove':'Add');
                 toggle.addEventListener('click',async()=>{
@@ -2681,7 +2690,7 @@
                     copy.onerror=()=>{if(token===loading)status.textContent='Could not open skin';};
                     copy.src=record.src;
                 });
-                const star=nxSkinStar(meta.hat,meta.id,meta.label,()=>{page=0;onChange();render();});
+                const star=nxSkinStar(meta.hat,meta.id,meta.label,()=>{onChange();render();});
                 tile.append(star,img,label,toggle,edit);
                 if(secretAuthorized&&secretToken()){
                     const del=button('Delete from store');
@@ -2707,9 +2716,11 @@
                     tile.append(del);
                 }
                 grid.append(tile);
-                nxCommunityLoad(meta.id).then(record=>{if(img.isConnected&&record?.hat===meta.hat)img.src=record.src;});
+                if(observer){pending.set(img,meta);observer.observe(img);}else fallback.push([img,meta]);
+                }
+                if(loaded&&!items.length)grid.append(make('span','aio-hat-selected','No community skins yet'));
             }
-            if(loaded&&!items.length)grid.append(make('span','aio-hat-selected','No community skins yet'));
+            if(!observer)void (async()=>{for(const [img,meta] of fallback)await loadImage(img,meta);})();
         }
         async function refresh(){
             const token=++request;status.textContent='Loading…';
@@ -2720,8 +2731,8 @@
                 entries=result.skins.map(nxCommunityMeta).filter(Boolean);loaded=true;status.textContent='';render();
             }catch(e){if(token===request)status.textContent=e.message;}
         }
-        filter.addEventListener('change',()=>{stopTest();page=0;render();draw();});
-        reload.addEventListener('click',refresh);prev.addEventListener('click',()=>{page--;render();});next.addEventListener('click',()=>{page++;render();});
+        filter.addEventListener('change',()=>{stopTest();draw();});
+        reload.addEventListener('click',refresh);
         openUpload.addEventListener('click',()=>{editor.hidden=!editor.hidden;if(!editor.hidden)draw();});
         cancel.addEventListener('click',()=>{stopTest();editor.hidden=true;});
         publish.addEventListener('click',async()=>{
@@ -2743,8 +2754,8 @@
                 nxCommunityCacheRecord(meta,png);stopTest();editor.hidden=true;await refresh();status.textContent='Published';
             }catch(e){status.textContent=e.message==='Use a 128px PNG and a valid hat name'?'Server rejected the normalized 128 × 128 PNG or name. Try another name; if it persists, report the error to the NEXUS owner.':e.message;}finally{publishing=false;publish.disabled=!inputImage;updateBackgroundButtons();}
         });
-        panel.append(heading,toolbar,editor,status,grid,pager);
-        panel.open=()=>{panel.hidden=false;if(!opened){opened=true;refresh();}else render();if(!editor.hidden)draw();};
+        panel.append(heading,toolbar,editor,status,catalog);
+        panel.open=()=>{panel.hidden=false;if(!opened){opened=true;render();refresh();}else render();if(!editor.hidden)draw();};
         return panel;
     }
 
@@ -7549,6 +7560,9 @@
             #pop-settings .aio-skin-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:100px;padding:7px 3px;background:#303c44;border:1px solid #47545d;border-radius:8px;cursor:pointer;color:#e8eef0;font:600 11px/1.3 system-ui;text-align:center;text-shadow:none}
             #pop-settings .aio-skin-tile{position:relative;min-width:0;display:flex}
             #pop-settings .aio-community-store[hidden],#pop-settings .aio-community-editor[hidden],#pop-settings #aio-hat-skins [hidden]{display:none!important}
+            #pop-settings .aio-community-category{margin:8px 0}
+            #pop-settings .aio-community-category-toggle{width:100%;text-align:left}
+            #pop-settings .aio-community-category .aio-skin-grid{max-height:none;overflow:visible;margin:5px 0 10px}
             #pop-settings .aio-community-toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
             #pop-settings .aio-community-input{min-width:0;max-width:100%;padding:5px;background:#303c44;color:#e8eef0;border:1px solid #71838e;border-radius:4px}
             #pop-settings .aio-community-editor{display:grid;gap:7px;padding:8px;background:#303c44;border:1px solid #47545d;border-radius:6px}
