@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.152
+// @version      3.9.153
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.152';
+    const NX_VERSION='3.9.153';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -22,7 +22,7 @@
     const nxGlobalOriginalNative={...read('SploopSavedSettings'),...(stored.native||{})};
     const nxGlobalOriginalKeys=read('keybinds');
     const cfg = {
-        rememberUpgrades:false, upgradeDelayMs:500, upgradeOnlyClear:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, musicPlaylist:'PLBVbqGm8XQIg', visualRank:-1, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinsForOthers:{}, hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, showNexusPeerArrows:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        rememberUpgrades:false, upgradeDelayMs:500, upgradeOnlyClear:false, showUpgradeHudButton:true, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, musicPlaylist:'PLBVbqGm8XQIg', visualRank:-1, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinsForOthers:{}, hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, showNexusPeerArrows:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...JSON.parse(JSON.stringify(stored)), collapsed: {...(stored.collapsed||{})},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -613,6 +613,7 @@
     function upgradeSettingsSync(root){
         const enable=root.querySelector('#nx-upgrade-enable'),delay=root.querySelector('#nx-upgrade-delay'),clear=root.querySelector('#nx-upgrade-only-clear');
         if(enable)enable.checked=!!cfg.rememberUpgrades;
+        const hud=root.querySelector('#nx-upgrade-show-hud');if(hud)hud.checked=cfg.showUpgradeHudButton!==false;
         const ms=upgradeDelayMs();
         if(delay&&Number(delay.value)!==ms)delay.value=String(ms);
         if(clear)clear.checked=cfg.upgradeOnlyClear===true;
@@ -661,7 +662,7 @@
             document.body.append(b);upgradeHudButton=b;
         }
         const b=upgradeHudButton;
-        if(!alive||!hudPlaying||opened){b.style.display='none';return;}
+        if(cfg.showUpgradeHudButton===false||!alive||!hudPlaying||opened){b.style.display='none';return;}
         b.style.display='block';b.style.background=cfg.rememberUpgrades?'#547c51':'#35424a';
         b.textContent=cfg.rememberUpgrades?'✓':'↻';
         b.setAttribute('aria-pressed',String(!!cfg.rememberUpgrades));
@@ -7859,9 +7860,10 @@
             automation.querySelector('#aio-live-servers-toggle').addEventListener('change',e=>{cfg.liveServers=e.target.checked;save();renderServerList();refreshServerDirectory();syncUI();});
             automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
             const upgrades=document.createElement('div');upgrades.className='aio-appearance-card';
-            upgrades.innerHTML='<div class="aio-appearance-title">Remember upgrades</div><div class="aio-appearance-desc">Automatically select saved upgrades. Manual choices are unaffected.</div><label class="aio-row">Remember upgrades + auto respawn <input id="nx-upgrade-enable" type="checkbox"></label><label class="aio-row" style="flex-wrap:wrap">Selection delay <output id="nx-upgrade-delay-value"></output><input id="nx-upgrade-delay" type="range" min="0" max="5000" step="100" style="width:100%;min-width:0"></label><label class="aio-row">Only select when no players are nearby <input id="nx-upgrade-only-clear" type="checkbox"></label><div id="nx-upgrade-status" style="font:11px system-ui;color:#92b5c7"></div>';
+            upgrades.innerHTML='<div class="aio-appearance-title">Remember upgrades</div><div class="aio-appearance-desc">Automatically select saved upgrades. Manual choices are unaffected.</div><label class="aio-row">Remember upgrades + auto respawn <input id="nx-upgrade-enable" type="checkbox"></label><label class="aio-row">Show floating Remember button <input id="nx-upgrade-show-hud" type="checkbox"></label><label class="aio-row" style="flex-wrap:wrap">Selection delay <output id="nx-upgrade-delay-value"></output><input id="nx-upgrade-delay" type="range" min="0" max="5000" step="100" style="width:100%;min-width:0"></label><label class="aio-row">Only select when no players are nearby <input id="nx-upgrade-only-clear" type="checkbox"></label><div id="nx-upgrade-status" style="font:11px system-ui;color:#92b5c7"></div>';
             automation.append(upgrades);
             upgrades.querySelector('#nx-upgrade-enable').addEventListener('change',e=>{cfg.rememberUpgrades=e.target.checked;save();upgradeHudTick();upgradeReplay();syncUI();});
+            upgrades.querySelector('#nx-upgrade-show-hud').addEventListener('change',e=>{cfg.showUpgradeHudButton=e.target.checked;save();upgradeHudTick();syncUI();});
             upgrades.querySelector('#nx-upgrade-delay').addEventListener('input',e=>{cfg.upgradeDelayMs=upgradeDelayMs(Number(e.target.value));save();upgradeReplay();syncUI();});
             upgrades.querySelector('#nx-upgrade-only-clear').addEventListener('change',e=>{cfg.upgradeOnlyClear=e.target.checked;save();upgradeReplay();syncUI();});
             const autoHats=document.createElement('div');autoHats.className='aio-appearance-card';
