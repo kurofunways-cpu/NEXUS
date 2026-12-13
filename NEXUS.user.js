@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.151
+// @version      3.9.152
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.151';
+    const NX_VERSION='3.9.152';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -489,12 +489,21 @@
         if(v.timer!=null)clearTimeout(v.timer);
         if(v.frame!=null)cancelAnimationFrame(v.frame);
         if(restore&&alive&&ws===v.socket&&creatorLife===v.life&&ws.readyState===1&&!creatorPending&&!millJob&&!holdSpinActive&&!creatorDirectionActive(performance.now())){
-            const direction=aim||v.restore;
-            if(direction?.length===2)try{send(13,...direction);}catch{}
+            const direction=v.restore||aim;
+            if(direction?.length===2)try{aim=direction.slice();send(13,...direction);}catch{}
         }
     }
     function upgradeAimManual(){
         upgradeManualAt=performance.now();upgradeAimStop(true);
+    }
+    // Physical pointer input updates the return direction, not the active
+    // upgrade target. This also handles a move with no native aim packet.
+    function upgradeRememberPointer(point){
+        const v=upgradeAim;if(!v)return;
+        const rect=get('game-canvas')?.getBoundingClientRect();
+        if(!(rect?.width>0&&rect?.height>0))return;
+        const x=point.x-rect.left-rect.width/2,y=point.y-rect.top-rect.height/2;
+        if(Math.hypot(x,y)>3)v.restore=spinAngleBytes(Math.atan2(y,x));
     }
     function upgradeVisualAim(){
         const v=upgradeAim,now=performance.now();
@@ -502,8 +511,16 @@
     }
     function upgradeAimPacket(p,data){
         const v=upgradeAim;if(!v||!p)return data;
-        if([0,2,8,9,14,18,19,23].includes(p[0])){upgradeAimManual();return data;}
-        if(p[0]===13&&p.length===3&&upgradeVisualAim())return new Uint8Array([13,...v.direction]);
+        const attack=p[0]===9||p[0]===19||p[0]===23&&(p.length>1?!!p[1]:!autoAttacking);
+        if(attack){
+            // Preserve the actual attack heading, not the cosmetic direction.
+            if((p[0]===9||p[0]===19)&&p.length===3)v.restore=[p[1],p[2]];
+            upgradeAimManual();return data;
+        }
+        if(p[0]===13&&p.length===3&&upgradeVisualAim()){
+            if(!creatorDirectionNativeSync)v.restore=[p[1],p[2]];
+            return new Uint8Array([13,...v.direction]);
+        }
         return data;
     }
     function upgradeAimStep(v,now,force=false){
@@ -5074,9 +5091,8 @@
         return Math.atan2(point.y-innerHeight/2,point.x-innerWidth/2);
     }
     window.addEventListener('mousemove',e=>{
-        if(e.isTrusted){upgradeAimManual();holdSpinMouse={x:e.clientX,y:e.clientY};}
+        if(e.isTrusted){holdSpinMouse={x:e.clientX,y:e.clientY};upgradeRememberPointer(holdSpinMouse);}
     },true);
-    window.addEventListener('pointerdown',e=>{if(e.isTrusted)upgradeAimManual();},true);
     window.addEventListener('blur',()=>upgradeAimStop(true));
     document.addEventListener('visibilitychange',()=>{if(document.hidden)upgradeAimStop(true);});
     // The local player is predicted from the real mouse, independently of
