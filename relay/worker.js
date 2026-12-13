@@ -1,7 +1,7 @@
 // NEXUS opt-in position relay. Cloudflare Durable Objects.
 import { DurableObject } from 'cloudflare:workers';
 const allowedOrigin=o=>o==='https://sploop.io'||(/^https:\/\/[a-z0-9-]+\.sploop\.io$/i.test(o||''));
-const rankBadge=value=>Number.isInteger(value)&&value>=0&&value<=18?value:-1;
+const rankBadge=value=>Number.isInteger(value)&&value>=0&&value<=20?value:-1;
 const position=m=>m&&m.t==='position'&&Number.isInteger(m.x)&&Number.isInteger(m.y)&&m.x>=0&&m.x<=65535&&m.y>=0&&m.y<=65535;
 // Relay only a bounded cosmetic ID, never image bytes or arbitrary URLs.
 const gearSkin=value=>{
@@ -166,7 +166,7 @@ async function skinCatalogRequest(req,env,storage){
         for(const [k,values] of Object.entries(nxGlobalEnums))if(values.includes(raw[k]))out[k]=raw[k];
         for(const k of nxGlobalKeys)if(typeof raw[k]==='string'&&/^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|(?:Shift|Control|Alt|Meta)(?:Left|Right)|Escape|Space|Tab|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|BracketLeft|BracketRight|Backquote|Minus|Equal|Semicolon|Quote|Comma|Period|Slash|Backslash|CapsLock|Numpad[A-Za-z0-9]{1,12})$/.test(raw[k]))out[k]=raw[k];
         if(Number.isInteger(raw.creatorFoodHoldMs)&&raw.creatorFoodHoldMs>=1&&raw.creatorFoodHoldMs<=200)out.creatorFoodHoldMs=raw.creatorFoodHoldMs;
-        if(Number.isInteger(raw.visualRank)&&raw.visualRank>=-1&&raw.visualRank<=18)out.visualRank=raw.visualRank;
+        if(Number.isInteger(raw.visualRank)&&raw.visualRank>=-1&&raw.visualRank<=20)out.visualRank=raw.visualRank;
         if(typeof raw.musicPlaylist==='string'&&/^[A-Za-z0-9_-]{10,100}$/.test(raw.musicPlaylist))out.musicPlaylist=raw.musicPlaylist;
         if(raw.native!==undefined)out.native=nxGlobalNativeClean(raw.native);
         if(raw.nativeKeybinds!==undefined)out.nativeKeybinds=nxGlobalNativeKeys(raw.nativeKeybinds);

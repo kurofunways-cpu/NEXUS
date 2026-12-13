@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.143
+// @version      3.9.144
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.143';
+    const NX_VERSION='3.9.144';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -2845,7 +2845,11 @@
     }
 
     // Official rank catalog, cosmetic local badge only. No account or packet changes.
-    const nxRankNames=Object.freeze(['Wood','Stone','Copper','Bronze','Silver','Gold','Diamond','Emerald','Ruby','Platinum','Amber','Mystic','Divine','Immortal','Draconic','Celestial','Radiant','Astral','Eternal']);
+    // ID 19 uses the owner-supplied game URL; its official name is not verified.
+    // ID 20 is a NEXUS-only cosmetic slot, not a claimed official rank.
+    const NX_RANK_GOLD_SKULL=20,NX_RANK_NATIVE_MAX=19;
+    const nxRankGoldSkull='data:image/webp;base64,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';
+    const nxRankNames=Object.freeze(['Wood','Stone','Copper','Bronze','Silver','Gold','Diamond','Emerald','Ruby','Platinum','Amber','Mystic','Divine','Immortal','Draconic','Celestial','Radiant','Astral','Eternal','Rank 19','Gold Skull']);
     function nxRankId(value){
         return Number.isInteger(value)&&value>=0&&value<nxRankNames.length?value:-1;
     }
@@ -2853,10 +2857,11 @@
         if(typeof src!=='string')return null;
         const raw=src.startsWith('/img/ui/')?'https://sploop.io'+src:src;
         const m=raw.match(/^(https:\/\/(?:[a-z0-9-]+\.)*sploop\.io\/img\/ui\/(?:big[-_])?rank[-_]?)(\d+)(\.(?:png|webp))(?:[?#].*)?$/i);
-        return m&&nxRankId(Number(m[2]))>=0?{prefix:m[1],ext:m[3],id:Number(m[2])}:null;
+        return m&&nxRankId(Number(m[2]))>=0&&Number(m[2])<=NX_RANK_NATIVE_MAX?{prefix:m[1],ext:m[3],id:Number(m[2])}:null;
     }
     function nxRankUrl(id,variant=null){
         if(nxRankId(id)<0)return null;
+        if(id===NX_RANK_GOLD_SKULL)return nxRankGoldSkull;
         if(variant){
             const candidate=variant.prefix+id+variant.ext;
             if(nxRankVariant(candidate)?.id===id)return candidate;
@@ -2977,7 +2982,7 @@
         const url=nxRankUrl(id,variant);
         if(url===nxRankUrl(id))return nxRankImage(id);
         if(!nxRankVariantImages.has(url)){
-            if(nxRankVariantImages.size>=76)return nxRankImage(id);
+            if(nxRankVariantImages.size>=4*(NX_RANK_NATIVE_MAX+1))return nxRankImage(id);
             const img=new Image();img.src=url;nxRankVariantImages.set(url,img);
         }
         const img=nxRankVariantImages.get(url);
@@ -3059,7 +3064,7 @@
     }
     function nxRankAssetId(src){
         const m=typeof src==='string'&&src.match(/(?:^|\/)(?:big[-_])?rank[-_]?(\d+)\.(?:png|webp)(?:[?#].*)?$/i);
-        return m?nxRankId(Number(m[1])):-1;
+        return m&&Number(m[1])<=NX_RANK_NATIVE_MAX?nxRankId(Number(m[1])):-1;
     }
     // Recognize a native badge by artwork, not just by the source filename.
     // Read only small image/crop sources near confirmed names, never the world.
@@ -3393,12 +3398,13 @@
         const label=document.createElement('label');label.className='aio-row';label.textContent='Fake rank';
         const select=document.createElement('select');select.className='aio-bind';select.id='nx-visual-rank';select.style.cssText='max-width:60%;min-height:44px;background:#293e4d;color:#e3e9ec';
         for(const [id,name] of [[-1,'Off'],...nxRankNames.map((name,id)=>[id,name])]){
-            const option=document.createElement('option');option.value=String(id);option.textContent=id<0?name:'#'+id+' '+name;select.append(option);
+            const option=document.createElement('option');option.value=String(id);option.textContent=id<0||id===NX_RANK_GOLD_SKULL?name:id===19?'#19 · Rank 19':'#'+id+' '+name;select.append(option);
         }
         const preview=document.createElement('div');preview.style.cssText='display:flex;align-items:center;justify-content:center;gap:8px;min-height:64px;color:#e3e9ec';
         const img=document.createElement('img');img.style.cssText='max-width:88px;height:44px;object-fit:contain';img.alt='';const text=document.createElement('strong');preview.append(img,text);
         const note=document.createElement('p');note.style.cssText='font:11px/1.45 system-ui;color:#aab8bf;margin:5px 3px 9px';note.textContent='Displays a cosmetic badge in the native rank slot when recognized; otherwise uses built-in geometry from the first launch, optionally refined from real ranks even with Fake rank Off. Other updated NEXUS users in your room can see it when both have NEXUS Peers enabled. The real account rank never changes.';
         function update(){const id=nxRankId(cfg.visualRank);select.value=String(id);img.hidden=id<0;if(id>=0){img.src=nxRankUrl(id);img.alt=nxRankNames[id];text.textContent=nxRankNames[id];}else{img.removeAttribute('src');text.textContent='Disabled';}}
+        img.addEventListener('error',()=>{const id=nxRankId(cfg.visualRank);if(id>=0){img.hidden=true;text.textContent=nxRankNames[id]+' · image unavailable';}});
         select.nxRefreshGlobal=update;
         select.addEventListener('change',()=>{cfg.visualRank=nxRankId(Number(select.value));save();update();nxRankSchedule();peerTick();});
         const cal=document.createElement('div');cal.className='aio-appearance-card';
@@ -7111,7 +7117,7 @@
         for(const [k,values] of Object.entries(nxGlobalEnums))if(values.includes(raw[k]))out[k]=raw[k];
         for(const k of nxGlobalKeys)if(typeof raw[k]==='string'&&/^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|(?:Shift|Control|Alt|Meta)(?:Left|Right)|Escape|Space|Tab|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|BracketLeft|BracketRight|Backquote|Minus|Equal|Semicolon|Quote|Comma|Period|Slash|Backslash|CapsLock|Numpad[A-Za-z0-9]{1,12})$/.test(raw[k]))out[k]=raw[k];
         if(Number.isInteger(raw.creatorFoodHoldMs)&&raw.creatorFoodHoldMs>=1&&raw.creatorFoodHoldMs<=200)out.creatorFoodHoldMs=raw.creatorFoodHoldMs;
-        if(Number.isInteger(raw.visualRank)&&raw.visualRank>=-1&&raw.visualRank<=18)out.visualRank=raw.visualRank;
+        if(Number.isInteger(raw.visualRank)&&raw.visualRank>=-1&&raw.visualRank<=20)out.visualRank=raw.visualRank;
         if(typeof raw.musicPlaylist==='string'&&/^[A-Za-z0-9_-]{10,100}$/.test(raw.musicPlaylist))out.musicPlaylist=raw.musicPlaylist;
         if(raw.native!==undefined)out.native=nxGlobalNativeClean(raw.native);
         if(raw.nativeKeybinds!==undefined)out.nativeKeybinds=nxGlobalNativeKeys(raw.nativeKeybinds);

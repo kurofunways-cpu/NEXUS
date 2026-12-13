@@ -52,3 +52,7 @@ Redeploy the existing Worker with `npx wrangler deploy`. It advertises `rankBadg
 ### Expanded global preferences (v3.9.142)
 
 Deploy the Worker before publishing global settings. GET retains schema 2 for older clients and advertises settingsRevision 3. The global preference schema now includes cosmetic rank selection, validated geometry, playlist ID, supported native settings controls, native keyboard codes, interface positions and public collapsed sections. Native fields are restricted to booleans, bounded numeric values, colors and supported enumerations; no free text, credentials, consent, account data, private module data or entire storage dumps are shared. Existing local choices remain authoritative unless the user explicitly applies global defaults. Native keybinds are stored for the game's next initialization and may require a reload. Pack Builder storage/export format is not verified and is not included in this release. No new binding or secret is required.
+
+### Additional cosmetic badges (v3.9.144)
+
+Redeploy the Worker to relay cosmetic IDs 19 and 20 and accept them in global defaults. ID 19 uses the supplied game asset URL /img/ui/rank19.png (availability and official name not independently confirmed). ID 20 is the NEXUS-only Gold Skull option using the owner's supplied 68×45 transparent WebP, embedded locally; it does not assert an official rank 20. Existing IDs and consent rules are unchanged. Both clients must update, and the Worker must be deployed for remote display of these IDs. No new secrets or bindings are needed.
