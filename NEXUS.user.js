@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.149
+// @version      3.9.150
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.149';
+    const NX_VERSION='3.9.150';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -22,7 +22,7 @@
     const nxGlobalOriginalNative={...read('SploopSavedSettings'),...(stored.native||{})};
     const nxGlobalOriginalKeys=read('keybinds');
     const cfg = {
-        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, musicPlaylist:'PLBVbqGm8XQIg', visualRank:-1, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinsForOthers:{}, hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, showNexusPeerArrows:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        rememberUpgrades:false, upgradeDelayMs:500, upgradeOnlyClear:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, musicPlaylist:'PLBVbqGm8XQIg', visualRank:-1, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinsForOthers:{}, hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, showNexusPeerArrows:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...JSON.parse(JSON.stringify(stored)), collapsed: {...(stored.collapsed||{})},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -403,8 +403,8 @@
     // Remember legal upgrade choices, scoped to the current game mode.
     // Protocol: server JSON [14, options], client binary [14, item], server clear 34.
     let upgradeOffer=null,upgradePending=null,upgradeMode=null,upgradeHudAnchor=null,upgradeHudButton=null,upgradeRespawn=null,upgradeRespawnObserver=null;
-    let upgradeAim=null;
-    function upgradeReset(){upgradeAimStop(false);upgradeOffer=null;upgradePending=null;upgradeMode=null;upgradeHudAnchor=null;upgradeClearRespawn();}
+    let upgradeAim=null,upgradeLastPickAt=-Infinity;
+    function upgradeReset(){upgradeAimStop(false);upgradeLastPickAt=-Infinity;upgradeOffer=null;upgradePending=null;upgradeMode=null;upgradeHudAnchor=null;upgradeClearRespawn();}
     function upgradeKey(items){
         if(!Array.isArray(items)||!items.length||items.length>64||items.some(x=>!Number.isInteger(x)||x<0||x>254))return null;
         return [...new Set(items)].sort((a,b)=>a-b).join(',');
@@ -435,7 +435,8 @@
         if(upgradeOffer?.key===key)return;
         // A new server offer replaces the old one; never guess a choice.
         upgradeAimStop(true);upgradePending=null;
-        upgradeOffer={key,items:[...new Set(items)],sent:false,readyAt:performance.now()+60,icons:[],aimTried:false};
+        const now=performance.now();
+        upgradeOffer={key,items:[...new Set(items)],sent:false,receivedAt:now,readyAt:now+60,eligibleAt:null,icons:[],aimTried:false};
         setTimeout(upgradeReplay,60);
     }
     // Observe the actual canvas item positions; never move the physical cursor.
@@ -459,8 +460,19 @@
         const rect=canvas.getBoundingClientRect();if(!(rect.width>0&&rect.height>0))return null;
         return Math.atan2((icon.y/canvas.height-.5)*rect.height,(icon.x/canvas.width-.5)*rect.width);
     }
+    // Independent local preferences for automatic upgrade selection.
+    function upgradeDelayMs(value=cfg.upgradeDelayMs){
+        return Number.isFinite(value)?Math.max(0,Math.min(5000,Math.round(value))):500;
+    }
+    function upgradePlayersBlocked(now=performance.now()){
+        return cfg.upgradeOnlyClear===true&&(nearby!==0||now<lastPlayerTick||now-lastPlayerTick>1000||waitingAfterPlayers(now));
+    }
+    function upgradeReadyAt(offer){
+        const delay=upgradeDelayMs();
+        return Math.max(offer.readyAt,offer.receivedAt+delay,upgradeLastPickAt+delay);
+    }
     function upgradeAimAllowed(){
-        return !!(cfg.rememberUpgrades&&alive&&!document.hidden&&!blocked()&&!automationBlocked()&&
+        return !!(cfg.rememberUpgrades&&!upgradePlayersBlocked()&&alive&&!document.hidden&&!blocked()&&!automationBlocked()&&
             ownPosition&&performance.now()-lastPlayerTick<=1000&&!creatorPending&&!millJob&&!holdOneDown&&!holdSpinActive&&
             !attacking&&!autoAttacking&&!qOneDown&&!foodKeyDown&&!manualSelection&&!capture&&
             !nxPadState?.visualAim?.active&&!nxPadState?.attackOwned&&!nxPadState?.buildType&&!creatorDirectionActive(performance.now()));
@@ -493,9 +505,16 @@
     }
     function upgradeReplay(){
         const offer=upgradeOffer,profile=upgradeProfile(),now=performance.now();
-        if(upgradeAim&&(!upgradeAimAllowed()||now>upgradeAim.until||upgradeAim.socket!==ws||upgradeAim.life!==creatorLife))upgradeAimStop(true);
+        const paused=upgradePlayersBlocked(now),waiting=!!offer&&!offer.sent&&now<upgradeReadyAt(offer);
+        if(offer&&!offer.sent&&(paused||waiting)){
+            offer.eligibleAt=null;
+            // A paused preview must be allowed to face the icon again on resume.
+            if(upgradeAim?.offer===offer)offer.aimTried=false;
+        }
+        if(upgradeAim&&(paused||waiting||!upgradeAimAllowed()||now>upgradeAim.until||upgradeAim.socket!==ws||upgradeAim.life!==creatorLife))upgradeAimStop(true);
         if(!cfg.rememberUpgrades||automationBlocked()||!offer||offer.sent||upgradePending||!profile||
-            creatorPending||millJob||ws.bufferedAmount>=2048||now<offer.readyAt)return;
+            creatorPending||millJob||ws.bufferedAmount>=2048||paused||waiting)return;
+        if(offer.eligibleAt===null)offer.eligibleAt=now;
         const id=profile[offer.key];
         if(!Number.isInteger(id)||!offer.items.includes(id))return;
         if(upgradeAim&&(upgradeAim.offer!==offer||upgradeAim.id!==id))upgradeAimStop(true);
@@ -503,16 +522,26 @@
         if(!offer.aimTried&&upgradeAimAllowed()){
             const angle=upgradeAimTarget(offer,id,now);
             if(angle!==null&&upgradeAimStart(offer,id,angle,now))return;
-            if(angle===null&&now<offer.readyAt+250){offer.retryTimer??=setTimeout(()=>{offer.retryTimer=null;upgradeReplay();},50);return;}
+            if(angle===null&&now<offer.eligibleAt+250){offer.retryTimer??=setTimeout(()=>{offer.retryTimer=null;if(upgradeOffer===offer)upgradeReplay();},50);return;}
         }
         upgradeChosen(id);
         try{
-            send(14,id);
+            send(14,id);upgradeLastPickAt=now;
             if(upgradeAim?.offer===offer){
                 const v=upgradeAim;v.until=now+180;clearTimeout(v.timer);
                 v.timer=setTimeout(()=>{if(upgradeAim===v)upgradeAimStop(true);},180);
             }
         }catch{upgradePending=null;offer.sent=false;upgradeAimStop(true);}
+    }
+    function upgradeSettingsSync(root){
+        const enable=root.querySelector('#nx-upgrade-enable'),delay=root.querySelector('#nx-upgrade-delay'),clear=root.querySelector('#nx-upgrade-only-clear');
+        if(enable)enable.checked=!!cfg.rememberUpgrades;
+        const ms=upgradeDelayMs();
+        if(delay&&Number(delay.value)!==ms)delay.value=String(ms);
+        if(clear)clear.checked=cfg.upgradeOnlyClear===true;
+        setText(root.querySelector('#nx-upgrade-delay-value'),ms+' ms');
+        const status=!cfg.rememberUpgrades?'Disabled':!alive?'Waiting for match':upgradePlayersBlocked()?'Paused · nearby players or awaiting clear area':'Ready';
+        setText(root.querySelector('#nx-upgrade-status'),status);
     }
     function upgradeClearRespawn(){
         upgradeRespawn=null;upgradeRespawnObserver?.disconnect();upgradeRespawnObserver=null;
@@ -551,7 +580,7 @@
             b.title='Remember upgrades + auto respawn';
             b.setAttribute('aria-label','Remember upgrades + auto respawn');
             for(const type of ['pointerdown','mousedown','mouseup','pointerup'])b.addEventListener(type,e=>e.stopPropagation());
-            b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();cfg.rememberUpgrades=!cfg.rememberUpgrades;save();upgradeHudTick();upgradeReplay();});
+            b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();cfg.rememberUpgrades=!cfg.rememberUpgrades;save();upgradeHudTick();upgradeReplay();syncUI();});
             document.body.append(b);upgradeHudButton=b;
         }
         const b=upgradeHudButton;
@@ -5537,6 +5566,7 @@
         const root=get('aio-options'); if (!root) return;
         const check=root.querySelector('#aio-power'); if (check) check.checked=cfg.autoPowerMill;
         const pauseCheck=root.querySelector('#aio-pause-players'); if (pauseCheck) pauseCheck.checked=cfg.pauseForPlayers;
+        upgradeSettingsSync(root);
         const arrowCheck=root.querySelector('#aio-player-arrow-toggle'); if (arrowCheck) arrowCheck.checked=cfg.showPlayerArrow;
         const lockCheck=root.querySelector('#aio-server-lock'); if (lockCheck) lockCheck.checked=cfg.serverLock;
         const themeCheck=root.querySelector('#aio-home-theme-toggle'); if(themeCheck)themeCheck.checked=cfg.homeTheme;
@@ -7750,6 +7780,12 @@
             for(const [id,key,allowed] of [['aio-preferred-mode','preferredServerMode',['sandbox','classic','event']],['aio-preferred-region','preferredServerRegion',['EU','USA','AS','any']]])automation.querySelector('#'+id).addEventListener('change',e=>{if(!allowed.includes(e.target.value))return;cfg[key]=e.target.value;preferredManual=true;save();syncUI();});
             automation.querySelector('#aio-live-servers-toggle').addEventListener('change',e=>{cfg.liveServers=e.target.checked;save();renderServerList();refreshServerDirectory();syncUI();});
             automation.querySelector('#aio-server-lock').addEventListener('change',e=>{setServerLock(e.target.checked);});
+            const upgrades=document.createElement('div');upgrades.className='aio-appearance-card';
+            upgrades.innerHTML='<div class="aio-appearance-title">Remember upgrades</div><div class="aio-appearance-desc">Automatically select saved upgrades. Manual choices are unaffected.</div><label class="aio-row">Remember upgrades + auto respawn <input id="nx-upgrade-enable" type="checkbox"></label><label class="aio-row" style="flex-wrap:wrap">Selection delay <output id="nx-upgrade-delay-value"></output><input id="nx-upgrade-delay" type="range" min="0" max="5000" step="100" style="width:100%;min-width:0"></label><label class="aio-row">Only select when no players are nearby <input id="nx-upgrade-only-clear" type="checkbox"></label><div id="nx-upgrade-status" style="font:11px system-ui;color:#92b5c7"></div>';
+            automation.append(upgrades);
+            upgrades.querySelector('#nx-upgrade-enable').addEventListener('change',e=>{cfg.rememberUpgrades=e.target.checked;save();upgradeHudTick();upgradeReplay();syncUI();});
+            upgrades.querySelector('#nx-upgrade-delay').addEventListener('input',e=>{cfg.upgradeDelayMs=upgradeDelayMs(Number(e.target.value));save();upgradeReplay();syncUI();});
+            upgrades.querySelector('#nx-upgrade-only-clear').addEventListener('change',e=>{cfg.upgradeOnlyClear=e.target.checked;save();upgradeReplay();syncUI();});
             const autoHats=document.createElement('div');autoHats.className='aio-appearance-card';
             autoHats.innerHTML='<div class="aio-appearance-title">Hat purchases</div><div class="aio-appearance-desc">Sandbox only. Buy missing hats automatically, retry unconfirmed purchases with backoff and check ownership after reconnecting. Purchases reduce your score.</div><label class="aio-row">Auto buy all hats (Sandbox) <input id="aio-auto-hat-buy" type="checkbox"></label><div id="aio-auto-hat-status" style="font:11px system-ui;color:#92b5c7">Disabled</div>';
             automation.append(autoHats);
