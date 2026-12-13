@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.155
+// @version      3.9.156
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.155';
+    const NX_VERSION='3.9.156';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -22,7 +22,7 @@
     const nxGlobalOriginalNative={...read('SploopSavedSettings'),...(stored.native||{})};
     const nxGlobalOriginalKeys=read('keybinds');
     const cfg = {
-        rememberUpgrades:false, upgradeDelayMs:500, upgradeOnlyClear:false, showUpgradeHudButton:true, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, musicPlaylist:'PLBVbqGm8XQIg', visualRank:-1, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinsForOthers:{}, hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, showNexusPeerArrows:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        hudLanguage:'en', rememberUpgrades:false, upgradeDelayMs:500, upgradeOnlyClear:false, showUpgradeHudButton:true, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, musicPlaylist:'PLBVbqGm8XQIg', visualRank:-1, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinsForOthers:{}, hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, showNexusPeerArrows:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...JSON.parse(JSON.stringify(stored)), collapsed: {...(stored.collapsed||{})},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -5655,7 +5655,7 @@
             if (header) collapseGroup(group,header.textContent.trim(),header);
         }
     }
-    function setText(el, value) { if (el && el.textContent !== value) el.textContent = value; }
+    function setText(el, value) { if (!el||el.textContent===value)return; const prior=el.childNodes?.length===1?nxLangOriginalText.get(el.firstChild):null; if(prior?.raw===value&&prior.shown===el.textContent)return; el.textContent=value; }
     function syncUI() {
         const root=get('aio-options'); if (!root) return;
         const check=root.querySelector('#aio-power'); if (check) check.checked=cfg.autoPowerMill;
@@ -7329,7 +7329,7 @@
     const nxHudSkidNumbers={arrowSize:[4,40],markerSize:[2,40],spinSpeed:[0,30],bubbleSize:[.4,2.5],bubbleSpeed:[0,3],nightDarkness:[0,90],rainVolume:[0,100]};
 
     const nxGlobalBool=['rememberUpgrades','serverLock','liveServers','preferFrankfurt','autoBuyHats','autoPowerMill','pauseForPlayers','nexusPeerSuggested','nexusBackgroundSuggested'];
-    const nxGlobalEnums={preferredServerMode:['sandbox','classic','event'],preferredServerRegion:['EU','USA','AS','any'],hatSkinSource:['all','ai','players'],creatorHealMode:['adaptive','frequency'],rankFallbackSide:['auto','left','right'],slateTab:['automation','appearance','hats','binds','gamepad','sounds','rank','skid','native:Graphics','native:Texture Packs','native:Keybinds','native:Audio','native:Sound','native:Controls','native:General','native:Gameplay','native:Interface','native:Language','native:other']};
+    const nxGlobalEnums={preferredServerMode:['sandbox','classic','event'],preferredServerRegion:['EU','USA','AS','any'],hatSkinSource:['all','ai','players'],creatorHealMode:['adaptive','frequency'],rankFallbackSide:['auto','left','right'],slateTab:['language','automation','appearance','hats','binds','gamepad','sounds','rank','skid','native:Graphics','native:Texture Packs','native:Keybinds','native:Audio','native:Sound','native:Controls','native:General','native:Gameplay','native:Interface','native:Language','native:other']};
     const nxGlobalKeys=['menuKey','settingsKey','millKey'];
     const nxGlobalPadBool=['enabled','buttonHud','custom','localAimSync','moveY','aimY'];
     const nxGlobalPadActions=['primary','secondary','heal','build','spike','trap','hold1','hold2','mill','attack','settings','menu','shop','auto','up','down','left','right'];
@@ -7738,6 +7738,90 @@
         card.append(title,note,button,status);return card;
     }
 
+    // Public NEXUS menu localization. Internal IDs, settings, game and
+    // encrypted module contents stay unchanged. English is the fallback.
+    const NX_HUD_LANGUAGES={en:'English',pt:'Português',es:'Español',de:'Deutsch'};
+    const NX_HUD_TRANSLATIONS=new Map([["Language",["Idioma","Idioma","Sprache"]],["Automation",["Automação","Automatización","Automatisierung"]],["Game HUD",["HUD do jogo","HUD del juego","Spiel-HUD"]],["Hat skins",["Skins de chapéus","Skins de sombreros","Hut-Skins"]],["Keybinds",["Atalhos","Atajos","Tastenbelegung"]],["Custom keybinds",["Atalhos personalizados","Atajos personalizados","Eigene Tastenbelegung"]],["Gamepad",["Controle","Mando","Controller"]],["Sounds",["Sons","Sonidos","Töne"]],["Rank",["Ranking","Rango","Rang"]],["Game",["Jogo","Juego","Spiel"]],["Game language",["Idioma do jogo","Idioma del juego","Spielsprache"]],["Graphics",["Gráficos","Gráficos","Grafik"]],["Texture Packs",["Pacotes de texturas","Paquetes de texturas","Texturpakete"]],["Game keybinds",["Teclas do jogo","Teclas del juego","Spiel-Tastenbelegung"]],["Audio",["Áudio","Audio","Audio"]],["Sound",["Som","Sonido","Ton"]],["Controls",["Controles","Controles","Steuerung"]],["General",["Geral","General","Allgemein"]],["Gameplay",["Jogabilidade","Jugabilidad","Gameplay"]],["Interface",["Interface","Interfaz","Oberfläche"]],["Categories",["Categorias","Categorías","Kategorien"]],["Close settings",["Fechar configurações","Cerrar ajustes","Einstellungen schließen"]],["HUD language",["Idioma do HUD","Idioma del HUD","HUD-Sprache"]],["Choose the language of the NEXUS menu. Changes apply immediately.",["Escolha o idioma do menu NEXUS. As alterações são imediatas.","Elige el idioma del menú NEXUS. Los cambios se aplican al instante.","Wähle die Sprache des NEXUS-Menüs. Änderungen gelten sofort."]],["Untranslated text stays in English. Native game and Secret settings are unchanged.",["Textos sem tradução permanecem em inglês. O jogo nativo e as configurações Secret não mudam.","Los textos sin traducir quedan en inglés. El juego original y los ajustes Secret no cambian.","Nicht übersetzte Texte bleiben Englisch. Das native Spiel und Secret-Einstellungen bleiben unverändert."]],["Server switching lock",["Bloquear troca de servidor","Bloquear cambio de servidor","Serverwechsel sperren"]],["Live server list",["Lista de servidores ao vivo","Lista de servidores en vivo","Live-Serverliste"]],["Startup server",["Servidor inicial","Servidor de inicio","Startserver"]],["Auto-select busiest server",["Selecionar servidor mais cheio","Elegir el servidor más lleno","Vollsten Server automatisch wählen"]],["Game mode",["Modo de jogo","Modo de juego","Spielmodus"]],["Region",["Região","Región","Region"]],["Sandbox",["Sandbox","Sandbox","Sandbox"]],["Classic",["Clássico","Clásico","Klassisch"]],["Event",["Evento","Evento","Event"]],["Europe (EU)",["Europa (EU)","Europa (EU)","Europa (EU)"]],["USA",["EUA","EE. UU.","USA"]],["Asia (AS)",["Ásia (AS)","Asia (AS)","Asien (AS)"]],["Any region",["Qualquer região","Cualquier región","Beliebige Region"]],["Applies on next page load. Manual choices and PLAY take priority.",["Aplicado ao recarregar a página. Escolhas manuais e PLAY têm prioridade.","Se aplica al recargar la página. Las elecciones manuales y PLAY tienen prioridad.","Gilt beim nächsten Laden. Manuelle Auswahl und PLAY haben Vorrang."]],["Remember upgrades",["Lembrar upgrades","Recordar mejoras","Upgrades merken"]],["Remember upgrades + auto respawn",["Lembrar upgrades + renascer automaticamente","Recordar mejoras + reaparecer automáticamente","Upgrades merken + automatisch wiederbeleben"]],["Automatically select saved upgrades. Manual choices are unaffected.",["Seleciona upgrades salvos automaticamente. Escolhas manuais não são afetadas.","Selecciona mejoras guardadas automáticamente. No afecta las elecciones manuales.","Gespeicherte Upgrades automatisch wählen. Manuelle Auswahl bleibt unverändert."]],["Show floating Remember button",["Mostrar botão flutuante de lembrar","Mostrar botón flotante de recordar","Schwebende Merken-Taste anzeigen"]],["Selection delay",["Delay de seleção","Retraso de selección","Auswahlverzögerung"]],["Only select when no players are nearby",["Selecionar apenas sem jogadores próximos","Seleccionar solo sin jugadores cercanos","Nur ohne Spieler in der Nähe auswählen"]],["Ready",["Pronto","Listo","Bereit"]],["Disabled",["Desativado","Desactivado","Deaktiviert"]],["Enabled",["Ativado","Activado","Aktiviert"]],["Waiting for match",["Aguardando partida","Esperando partida","Warte auf Spiel"]],["Paused · nearby players or awaiting clear area",["Pausado · jogadores próximos ou aguardando área livre","En pausa · jugadores cercanos o esperando zona libre","Pausiert · Spieler in der Nähe oder warte auf freien Bereich"]],["Hat purchases",["Compra de chapéus","Compra de sombreros","Hutkäufe"]],["Auto buy all hats (Sandbox)",["Comprar todos os chapéus (Sandbox)","Comprar todos los sombreros (Sandbox)","Alle Hüte kaufen (Sandbox)"]],["Sandbox only. Buy missing hats automatically, retry unconfirmed purchases with backoff and check ownership after reconnecting. Purchases reduce your score.",["Apenas Sandbox. Compra chapéus faltantes automaticamente e verifica compras após reconectar. Compras reduzem sua pontuação.","Solo Sandbox. Compra sombreros faltantes y verifica las compras al reconectar. Las compras reducen tu puntuación.","Nur Sandbox. Fehlende Hüte automatisch kaufen und Käufe nach Neuverbindung prüfen. Käufe verringern deinen Punktestand."]],["NEXUS peers",["Jogadores NEXUS","Jugadores NEXUS","NEXUS-Spieler"]],["Share position and sync skins",["Compartilhar posição e sincronizar skins","Compartir posición y sincronizar skins","Position teilen und Skins synchronisieren"]],["Show yellow arrows",["Mostrar setas amarelas","Mostrar flechas amarillas","Gelbe Pfeile anzeigen"]],["Show blue arrows",["Mostrar setas azuis","Mostrar flechas azules","Blaue Pfeile anzeigen"]],["Share while tab is in background",["Compartilhar em segundo plano","Compartir en segundo plano","Im Hintergrund teilen"]],["See other NEXUS players on your server and share your position and hat skin with them.",["Veja outros jogadores NEXUS no servidor e compartilhe sua posição e skin de chapéu.","Ve otros jugadores NEXUS y comparte tu posición y skin de sombrero.","Sieh andere NEXUS-Spieler und teile Position und Hut-Skin."]],["Connected",["Conectado","Conectado","Verbunden"]],["Connecting…",["Conectando…","Conectando…","Verbindung wird hergestellt…"]],["Theme",["Tema","Tema","Design"]],["Main menu theme",["Tema do menu principal","Tema del menú principal","Hauptmenü-Design"]],["In-game theme",["Tema durante o jogo","Tema dentro del juego","Design im Spiel"]],["Clean menu",["Menu limpo","Menú limpio","Aufgeräumtes Menü"]],["Clean main menu",["Limpar menu principal","Limpiar menú principal","Hauptmenü aufräumen"]],["Navigation",["Navegação","Navegación","Navigation"]],["Show top navigation",["Mostrar navegação superior","Mostrar navegación superior","Obere Navigation anzeigen"]],["Game logo",["Logo do jogo","Logo del juego","Spiel-Logo"]],["Account and extras",["Conta e extras","Cuenta y extras","Konto und Extras"]],["Troubleshooting",["Diagnóstico","Diagnóstico","Fehlerbehebung"]],["Copy HUD diagnostics",["Copiar diagnóstico do HUD","Copiar diagnóstico del HUD","HUD-Diagnose kopieren"]],["Copied",["Copiado","Copiado","Kopiert"]],["Choose where the Slate style is applied.",["Escolha onde aplicar o estilo Slate.","Elige dónde aplicar el estilo Slate.","Wähle, wo das Slate-Design gilt."]],["Slate styling for the home screen.",["Estilo Slate na tela inicial.","Estilo Slate en la pantalla de inicio.","Slate-Design auf dem Startbildschirm."]],["Slate styling for the game HUD and menus.",["Estilo Slate no HUD e menus do jogo.","Estilo Slate en el HUD y menús del juego.","Slate-Design für HUD und Spielmenüs."]],["All",["Todas","Todas","Alle"]],["AI",["IA","IA","KI"]],["Players",["Jogadores","Jugadores","Spieler"]],["Community",["Comunidade","Comunidad","Community"]],["My skins",["Minhas skins","Mis skins","Meine Skins"]],["Community skins",["Skins da comunidade","Skins de la comunidad","Community-Skins"]],["Original",["Original","Original","Original"]],["Bush Hat",["Chapéu de arbusto","Sombrero de arbusto","Buschhut"]],["Berserker Gear",["Equipamento berserker","Equipo berserker","Berserker-Ausrüstung"]],["Jungle Gear",["Equipamento da selva","Equipo de jungla","Dschungelausrüstung"]],["Crystal Gear",["Equipamento de cristal","Equipo de cristal","Kristallausrüstung"]],["Spike Gear",["Equipamento de espinhos","Equipo de pinchos","Stachelausrüstung"]],["Immunity Gear",["Equipamento de imunidade","Equipo de inmunidad","Immunitätsausrüstung"]],["Boost Hat",["Chapéu de velocidade","Sombrero de velocidad","Tempo-Hut"]],["Apple Hat",["Chapéu de maçã","Sombrero de manzana","Apfelhut"]],["Scuba Gear",["Equipamento de mergulho","Equipo de buceo","Tauchausrüstung"]],["Hood",["Capuz","Capucha","Kapuze"]],["Demolist",["Demolidor","Demoledor","Abrissausrüstung"]],["Winter Hat",["Chapéu de inverno","Sombrero de invierno","Winterhut"]],["Selected",["Selecionada","Seleccionada","Ausgewählt"]],["Add",["Adicionar","Añadir","Hinzufügen"]],["Remove",["Remover","Quitar","Entfernen"]],["Edit copy",["Editar cópia","Editar copia","Kopie bearbeiten"]],["Reload",["Recarregar","Recargar","Neu laden"]],["Publish",["Publicar","Publicar","Veröffentlichen"]],["Cancel",["Cancelar","Cancelar","Abbrechen"]],["Loading…",["Carregando…","Cargando…","Lädt…"]],["No community skins yet",["Ainda não há skins da comunidade","Aún no hay skins de la comunidad","Noch keine Community-Skins"]],["No skins in this category",["Sem skins nesta categoria","Sin skins en esta categoría","Keine Skins in dieser Kategorie"]],["Add skins from Community.",["Adicione skins da Comunidade.","Añade skins de la Comunidad.","Skins aus der Community hinzufügen."]],["People icon: local skins for other players, when NEXUS Peers is connected.",["Ícone de pessoas: skins locais para outros jogadores, com NEXUS Peers conectado.","Icono de personas: skins locales para otros jugadores con NEXUS Peers conectado.","Personensymbol: lokale Skins für andere Spieler bei verbundenem NEXUS Peers."]],["Main menu",["Menu principal","Menú principal","Hauptmenü"]],["Settings",["Configurações","Ajustes","Einstellungen"]],["Auto PowerMill",["PowerMill automático","PowerMill automático","Automatische PowerMill"]],["Press a key",["Pressione uma tecla","Pulsa una tecla","Taste drücken"]],["Enable gamepad",["Ativar controle","Activar mando","Controller aktivieren"]],["Show pressed buttons on screen",["Mostrar botões pressionados na tela","Mostrar botones pulsados en pantalla","Gedrückte Tasten anzeigen"]],["Cancel remapping",["Cancelar remapeamento","Cancelar reasignación","Neubelegung abbrechen"]],["Reset controller to defaults",["Restaurar controle padrão","Restaurar mando predeterminado","Controller zurücksetzen"]],["Advanced / controller diagnostics",["Avançado / diagnóstico do controle","Avanzado / diagnóstico del mando","Erweitert / Controller-Diagnose"]],["Enable non-standard controller mapping",["Ativar mapeamento não padrão","Activar asignación no estándar","Nicht standardmäßige Belegung aktivieren"]],["Invert movement Y",["Inverter movimento Y","Invertir movimiento Y","Bewegung Y umkehren"]],["Invert aim Y",["Inverter mira Y","Invertir mira Y","Zielen Y umkehren"]],["Sync local avatar with right stick",["Sincronizar avatar com analógico direito","Sincronizar avatar con stick derecho","Avatar mit rechtem Stick synchronisieren"]],["Stick dead zone",["Zona morta do analógico","Zona muerta del stick","Stick-Totzone"]],["Move X axis",["Eixo X de movimento","Eje X de movimiento","Bewegung X-Achse"]],["Move Y axis",["Eixo Y de movimento","Eje Y de movimiento","Bewegung Y-Achse"]],["Aim X axis",["Eixo X da mira","Eje X de mira","Zielen X-Achse"]],["Aim Y axis",["Eixo Y da mira","Eje Y de mira","Zielen Y-Achse"]],["Build slot (3–12)",["Slot de construção (3–12)","Ranura de construcción (3–12)","Bauplatz (3–12)"]],["Visual aim correction (only appearance)",["Correção visual da mira (apenas aparência)","Corrección visual de mira (solo apariencia)","Visuelle Zielkorrektur (nur Aussehen)"]],["Pressed: none",["Pressionados: nenhum","Pulsados: ninguno","Gedrückt: keine"]],["Gamepad paused.",["Controle pausado.","Mando en pausa.","Controller pausiert."]],["Gamepad disabled.",["Controle desativado.","Mando desactivado.","Controller deaktiviert."]],["No controller detected. Press a button after connecting.",["Nenhum controle detectado. Pressione um botão após conectar.","No se detectó mando. Pulsa un botón tras conectarlo.","Kein Controller erkannt. Nach dem Verbinden Taste drücken."]],["YouTube playlist",["Playlist do YouTube","Lista de YouTube","YouTube-Wiedergabeliste"]],["Playlist URL or ID",["URL ou ID da playlist","URL o ID de la lista","Playlist-URL oder ID"]],["Play playlist",["Reproduzir playlist","Reproducir lista","Playlist abspielen"]],["Stop",["Parar","Detener","Stopp"]],["Open on YouTube",["Abrir no YouTube","Abrir en YouTube","Auf YouTube öffnen"]],["Playlist saved.",["Playlist salva.","Lista guardada.","Playlist gespeichert."]],["Visual rank",["Rank visual","Rango visual","Visueller Rang"]],["Fake rank",["Rank falso","Rango falso","Fake-Rang"]],["Off",["Desligado","Desactivado","Aus"]],["Rank calibration",["Calibração de rank","Calibración de rango","Rangkalibrierung"]],["Fallback side",["Lado alternativo","Lado alternativo","Ausweichseite"]],["Auto (right)",["Auto (direita)","Auto (derecha)","Auto (rechts)"]],["Right",["Direita","Derecha","Rechts"]],["Left",["Esquerda","Izquierda","Links"]],["Restore defaults",["Restaurar padrões","Restaurar valores","Standards wiederherstellen"]],["Copy measurements",["Copiar medidas","Copiar medidas","Messwerte kopieren"]],["HUD & UI",["HUD e interface","HUD e interfaz","HUD & Oberfläche"]],["Ping / FPS",["Ping / FPS","Ping / FPS","Ping / FPS"]],["Performance HUD",["HUD de desempenho","HUD de rendimiento","Leistungs-HUD"]],["Player Shadows",["Sombras dos jogadores","Sombras de jugadores","Spielerschatten"]],["Edge Blur",["Desfoque das bordas","Desenfoque de bordes","Randunschärfe"]],["Overlays",["Sobreposições","Superposiciones","Einblendungen"]],["Arrows",["Setas","Flechas","Pfeile"]],["Arrow size",["Tamanho das setas","Tamaño de flechas","Pfeilgröße"]],["Enemy color",["Cor do inimigo","Color enemigo","Gegnerfarbe"]],["Ally color",["Cor do aliado","Color aliado","Verbündetenfarbe"]],["Item Counter",["Contador de itens","Contador de objetos","Gegenstandszähler"]],["Counter color",["Cor do contador","Color del contador","Zählerfarbe"]],["Full counter color",["Cor do contador cheio","Color del contador lleno","Farbe bei vollem Zähler"]],["Spike Markers",["Marcadores de espinhos","Marcadores de pinchos","Stachelmarkierungen"]],["Marker size",["Tamanho do marcador","Tamaño del marcador","Markergröße"]],["My structures",["Minhas construções","Mis estructuras","Meine Bauten"]],["Ally structures",["Construções aliadas","Estructuras aliadas","Verbündete Bauten"]],["Enemy structures",["Construções inimigas","Estructuras enemigas","Feindliche Bauten"]],["Spinning Spikes",["Espinhos giratórios","Pinchos giratorios","Drehende Stacheln"]],["Spin speed",["Velocidade de rotação","Velocidad de giro","Drehgeschwindigkeit"]],["Bubbles",["Bolhas","Burbujas","Blasen"]],["Bubble size",["Tamanho das bolhas","Tamaño de burbujas","Blasengröße"]],["Bubble speed",["Velocidade das bolhas","Velocidad de burbujas","Blasengeschwindigkeit"]],["Palette",["Paleta","Paleta","Palette"]],["Custom color",["Cor personalizada","Color personalizado","Eigene Farbe"]],["Ambience",["Ambiente","Ambiente","Atmosphäre"]],["Night Mode",["Modo noturno","Modo nocturno","Nachtmodus"]],["Darkness",["Escuridão","Oscuridad","Dunkelheit"]],["Snow",["Neve","Nieve","Schnee"]],["Snow color",["Cor da neve","Color de nieve","Schneefarbe"]],["Drizzle",["Garoa","Llovizna","Nieselregen"]],["Rain",["Chuva","Lluvia","Regen"]],["Downpour",["Chuva forte","Aguacero","Starkregen"]],["Storm",["Tempestade","Tormenta","Sturm"]],["Foggy Rain",["Chuva com neblina","Lluvia con niebla","Nebelregen"]],["Rain Sound / Thunder",["Som de chuva / trovão","Sonido de lluvia / trueno","Regen / Donner"]],["Volume",["Volume","Volumen","Lautstärke"]]]);
+    const nxLangOriginalText=new WeakMap(),nxLangOriginalAttrs=new WeakMap();
+    let nxLangObserver=null,nxLangRoots=[];
+    function nxHudLanguage(value=cfg.hudLanguage){return Object.prototype.hasOwnProperty.call(NX_HUD_LANGUAGES,value)?value:'en';}
+    function nxLangText(raw,lang=nxHudLanguage()){
+        if(typeof raw!=='string'||lang==='en')return raw;
+        const idx=['pt','es','de'].indexOf(lang);if(idx<0)return raw;
+        const m=raw.match(/^(\s*)(.*?)(\s*)$/s);if(!m)return raw;
+        const [,lead,body,tail]=m;
+        const direct=NX_HUD_TRANSLATIONS.get(body)?.[idx];
+        if(direct)return lead+direct+tail;
+        const heading=body.match(/^([▾▸] )(.+?)( \(\d+\))?$/);
+        if(heading){const tr=NX_HUD_TRANSLATIONS.get(heading[2])?.[idx];if(tr)return lead+heading[1]+tr+(heading[3]||'')+tail;}
+        const selected=body.match(/^Selected: (.+)$/);
+        if(selected)return lead+NX_HUD_TRANSLATIONS.get('Selected')[idx]+': '+selected[1]+tail;
+        return raw;
+    }
+    function nxLangAllowed(el){
+        if(!el||!nxLangRoots.some(root=>root===el||root.contains(el)))return false;
+        // Never translate community-authored names, user text, diagnostics or Secret.
+        return !el.closest('[data-aio-group="Secret"],script,style,textarea,input,[contenteditable="true"],#nx-gamepad-raw,#nx-gamepad-visual,.aio-community-tile > span,.aio-skin-card > span');
+    }
+    function nxLangTranslateNode(node){
+        if(node.nodeType!==3||!nxLangAllowed(node.parentElement))return;
+        const old=nxLangOriginalText.get(node),raw=old&&node.data===old.shown?old.raw:node.data;
+        const shown=nxLangText(raw);
+        if(raw!==shown||old)nxLangOriginalText.set(node,{raw,shown});
+        if(node.data!==shown)node.data=shown;
+    }
+    function nxLangTranslateAttrs(el){
+        if(!nxLangAllowed(el))return;
+        let record=nxLangOriginalAttrs.get(el);
+        for(const key of ['title','aria-label','placeholder']){
+            const value=el.getAttribute(key);if(value===null)continue;
+            const old=record?.[key],raw=old&&value===old.shown?old.raw:value,shown=nxLangText(raw);
+            if(raw!==shown||old){record??={};record[key]={raw,shown};nxLangOriginalAttrs.set(el,record);}
+            if(value!==shown)el.setAttribute(key,shown);
+        }
+    }
+    function nxLangWalk(node){
+        if(node.nodeType===3){nxLangTranslateNode(node);return;}
+        if(node.nodeType!==1||!nxLangAllowed(node))return;
+        nxLangTranslateAttrs(node);
+        for(const child of node.childNodes)nxLangWalk(child);
+    }
+    function nxLangRefresh(){
+        const lang=nxHudLanguage();
+        for(const root of nxLangRoots){root.lang=lang;nxLangWalk(root);}
+        const picker=get('nx-hud-language');if(picker&&picker.value!==lang)picker.value=lang;
+    }
+    function nxLanguageAttach(...roots){
+        const next=roots.filter(Boolean);
+        if(next.length!==nxLangRoots.length||next.some((root,i)=>root!==nxLangRoots[i])){
+            nxLangObserver?.disconnect();nxLangRoots=next;
+            nxLangObserver=new MutationObserver(records=>{
+                for(const r of records){
+                    if(r.type==='characterData')nxLangTranslateNode(r.target);
+                    else if(r.type==='attributes')nxLangTranslateAttrs(r.target);
+                    else for(const node of r.addedNodes)nxLangWalk(node);
+                }
+            });
+            for(const root of nxLangRoots)nxLangObserver.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','aria-label','placeholder']});
+        }
+        nxLangRefresh();
+    }
+    function nxLanguagePanel(){
+        const section=document.createElement('section');section.dataset.aioGroup='NEXUS Language';
+        const title=document.createElement('h3');title.className='aio-skin-heading';title.textContent='Language';
+        const card=document.createElement('div');card.className='aio-appearance-card';
+        const row=document.createElement('label');row.className='aio-row';row.textContent='HUD language';
+        const select=document.createElement('select');select.id='nx-hud-language';select.className='aio-bind';select.style.cssText='min-height:44px;max-width:65%;background:#293e4d;color:#e3e9ec';
+        for(const [code,name] of Object.entries(NX_HUD_LANGUAGES)){
+            const option=document.createElement('option');option.value=code;option.lang=code;option.textContent=name;select.append(option);
+        }
+        select.value=nxHudLanguage();
+        select.addEventListener('change',()=>{cfg.hudLanguage=nxHudLanguage(select.value);save();nxLangRefresh();});
+        const help=document.createElement('p');help.textContent='Choose the language of the NEXUS menu. Changes apply immediately.';
+        const note=document.createElement('p');note.className='aio-hat-selected';note.textContent='Untranslated text stays in English. Native game and Secret settings are unchanged.';
+        row.append(select);card.append(row,help,note);section.append(title,card);return section;
+    }
+
     function setupSlate(panel, content) {
         panel.classList.add('aio-slate-panel');
         content.classList.add('aio-slate-content');
@@ -7754,11 +7838,11 @@
             top.after(nav);
         }
         const groups=[...content.children].filter(el=>el!==top && el!==nav && el.id!=='aio-options');
-        const tabs=new Map([['automation','Automation'],['appearance','Game HUD'],['hats','Hat skins'],['binds','Keybinds'],['gamepad','Gamepad'],['sounds','Sounds'],['rank','Rank'],['skid','Skid']]);
+        const tabs=new Map([['language','Language'],['automation','Automation'],['appearance','Game HUD'],['hats','Hat skins'],['binds','Keybinds'],['gamepad','Gamepad'],['sounds','Sounds'],['rank','Rank'],['skid','Skid']]);
         for (const group of groups) {
             const name=group.dataset.aioGroup;
             group.dataset.slateTab=name?'native:'+name:'native:other';
-            tabs.set(group.dataset.slateTab,name?(labels[name]||name):'Game');
+            tabs.set(group.dataset.slateTab,name==='Language'?'Game language':name?(labels[name]||name):'Game');
         }
         const root=get('aio-options');
         if (root) {
@@ -7789,14 +7873,15 @@
         }
         for (const group of groups) group.classList.toggle('aio-slate-hidden',group.dataset.slateTab!==cfg.slateTab);
         if (root) {
-            root.classList.toggle('aio-slate-hidden',!['automation','appearance','hats','binds','gamepad','sounds','rank','skid','secret'].includes(cfg.slateTab));
-            const groupName={automation:'Automation',appearance:'Game HUD',hats:'Hat skins',binds:'Custom keybinds',gamepad:'Gamepad',sounds:'Sounds',rank:'Rank',skid:'Skid',secret:'Secret'}[cfg.slateTab];
+            root.classList.toggle('aio-slate-hidden',!['language','automation','appearance','hats','binds','gamepad','sounds','rank','skid','secret'].includes(cfg.slateTab));
+            const groupName={language:'NEXUS Language',automation:'Automation',appearance:'Game HUD',hats:'Hat skins',binds:'Custom keybinds',gamepad:'Gamepad',sounds:'Sounds',rank:'Rank',skid:'Skid',secret:'Secret'}[cfg.slateTab];
             for (const group of root.children) group.classList.toggle('aio-slate-hidden',group.dataset.aioGroup!==groupName);
         }
         for (const b of nav.children) {
             const active=b.dataset.slateTarget===cfg.slateTab;
             b.classList.toggle('aio-active',active); b.setAttribute('aria-pressed',String(active));
         }
+        nxLanguageAttach(root,nav,top);
     }
     function setup() {
         const panel=get('pop-settings'); if (!panel) return;
@@ -7889,6 +7974,7 @@
         setupCategories(content);
         if (!get('aio-options')) {
             const root=document.createElement('div'); root.id='aio-options';
+            root.append(nxLanguagePanel());
             const automation=document.createElement('section');
             automation.innerHTML='<label class="aio-row">Server switching lock <input id="aio-server-lock" type="checkbox"></label><label class="aio-row">Live server list <input id="aio-live-servers-toggle" type="checkbox"></label><div class="aio-appearance-card"><div class="aio-appearance-title">Startup server</div><label class="aio-row">Auto-select busiest server <input id="aio-prefer-frankfurt" type="checkbox"></label><label class="aio-row" style="flex-wrap:wrap">Game mode <select class="aio-bind" id="aio-preferred-mode" style="min-height:44px;max-width:100%;background:#293e4d;color:#e3e9ec"><option value="sandbox">Sandbox</option><option value="classic">Classic</option><option value="event">Event</option></select></label><label class="aio-row" style="flex-wrap:wrap">Region <select class="aio-bind" id="aio-preferred-region" style="min-height:44px;max-width:100%;background:#293e4d;color:#e3e9ec"><option value="EU">Europe (EU)</option><option value="USA">USA</option><option value="AS">Asia</option><option value="any">Any region</option></select></label><p style="font:12px/1.4 system-ui;color:#aab8bf;margin:5px 0 9px">Applies on next page load. Manual choices and PLAY take priority.</p></div>';
             root.append(automation); collapseGroup(automation,'Automation');
