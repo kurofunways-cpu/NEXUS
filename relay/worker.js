@@ -110,18 +110,55 @@ async function skinCatalogRequest(req,env,storage){
 }
 
 
-    // Global HUD defaults: closed visual-only schema, identical client/relay.
+    // Global settings schema: public preferences only, identical client/relay.
     const nxHudBoolKeys=['homeTheme','gameTheme','cleanMenu','topNavigation','showLogo','showExtras','hatShopTransparent','showPlayerArrow','gamepadButtonHud'];
     const nxHudSkidBool=['hud','perfHud','shadows','blur','arrows','itemCounter','markers','spinSpikes','bubbles','nightMode','snow','rainDrizzle','rainRain','rainDownpour','rainStorm','rainFoggy','rainSound'];
     const nxHudSkidColors=['arrowEnemy','arrowAlly','counterNormal','counterFull','markerMine','markerAlly','markerEnemy','bubbleColor','snowColor'];
     const nxHudSkidNumbers={arrowSize:[4,40],markerSize:[2,40],spinSpeed:[0,30],bubbleSize:[.4,2.5],bubbleSpeed:[0,3],nightDarkness:[0,90],rainVolume:[0,100]};
 
     const nxGlobalBool=['rememberUpgrades','serverLock','liveServers','preferFrankfurt','autoBuyHats','autoPowerMill','pauseForPlayers','nexusPeerSuggested','nexusBackgroundSuggested'];
-    const nxGlobalEnums={preferredServerMode:['sandbox','classic','event'],preferredServerRegion:['EU','USA','AS','any'],hatSkinSource:['all','ai','players'],creatorHealMode:['adaptive','frequency']};
+    const nxGlobalEnums={preferredServerMode:['sandbox','classic','event'],preferredServerRegion:['EU','USA','AS','any'],hatSkinSource:['all','ai','players'],creatorHealMode:['adaptive','frequency'],rankFallbackSide:['auto','left','right'],slateTab:['automation','appearance','hats','binds','gamepad','sounds','rank','skid','native:Graphics','native:Texture Packs','native:Keybinds','native:Audio','native:Sound','native:Controls','native:General','native:Gameplay','native:Interface','native:Language','native:other']};
     const nxGlobalKeys=['menuKey','settingsKey','millKey'];
     const nxGlobalPadBool=['enabled','buttonHud','custom','localAimSync','moveY','aimY'];
     const nxGlobalPadActions=['primary','secondary','heal','build','spike','trap','hold1','hold2','mill','attack','settings','menu','shop','auto','up','down','left','right'];
     const nxGlobalSkinId=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9-]{0,47}$/.test(v)&&!/^u-[a-f0-9]{32}$/.test(v);
+    const nxGlobalNativeId=k=>typeof k==='string'&&/^[a-zA-Z][a-zA-Z0-9_-]{0,79}$/.test(k)&&!/(?:password|passwd|secret|token|auth|account|credential|email|login|user.?name|nickname|session|cookie|consent|privacy|payment|personal|private|api.?key|__proto__|constructor|prototype)/i.test(k);
+    function nxGlobalNativeValue(v){
+        if(typeof v==='boolean')return v;
+        if(typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1000000)return String(v);
+        if(typeof v==='string'&&v.length<=32&&(/^-?\d{1,7}(?:\.\d{1,8})?$/.test(v)&&Math.abs(Number(v))<=1000000||/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(v)||/^(?:en|fr|de|es|pt|pt-BR|ru|tr|pl|nl|it|ar|ja|ko|zh|zh-CN|zh-TW|auto|low|medium|high|off|on|default|english|french|german|spanish|portuguese|russian|turkish)$/i.test(v)))return v;
+        return undefined;
+    }
+    function nxGlobalNativeClean(raw){
+        const out={};
+        if(!raw||typeof raw!=='object'||Array.isArray(raw))return out;
+        for(const k of Object.keys(raw).sort().slice(0,256)){
+            if(!nxGlobalNativeId(k))continue;
+            const v=nxGlobalNativeValue(raw[k]);if(v!==undefined)out[k]=v;
+        }
+        return out;
+    }
+    function nxGlobalNativeKeys(raw){
+        const out={};
+        if(!raw||typeof raw!=='object')return out;
+        for(const k of Object.keys(raw)){
+            if(!/^(?:0|[1-9]\d?)$/.test(k)||Number(k)>95)continue;
+            const v=raw[k];
+            if(typeof v==='string'&&/^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|(?:Shift|Control|Alt|Meta)(?:Left|Right)|Escape|Space|Tab|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|BracketLeft|BracketRight|Backquote|Minus|Equal|Semicolon|Quote|Comma|Period|Slash|Backslash|CapsLock|Numpad[A-Za-z0-9]{1,12})$/.test(v))out[k]=v;
+        }
+        return out;
+    }
+    function nxGlobalRankCal(c){
+        if(!c||c.v!==2||c.side!=='right'||!Number.isInteger(c.samples)||c.samples>9||![c.w,c.h,c.gap,c.dy].every(Number.isFinite)||c.w<.25||c.w>4||c.h<.25||c.h>4||c.gap<0||c.gap>1.5||Math.abs(c.dy)>.65)return null;
+        if(c.source==='preset'){
+            if(c.samples!==0||c.w!==1.45||c.h!==1.60||c.gap!==.24||c.dy!==0)return null;
+        }else if(c.samples<5)return null;
+        return {v:2,side:'right',w:c.w,h:c.h,gap:c.gap,dy:c.dy,samples:c.samples,...(c.source==='preset'?{source:'preset'}:{})};
+    }
+    function nxGlobalPoint(raw,max){
+        if(!raw||![raw.x,raw.y].every(v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=max))return null;
+        return {x:raw.x,y:raw.y};
+    }
     function nxGlobalClean(raw){
         if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
         const out={};
@@ -129,13 +166,19 @@ async function skinCatalogRequest(req,env,storage){
         for(const [k,values] of Object.entries(nxGlobalEnums))if(values.includes(raw[k]))out[k]=raw[k];
         for(const k of nxGlobalKeys)if(typeof raw[k]==='string'&&/^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|(?:Shift|Control|Alt|Meta)(?:Left|Right)|Escape|Space|Tab|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|BracketLeft|BracketRight|Backquote|Minus|Equal|Semicolon|Quote|Comma|Period|Slash|Backslash|CapsLock|Numpad[A-Za-z0-9]{1,12})$/.test(raw[k]))out[k]=raw[k];
         if(Number.isInteger(raw.creatorFoodHoldMs)&&raw.creatorFoodHoldMs>=1&&raw.creatorFoodHoldMs<=200)out.creatorFoodHoldMs=raw.creatorFoodHoldMs;
+        if(Number.isInteger(raw.visualRank)&&raw.visualRank>=-1&&raw.visualRank<=18)out.visualRank=raw.visualRank;
+        if(typeof raw.musicPlaylist==='string'&&/^[A-Za-z0-9_-]{10,100}$/.test(raw.musicPlaylist))out.musicPlaylist=raw.musicPlaylist;
+        if(raw.native!==undefined)out.native=nxGlobalNativeClean(raw.native);
+        if(raw.nativeKeybinds!==undefined)out.nativeKeybinds=nxGlobalNativeKeys(raw.nativeKeybinds);
+        const rank=nxGlobalRankCal(raw.rankCalibration);if(rank)out.rankCalibration=rank;
+        for(const [k,max] of [['nxMobileDockPosition',1],['peerHatPosition',16384]]){const p=nxGlobalPoint(raw[k],max);if(p)out[k]=p;}
         if(nxGlobalSkinId(raw.winterHatSkin))out.winterHatSkin=raw.winterHatSkin;
         if(raw.hatSkins&&typeof raw.hatSkins==='object'&&!Array.isArray(raw.hatSkins)){
             out.hatSkins={};for(let id=1;id<=11;id++)if(nxGlobalSkinId(raw.hatSkins[id]))out.hatSkins[id]=raw.hatSkins[id];
         }
         if(Array.isArray(raw.hatSkinFavorites))out.hatSkinFavorites=[...new Set(raw.hatSkinFavorites.filter(x=>typeof x==='string'&&/^(?:[1-9]|10|11|14):[a-z0-9][a-z0-9-]{0,47}$/.test(x)&&!/:u-[a-f0-9]{32}$/.test(x)))].slice(0,512);
         if(raw.collapsed&&typeof raw.collapsed==='object'&&!Array.isArray(raw.collapsed)){
-            out.collapsed={};for(const k of ['Automation','Game HUD','Hat skins','Custom keybinds','Gamepad','Skid','Graphics','Texture Packs','Keybinds','Audio','Sound','Controls','General','Gameplay','Interface','Language'])if(typeof raw.collapsed[k]==='boolean')out.collapsed[k]=raw.collapsed[k];
+            out.collapsed={};for(const k of ['Automation','Game HUD','Hat skins','Custom keybinds','Gamepad','Sounds','Rank','Skid','Graphics','Texture Packs','Keybinds','Audio','Sound','Controls','General','Gameplay','Interface','Language'])if(typeof raw.collapsed[k]==='boolean')out.collapsed[k]=raw.collapsed[k];
         }
         if(raw.nxGamepad&&typeof raw.nxGamepad==='object'&&!Array.isArray(raw.nxGamepad)){
             const p=raw.nxGamepad,pad={mappingRevision:2};
@@ -272,7 +315,7 @@ export class Room extends DurableObject {
     }
     if(new URL(req.url).pathname==='/hud-defaults'){
       const origin=req.headers.get('Origin');if(!allowedOrigin(origin)||req.method!=='GET')return new Response('Forbidden',{status:403});
-      return skinReply(origin,200,{schema:2,defaults:nxHudClean(await this.ctx.storage.get('hud:defaults:v1'))});
+      return skinReply(origin,200,{schema:2,settingsRevision:3,defaults:nxHudClean(await this.ctx.storage.get('hud:defaults:v1'))});
     }
     if(skinRoute(new URL(req.url).pathname))return skinCatalogRequest(req,this.env,this.ctx.storage);
     if(secretRoutes.has(new URL(req.url).pathname))return secretAuth(req,this.env,this.ctx.storage);

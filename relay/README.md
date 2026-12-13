@@ -48,3 +48,7 @@ Redeploy the existing Worker with `npx wrangler deploy`. Secret → Send update 
 
 ### Visual ranks (v3.9.126)
 Redeploy the existing Worker with `npx wrangler deploy`. It advertises `rankBadges:1` and relays a bounded rank ID (0–18 or -1 off) in existing consenting peer position messages. Updated clients render cosmetic badges above visible characters using native body anchors; the local player has a center fallback. Both clients must enable NEXUS Peers and use the updated relay for remote badges. Real account ranks are unchanged; IDs are unauthenticated cosmetic preferences. No new secrets or bindings are required.
+
+### Expanded global preferences (v3.9.142)
+
+Deploy the Worker before publishing global settings. GET retains schema 2 for older clients and advertises settingsRevision 3. The global preference schema now includes cosmetic rank selection, validated geometry, playlist ID, supported native settings controls, native keyboard codes, interface positions and public collapsed sections. Native fields are restricted to booleans, bounded numeric values, colors and supported enumerations; no free text, credentials, consent, account data, private module data or entire storage dumps are shared. Existing local choices remain authoritative unless the user explicitly applies global defaults. Native keybinds are stored for the game's next initialization and may require a reload. Pack Builder storage/export format is not verified and is not included in this release. No new binding or secret is required.

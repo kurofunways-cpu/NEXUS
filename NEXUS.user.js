@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.141
+// @version      3.9.142
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,12 +12,15 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.140';
+    const NX_VERSION='3.9.142';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
+    // Capture pre-game storage, before the native app creates its defaults.
+    const nxGlobalOriginalNative={...read('SploopSavedSettings'),...(stored.native||{})};
+    const nxGlobalOriginalKeys=read('keybinds');
     const cfg = {
         rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, musicPlaylist:'PLBVbqGm8XQIg', visualRank:-1, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...JSON.parse(JSON.stringify(stored)), collapsed: {...(stored.collapsed||{})},
@@ -3355,6 +3358,7 @@
         const img=document.createElement('img');img.style.cssText='max-width:88px;height:44px;object-fit:contain';img.alt='';const text=document.createElement('strong');preview.append(img,text);
         const note=document.createElement('p');note.style.cssText='font:11px/1.45 system-ui;color:#aab8bf;margin:5px 3px 9px';note.textContent='Displays a cosmetic badge in the native rank slot when recognized; otherwise uses built-in geometry from the first launch, optionally refined from real ranks even with Fake rank Off. Other updated NEXUS users in your room can see it when both have NEXUS Peers enabled. The real account rank never changes.';
         function update(){const id=nxRankId(cfg.visualRank);select.value=String(id);img.hidden=id<0;if(id>=0){img.src=nxRankUrl(id);img.alt=nxRankNames[id];text.textContent=nxRankNames[id];}else{img.removeAttribute('src');text.textContent='Disabled';}}
+        select.nxRefreshGlobal=update;
         select.addEventListener('change',()=>{cfg.visualRank=nxRankId(Number(select.value));save();update();nxRankSchedule();peerTick();});
         const cal=document.createElement('div');cal.className='aio-appearance-card';
         const ct=document.createElement('div');ct.className='aio-appearance-title';ct.textContent='Rank calibration';
@@ -3362,7 +3366,7 @@
         const sideRow=document.createElement('label');sideRow.className='aio-row';sideRow.textContent='Fallback side';
         const side=document.createElement('select');side.className='aio-bind';
         for(const [v,t] of [['auto','Auto (right)'],['right','Right'],['left','Left']]){const o=document.createElement('option');o.value=v;o.textContent=t;side.append(o);}
-        side.value=['left','right'].includes(cfg.rankFallbackSide)?cfg.rankFallbackSide:'auto';
+        side.dataset.nxRankSide='1';side.value=['left','right'].includes(cfg.rankFallbackSide)?cfg.rankFallbackSide:'auto';
         side.addEventListener('change',()=>{cfg.rankFallbackSide=side.value;save();nxRankSchedule();});sideRow.append(side);
         const row=document.createElement('div');row.className='aio-row';row.style.flexWrap='wrap';
         const reset=document.createElement('button');reset.type='button';reset.className='aio-bind';reset.textContent='Restore defaults';reset.addEventListener('click',()=>{nxRankCalReset();nxRankSchedule();nxRankCalStatus();});
@@ -5258,20 +5262,61 @@
 
     // Settings persistence: existing native inputs, plus all AIO preferences.
     let restoring = false;
-    const restored = new WeakSet();
+    const restored = new WeakSet(),nxGlobalNativeTouched=new Set();
+    let nxGlobalKeysTouched=false;
+    // Pending public settings are applied only after the actual native
+    // controls exist and have passed the same control/type checks.
+    function nxGlobalNativeControl(el){
+        if(!nativeInput(el)||!nxGlobalNativeId(el.id)||el.disabled)return false;
+        const group=el.closest('[data-aio-group]');
+        return (!group||['Graphics','Texture Packs','Keybinds','Audio','Sound','Controls','General','Gameplay','Interface','Language'].includes(group.dataset.aioGroup))&&
+            (['checkbox','radio','range','number','color'].includes(el.type)||el.tagName==='SELECT');
+    }
+    function nxGlobalNativeSnapshot(publish=false){
+        const values=publish?{}:{...nxGlobalNativeClean(cfg.native),...nxGlobalNativeClean(cfg.nativeGlobalPending)};
+        for(const el of document.querySelectorAll('#pop-settings input[id],#pop-settings select[id]')){
+            if(!nxGlobalNativeControl(el))continue;
+            const value=el.type==='checkbox'||el.type==='radio'?el.checked:el.value;
+            const clean=nxGlobalNativeValue(value);
+            if(clean!==undefined)values[el.id]=clean;
+        }
+        return nxGlobalNativeClean(values);
+    }
+    function nxGlobalNativeApply(values,force=false){
+        const clean=nxGlobalNativeClean(values);
+        cfg.nativeGlobalPending={...nxGlobalNativeClean(cfg.nativeGlobalPending),...clean};
+        restoreNative();
+    }
+    function nxGlobalNativeReady(){
+        const pending=nxGlobalNativeClean(cfg.nativeGlobalPending);let changed=false;
+        for(const [id,value] of Object.entries(pending)){
+            const el=get(id);if(!el)continue;
+            delete pending[id];changed=true;
+            if(!nxGlobalNativeControl(el)||(el.type==='checkbox'||el.type==='radio')!==(typeof value==='boolean'))continue;
+            if(el.tagName==='SELECT'&&![...el.options].some(o=>o.value===String(value)))continue;
+            cfg.native[id]=value;restored.delete(el);
+        }
+        cfg.nativeGlobalPending=pending;
+        return changed;
+    }
     function nativeInput(el) { return el?.id && el.matches('input:not([type=password]),select') && el.closest('#pop-settings') && !el.closest('#aio-options'); }
     function storeNative(e) {
         if (restoring || !nativeInput(e.target)) return;
         const el = e.target;
+        nxGlobalNativeTouched.add(el.id);
+        if(cfg.nativeGlobalPending)delete cfg.nativeGlobalPending[el.id];
         if (el.type === 'radio') {
-            get('pop-settings').querySelectorAll('input[type=radio]').forEach(r=>{ if (r.id && r.name===el.name) cfg.native[r.id]=r.checked; });
+            get('pop-settings').querySelectorAll('input[type=radio]').forEach(r=>{ if (r.id && r.name===el.name){cfg.native[r.id]=r.checked;nxGlobalNativeTouched.add(r.id);if(cfg.nativeGlobalPending)delete cfg.nativeGlobalPending[r.id];} });
         } else cfg.native[el.id] = el.type==='checkbox' ? el.checked : el.value;
         save();
     }
     document.addEventListener('input',storeNative);
     document.addEventListener('change',storeNative);
+    document.addEventListener('pointerdown',e=>{if(e.isTrusted&&e.target?.closest?.('#pop-settings [data-aio-group="Keybinds"]'))nxGlobalKeysTouched=true;},true);
+    document.addEventListener('keydown',e=>{if(e.isTrusted&&e.target?.closest?.('#pop-settings [data-aio-group="Keybinds"]'))nxGlobalKeysTouched=true;},true);
     function restoreNative() {
         restoring = true;
+        const globalChanged=nxGlobalNativeReady();
         try {
             for (const [id,val] of Object.entries(cfg.native)) {
                 const el = get(id); if (!nativeInput(el) || restored.has(el)) continue;
@@ -5280,7 +5325,7 @@
                 else if (el.type==='radio') { if (val && !el.checked) el.click(); }
                 else if (el.value!==String(val)) { el.value=val; el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); }
             }
-        } finally { restoring=false; }
+        } finally { restoring=false;if(globalChanged)save(); }
     }
     // Collapsible categories: retain original nodes and event listeners.
     function collapseGroup(group,title,header) {
@@ -6969,18 +7014,55 @@
 
 
 
-    // Global HUD defaults: closed visual-only schema, identical client/relay.
+    // Global settings schema: public preferences only, identical client/relay.
     const nxHudBoolKeys=['homeTheme','gameTheme','cleanMenu','topNavigation','showLogo','showExtras','hatShopTransparent','showPlayerArrow','gamepadButtonHud'];
     const nxHudSkidBool=['hud','perfHud','shadows','blur','arrows','itemCounter','markers','spinSpikes','bubbles','nightMode','snow','rainDrizzle','rainRain','rainDownpour','rainStorm','rainFoggy','rainSound'];
     const nxHudSkidColors=['arrowEnemy','arrowAlly','counterNormal','counterFull','markerMine','markerAlly','markerEnemy','bubbleColor','snowColor'];
     const nxHudSkidNumbers={arrowSize:[4,40],markerSize:[2,40],spinSpeed:[0,30],bubbleSize:[.4,2.5],bubbleSpeed:[0,3],nightDarkness:[0,90],rainVolume:[0,100]};
 
     const nxGlobalBool=['rememberUpgrades','serverLock','liveServers','preferFrankfurt','autoBuyHats','autoPowerMill','pauseForPlayers','nexusPeerSuggested','nexusBackgroundSuggested'];
-    const nxGlobalEnums={preferredServerMode:['sandbox','classic','event'],preferredServerRegion:['EU','USA','AS','any'],hatSkinSource:['all','ai','players'],creatorHealMode:['adaptive','frequency']};
+    const nxGlobalEnums={preferredServerMode:['sandbox','classic','event'],preferredServerRegion:['EU','USA','AS','any'],hatSkinSource:['all','ai','players'],creatorHealMode:['adaptive','frequency'],rankFallbackSide:['auto','left','right'],slateTab:['automation','appearance','hats','binds','gamepad','sounds','rank','skid','native:Graphics','native:Texture Packs','native:Keybinds','native:Audio','native:Sound','native:Controls','native:General','native:Gameplay','native:Interface','native:Language','native:other']};
     const nxGlobalKeys=['menuKey','settingsKey','millKey'];
     const nxGlobalPadBool=['enabled','buttonHud','custom','localAimSync','moveY','aimY'];
     const nxGlobalPadActions=['primary','secondary','heal','build','spike','trap','hold1','hold2','mill','attack','settings','menu','shop','auto','up','down','left','right'];
     const nxGlobalSkinId=v=>typeof v==='string'&&/^[a-z0-9][a-z0-9-]{0,47}$/.test(v)&&!/^u-[a-f0-9]{32}$/.test(v);
+    const nxGlobalNativeId=k=>typeof k==='string'&&/^[a-zA-Z][a-zA-Z0-9_-]{0,79}$/.test(k)&&!/(?:password|passwd|secret|token|auth|account|credential|email|login|user.?name|nickname|session|cookie|consent|privacy|payment|personal|private|api.?key|__proto__|constructor|prototype)/i.test(k);
+    function nxGlobalNativeValue(v){
+        if(typeof v==='boolean')return v;
+        if(typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1000000)return String(v);
+        if(typeof v==='string'&&v.length<=32&&(/^-?\d{1,7}(?:\.\d{1,8})?$/.test(v)&&Math.abs(Number(v))<=1000000||/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(v)||/^(?:en|fr|de|es|pt|pt-BR|ru|tr|pl|nl|it|ar|ja|ko|zh|zh-CN|zh-TW|auto|low|medium|high|off|on|default|english|french|german|spanish|portuguese|russian|turkish)$/i.test(v)))return v;
+        return undefined;
+    }
+    function nxGlobalNativeClean(raw){
+        const out={};
+        if(!raw||typeof raw!=='object'||Array.isArray(raw))return out;
+        for(const k of Object.keys(raw).sort().slice(0,256)){
+            if(!nxGlobalNativeId(k))continue;
+            const v=nxGlobalNativeValue(raw[k]);if(v!==undefined)out[k]=v;
+        }
+        return out;
+    }
+    function nxGlobalNativeKeys(raw){
+        const out={};
+        if(!raw||typeof raw!=='object')return out;
+        for(const k of Object.keys(raw)){
+            if(!/^(?:0|[1-9]\d?)$/.test(k)||Number(k)>95)continue;
+            const v=raw[k];
+            if(typeof v==='string'&&/^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|(?:Shift|Control|Alt|Meta)(?:Left|Right)|Escape|Space|Tab|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|BracketLeft|BracketRight|Backquote|Minus|Equal|Semicolon|Quote|Comma|Period|Slash|Backslash|CapsLock|Numpad[A-Za-z0-9]{1,12})$/.test(v))out[k]=v;
+        }
+        return out;
+    }
+    function nxGlobalRankCal(c){
+        if(!c||c.v!==2||c.side!=='right'||!Number.isInteger(c.samples)||c.samples>9||![c.w,c.h,c.gap,c.dy].every(Number.isFinite)||c.w<.25||c.w>4||c.h<.25||c.h>4||c.gap<0||c.gap>1.5||Math.abs(c.dy)>.65)return null;
+        if(c.source==='preset'){
+            if(c.samples!==0||c.w!==1.45||c.h!==1.60||c.gap!==.24||c.dy!==0)return null;
+        }else if(c.samples<5)return null;
+        return {v:2,side:'right',w:c.w,h:c.h,gap:c.gap,dy:c.dy,samples:c.samples,...(c.source==='preset'?{source:'preset'}:{})};
+    }
+    function nxGlobalPoint(raw,max){
+        if(!raw||![raw.x,raw.y].every(v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=max))return null;
+        return {x:raw.x,y:raw.y};
+    }
     function nxGlobalClean(raw){
         if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
         const out={};
@@ -6988,13 +7070,19 @@
         for(const [k,values] of Object.entries(nxGlobalEnums))if(values.includes(raw[k]))out[k]=raw[k];
         for(const k of nxGlobalKeys)if(typeof raw[k]==='string'&&/^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|(?:Shift|Control|Alt|Meta)(?:Left|Right)|Escape|Space|Tab|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|BracketLeft|BracketRight|Backquote|Minus|Equal|Semicolon|Quote|Comma|Period|Slash|Backslash|CapsLock|Numpad[A-Za-z0-9]{1,12})$/.test(raw[k]))out[k]=raw[k];
         if(Number.isInteger(raw.creatorFoodHoldMs)&&raw.creatorFoodHoldMs>=1&&raw.creatorFoodHoldMs<=200)out.creatorFoodHoldMs=raw.creatorFoodHoldMs;
+        if(Number.isInteger(raw.visualRank)&&raw.visualRank>=-1&&raw.visualRank<=18)out.visualRank=raw.visualRank;
+        if(typeof raw.musicPlaylist==='string'&&/^[A-Za-z0-9_-]{10,100}$/.test(raw.musicPlaylist))out.musicPlaylist=raw.musicPlaylist;
+        if(raw.native!==undefined)out.native=nxGlobalNativeClean(raw.native);
+        if(raw.nativeKeybinds!==undefined)out.nativeKeybinds=nxGlobalNativeKeys(raw.nativeKeybinds);
+        const rank=nxGlobalRankCal(raw.rankCalibration);if(rank)out.rankCalibration=rank;
+        for(const [k,max] of [['nxMobileDockPosition',1],['peerHatPosition',16384]]){const p=nxGlobalPoint(raw[k],max);if(p)out[k]=p;}
         if(nxGlobalSkinId(raw.winterHatSkin))out.winterHatSkin=raw.winterHatSkin;
         if(raw.hatSkins&&typeof raw.hatSkins==='object'&&!Array.isArray(raw.hatSkins)){
             out.hatSkins={};for(let id=1;id<=11;id++)if(nxGlobalSkinId(raw.hatSkins[id]))out.hatSkins[id]=raw.hatSkins[id];
         }
         if(Array.isArray(raw.hatSkinFavorites))out.hatSkinFavorites=[...new Set(raw.hatSkinFavorites.filter(x=>typeof x==='string'&&/^(?:[1-9]|10|11|14):[a-z0-9][a-z0-9-]{0,47}$/.test(x)&&!/:u-[a-f0-9]{32}$/.test(x)))].slice(0,512);
         if(raw.collapsed&&typeof raw.collapsed==='object'&&!Array.isArray(raw.collapsed)){
-            out.collapsed={};for(const k of ['Automation','Game HUD','Hat skins','Custom keybinds','Gamepad','Skid','Graphics','Texture Packs','Keybinds','Audio','Sound','Controls','General','Gameplay','Interface','Language'])if(typeof raw.collapsed[k]==='boolean')out.collapsed[k]=raw.collapsed[k];
+            out.collapsed={};for(const k of ['Automation','Game HUD','Hat skins','Custom keybinds','Gamepad','Sounds','Rank','Skid','Graphics','Texture Packs','Keybinds','Audio','Sound','Controls','General','Gameplay','Interface','Language'])if(typeof raw.collapsed[k]==='boolean')out.collapsed[k]=raw.collapsed[k];
         }
         if(raw.nxGamepad&&typeof raw.nxGamepad==='object'&&!Array.isArray(raw.nxGamepad)){
             const p=raw.nxGamepad,pad={mappingRevision:2};
@@ -7028,6 +7116,11 @@
         const preferences={...cfg,nxGamepad:nxPadConfig(),creatorHealMode:creatorHealMode(),creatorFoodHoldMs:creatorFoodHoldMs(),
             nexusPeerSuggested:publish?!!cfg.nexusPeers:!!(cfg.nexusPeerSuggested??cfg.nexusPeers),
             nexusBackgroundSuggested:publish?!!cfg.nexusBackground:!!(cfg.nexusBackgroundSuggested??cfg.nexusBackground)};
+        preferences.native=nxGlobalNativeSnapshot(publish);
+        preferences.nativeKeybinds=nxGlobalNativeKeys(read('keybinds'));
+        preferences.rankCalibration=nxRankCal;
+        preferences.rankFallbackSide=['left','right'].includes(cfg.rankFallbackSide)?cfg.rankFallbackSide:'auto';
+        preferences.musicPlaylist=nxMusicPlaylistId(cfg.musicPlaylist)||nxDefaultPlaylist;
         preferences.hatSkins={};
         for(let id=1;id<=11;id++){
             const chosen=cfg.hatSkins?.[id];preferences.hatSkins[id]=nxHatCatalog.get(id)?.some(x=>x.id===chosen)?chosen:'original';
@@ -7052,9 +7145,16 @@
             const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
             for(const [k,v] of Object.entries(remote.preferences)){
                 if(k==='nexusPeerSuggested'||k==='nexusBackgroundSuggested'){selected[k]=v;continue;}
-                if(['nxGamepad','hatSkins','collapsed'].includes(k)){
+                if(k==='rankCalibration'){
+                    if(force||(!original.rankCalibration&&same(cur[k],before[k])))selected[k]=v;
+                    continue;
+                }
+                if(['nxGamepad','hatSkins','collapsed','native','nativeKeybinds'].includes(k)){
                     const sub={...(cur[k]||{})};
-                    for(const [key,val] of Object.entries(v))if(force||(!own(original[k],key)&&same(sub[key],before[k]?.[key])))sub[key]=val;
+                    for(const [key,val] of Object.entries(v)){
+                        const lateNative=(k==='native'||k==='nativeKeybinds')&&!own(before[k],key);
+                        if(force||(!own(original[k],key)&&(lateNative||same(sub[key],before[k]?.[key]))))sub[key]=val;
+                    }
                     selected[k]=sub;
                 }else if(force||(!own(original,k)&&same(cur[k],before[k])))selected[k]=v;
             }
@@ -7069,8 +7169,19 @@
         if(nxPadConfig().buttonHud!==next.gamepadButtonHud)cfg.nxGamepad={...nxPadConfig(),buttonHud:next.gamepadButtonHud};
         Object.assign(nxSkidLmao,next.skid);
         if(p){
-            for(const k of [...nxGlobalBool,...Object.keys(nxGlobalEnums),...nxGlobalKeys,'creatorFoodHoldMs'])
+            for(const k of [...nxGlobalBool,...Object.keys(nxGlobalEnums),...nxGlobalKeys,'creatorFoodHoldMs','visualRank','musicPlaylist','nxMobileDockPosition','peerHatPosition'])
                 if(Object.prototype.hasOwnProperty.call(p,k)&&changed(k))cfg[k]=p[k];
+            if(p.native&&changed('native'))nxGlobalNativeApply(p.native,force);
+            if(p.nativeKeybinds&&changed('nativeKeybinds')){
+                const old=read('keybinds'),nextKeys=Array.isArray(old)?old.slice():Object.keys(old).length?{...old}:[];
+                for(const [k,v] of Object.entries(p.nativeKeybinds))nextKeys[k]=v;
+                try{localStorage.setItem('keybinds',JSON.stringify(nextKeys));}catch{}
+            }
+            if(p.rankCalibration&&changed('rankCalibration')&&nxRankCalValid(p.rankCalibration)){
+                nxRankCal={...p.rankCalibration};nxRankCalStored=false;nxRankCalSamples=[];nxRankCalAt=-Infinity;
+                try{localStorage.setItem(NX_RANK_CAL_KEY,JSON.stringify(nxRankCal));nxRankCalStored=true;}catch{}
+                nxRankCalStatus();
+            }
             if(p.nxGamepad&&changed('nxGamepad')){
                 nxPadCancelLearn();nxPadStop(nxPadState);
                 cfg.nxGamepad={...nxPadConfig(),...p.nxGamepad,buttonHud:next.gamepadButtonHud};
@@ -7097,6 +7208,12 @@
             if(oldLock!==cfg.serverLock){lockedSelection=null;lockedSelect=null;}
             syncServerLock();renderServerList();
             nxPadRefreshBindings();
+            const rankSelect=get('nx-visual-rank');if(rankSelect?.nxRefreshGlobal)rankSelect.nxRefreshGlobal();
+            const rankSide=document.querySelector('[data-nx-rank-side]');if(rankSide)rankSide.value=cfg.rankFallbackSide||'auto';
+            const music=get('nx-music-url');if(music&&changed('musicPlaylist'))music.value=nxMusicUrl(cfg.musicPlaylist);
+            if(changed('visualRank')||changed('rankCalibration')){nxRankSchedule();peerTick();}
+            positionPeerHatList();
+            const panel=get('pop-settings');if(panel)setupSlate(panel,panel.querySelector('.pop-settings-content')||panel);
             for(const el of document.querySelectorAll('[data-nx-pad-pref]')){const v=nxPadConfig()[el.dataset.nxPadPref];if(el.type==='checkbox')el.checked=!!v;else el.value=v;}
             if(document.documentElement){nxHatShopUi();patchWinterHatUi();}
             const hat=get('aio-hat-skins');if(hat?.nxRefreshGlobal)hat.nxRefreshGlobal();
@@ -7110,12 +7227,12 @@
     
         }
     }
-    async function nxHudFetch(requireV2=false){
+    async function nxHudFetch(requireV3=false){
         const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
         try{
             const r=await fetch(new URL('../hud-defaults',SECRET_ENDPOINT),{credentials:'omit',cache:'no-store',signal:controller.signal});
             if(!r.ok)throw Error('Global defaults unavailable ('+r.status+')');
-            const data=await r.json();if(requireV2&&data.schema!==2)throw Error('Update the Cloudflare Worker first.');if(data.defaults===null)return null;
+            const data=await r.json();if(requireV3&&(data.schema!==2||data.settingsRevision!==3))throw Error('Deploy the updated Cloudflare Worker first.');if(data.defaults===null)return null;
             const cleaned=nxHudClean(data.defaults);if(!cleaned)throw Error('Invalid global defaults');
             return cleaned;
         }finally{clearTimeout(timer);}
@@ -7126,7 +7243,10 @@
             const baseline=nxHudSnapshot();if(!baseline)return;
             const remote=await nxHudFetch();if(!remote)return;
             const current=nxHudSnapshot();if(!current)return;
-            const next=nxHudChoose(current,remote,stored,baseline);
+            const original={...stored,native:{...nxGlobalNativeClean(nxGlobalOriginalNative)},nativeKeybinds:nxGlobalNativeKeys(nxGlobalOriginalKeys),rankCalibration:nxRankInitialCal.cal?.source==='preset'?undefined:nxRankInitialCal.cal};
+            for(const id of nxGlobalNativeTouched)original.native[id]=true;
+            if(nxGlobalKeysTouched)Object.assign(original.nativeKeybinds,current.preferences.nativeKeybinds);
+            const next=nxHudChoose(current,remote,original,baseline);
             if(JSON.stringify(next)!==JSON.stringify(current))nxHudApply(next);
         }catch{/* Offline or older Worker: keep local settings. */}
         finally{nxGlobalDefaultsPending=false;}
@@ -7134,7 +7254,7 @@
     function nxHudCard(admin=false){
         const card=document.createElement('div');card.className='aio-appearance-card';
         const title=document.createElement('div');title.className='aio-appearance-title';title.textContent='Global settings';
-        const note=document.createElement('p');note.textContent=admin?'Publish all NEXUS preferences as defaults. Personal sharing permission and private data stay private.':'Use the creator’s global settings. Your NEXUS preferences will be replaced; sharing permission stays unchanged.';
+        const note=document.createElement('p');note.textContent=admin?'Publish NEXUS and supported native game preferences as defaults. Pack Builder files, personal sharing permission and private data are not included.':'Use the creator’s global settings. Supported NEXUS and game preferences will be replaced; sharing permission stays unchanged. Native keybinds may need a reload.';
         const button=document.createElement('button');button.type='button';button.className='aio-bind';button.textContent=admin?'Save all settings as global default':'Use global defaults';
         const status=document.createElement('p');status.setAttribute('role','status');
         button.onclick=async()=>{
@@ -7152,7 +7272,7 @@
                     setText(status,'Global settings published.');
                 }else{
                     const remote=await nxHudFetch();if(!remote){setText(status,'No global defaults published yet.');return;}
-                    nxHudApply(remote,true);setText(status,'Global settings applied.');
+                    nxHudApply(remote,true);setText(status,'Global settings applied. Native keybinds may need a reload.');
                 }
             }catch(e){setText(status,String(e?.message||e));}
             finally{button.disabled=false;}
