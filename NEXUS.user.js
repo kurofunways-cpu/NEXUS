@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.148
+// @version      3.9.149
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.148';
+    const NX_VERSION='3.9.149';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -22,7 +22,7 @@
     const nxGlobalOriginalNative={...read('SploopSavedSettings'),...(stored.native||{})};
     const nxGlobalOriginalKeys=read('keybinds');
     const cfg = {
-        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, musicPlaylist:'PLBVbqGm8XQIg', visualRank:-1, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, showNexusPeerArrows:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
+        rememberUpgrades:false, upgradeProfiles:{}, autoPowerMill: false, pauseForPlayers: true, showPlayerArrow: true, serverLock: true, homeTheme: true, gameTheme: true, hatShopTransparent: false, autoBuyHats: false, musicPlaylist:'PLBVbqGm8XQIg', visualRank:-1, winterHatSkin: 'original', hatSkinFavorites:[], hatSkinsForOthers:{}, hatSkinSource:'all', cleanMenu: true, topNavigation: true, nexusPeers:true, showNexusPeerArrows:true, nexusRelay:'', nexusPublicConsent:false, nexusBackground:false, nexusDefaultOffered:false, showLogo: false, showExtras: false, liveServers: true, preferFrankfurt: true, preferredServerMode:'sandbox', preferredServerRegion:'EU', slateTab: 'automation', menuKey: 'KeyP', millKey: 'KeyM', settingsKey: 'Escape',
         ...JSON.parse(JSON.stringify(stored)), collapsed: {...(stored.collapsed||{})},
         native: stored.native || read('SploopSavedSettings')
     };
@@ -1575,6 +1575,7 @@
         else{
             if(cfg.hatSkins?.[meta.hat]===meta.id)cfg.hatSkins[meta.hat]='original';
             if(meta.hat===14&&cfg.winterHatSkin===meta.id)cfg.winterHatSkin='original';
+            if(cfg.hatSkinsForOthers?.[meta.hat]===meta.id)delete cfg.hatSkinsForOthers[meta.hat];
         }
         cfg.communitySkins=saved;save();
         if(!on){nxHatShopUi();patchWinterHatUi();publishPeerPosition(performance.now());}
@@ -1874,11 +1875,45 @@
         const skin=nxHatChoice(id);
         return skin&&id>=1&&id<=11?[id,skin.id]:null;
     }
+    // Local cosmetics only. Never publish this preference or override a
+    // recognized peer, including peers who selected their original hat.
+    function nxOthersSkinChoice(hat){
+        const id=cfg.hatSkinsForOthers?.[hat];
+        if(typeof id!=='string'||id==='original')return null;
+        if(nxCommunityId(id))return nxCommunityInstalled(id,hat)?id:null;
+        return (hat===14?ALL_WINTER_SKINS:nxHatCatalog.get(hat))?.some(s=>s.id===id)?id:null;
+    }
+    function nxSetOthersSkin(hat,id){
+        if(!nxCommunityHat(hat))return false;
+        if(id!=='original'&&!(nxCommunityId(id)?nxCommunityInstalled(id,hat):
+            (hat===14?ALL_WINTER_SKINS:nxHatCatalog.get(hat))?.some(s=>s.id===id)))return false;
+        const prior=nxOthersSkinChoice(hat);
+        if(!cfg.hatSkinsForOthers||typeof cfg.hatSkinsForOthers!=='object'||Array.isArray(cfg.hatSkinsForOthers))cfg.hatSkinsForOthers={};
+        if(id==='original'||prior===id)delete cfg.hatSkinsForOthers[hat];
+        else cfg.hatSkinsForOthers[hat]=id;
+        save();return true;
+    }
+    function nxNonPeerSkin(hat,wearer,self,peers,now){
+        const id=nxOthersSkinChoice(hat);
+        if(!id||!wearer||wearer.id===self||!validGamePlayerId(wearer.id)||
+            !cfg.nexusPeers||!cfg.nexusPublicConsent||peerSocket?.readyState!==1)return null;
+        // Exact IDs take precedence over coordinate matches. For older
+        // peers without IDs, also protect possible nearby matches.
+        for(const p of peers.values()){
+            if(now<p.at||now-p.at>3500)continue;
+            if(validGamePlayerId(p.gameId)){
+                if(p.gameId===wearer.id)return null;
+            }else if(!Number.isFinite(wearer.x)||!Number.isFinite(wearer.y)||
+                Math.hypot(wearer.x-p.x,wearer.y-p.y)<=350)return null;
+        }
+        return nxCommunityId(id)?nxCommunityLookup(id,hat)?.id||null:id;
+    }
     function nxPeerSkinForWearer(id,wearer,self,own,peers,now){
         if(!wearer)return null;
         if(wearer.id===self)return own?.hat===id?nxHatChoice(id)?.id||null:null;
         if(wearer.hat!==id)return null;
         const exact=[...peers.values()].filter(p=>validGamePlayerId(p.gameId)&&p.gameId===wearer.id&&now>=p.at&&now-p.at<=3500);
+        if(exact.length===0)return nxNonPeerSkin(id,wearer,self,peers,now);
         if(exact.length!==1)return null;
         const gear=validatedPeerGear(exact[0].gear);
         if(gear?.[0]!==id)return null;
@@ -2330,7 +2365,8 @@
             const peer=legacy.get(id);
             return validWinterSkin(peer?.hatSkin)?peer.hatSkin:'original';
         }
-        return 'original';
+        const winterId=ws&&hatSessions.get(ws)?.winterId||14;
+        return wearer.hat===winterId?nxNonPeerSkin(14,wearer,self,peers,now)||'original':'original';
     }
     let hatSkinUnmatched=0;
     function winterHatDraw(ctx,img,args){
@@ -2587,6 +2623,15 @@
         const paint=()=>{const on=nxSkinIsFavorite(hat,id);star.textContent=on?'★':'☆';star.title=(on?'Remove favorite: ':'Favorite: ')+label;star.setAttribute('aria-label',star.title);star.setAttribute('aria-pressed',String(on));};
         paint();star.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();nxSkinToggleFavorite(hat,id);paint();changed();});return star;
     }
+    function nxOthersSkinButton(hat,skin,changed){
+        const b=document.createElement('button');b.type='button';b.className='aio-skin-copy nx-others-skin';
+        const selected=nxOthersSkinChoice(hat),on=skin.id==='original'?!selected:selected===skin.id;
+        b.innerHTML='<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="6" cy="5" r="2.3"/><path d="M1 13v-1a5 5 0 0 1 10 0v1M11 3a2.3 2.3 0 0 1 0 4.5M12 9a4 4 0 0 1 3 4"/></svg>';
+        b.title=skin.id==='original'?'Restore other players: original':(on?'Remove from non-NEXUS players: ':'Apply to non-NEXUS players: ')+skin.label;
+        b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',String(on));
+        b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(nxSetOthersSkin(hat,skin.id))changed();});
+        return b;
+    }
     function createCommunityHatStore(onChange){
         const panel=document.createElement('div');panel.className='aio-community-store';panel.hidden=true;
         const make=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text)el.textContent=text;return el;};
@@ -2836,12 +2881,13 @@
         const title=document.createElement('h3');title.className='aio-skin-heading';title.textContent='Hat skins';
         const catalog=document.createElement('div');catalog.className='aio-community-catalog';
         const collapsed=new Set();
+        const hint=document.createElement('p');hint.className='aio-hat-selected';hint.textContent='People icon: local skins for other players, when NEXUS Peers is connected.';
         const sources=document.createElement('div');sources.className='nx-skin-sources';sources.setAttribute('aria-label','Skin source');
         let source=['all','ai','players'].includes(cfg.hatSkinSource)?cfg.hatSkinSource:'all';
         for(const [id,label] of [['all','All'],['ai','AI'],['players','Players']]){const tab=document.createElement('button');tab.type='button';tab.className='aio-skin-tab';tab.dataset.nxSkinSource=id;tab.textContent=label;tab.addEventListener('click',()=>{source=id;cfg.hatSkinSource=id;save();render();});sources.append(tab);}
         const communityButton=document.createElement('button');communityButton.type='button';communityButton.className='aio-skin-tab';communityButton.textContent='Community';
         const community=createCommunityHatStore(()=>render());
-        communityButton.addEventListener('click',()=>{const show=community.hidden;catalog.hidden=sources.hidden=show;communityButton.textContent=show?'My skins':'Community';if(show)community.open();else{community.hidden=true;render();}});
+        communityButton.addEventListener('click',()=>{const show=community.hidden;catalog.hidden=sources.hidden=hint.hidden=show;communityButton.textContent=show?'My skins':'Community';if(show)community.open();else{community.hidden=true;render();}});
         section.nxRefreshGlobal=()=>{source=['all','ai','players'].includes(cfg.hatSkinSource)?cfg.hatSkinSource:'all';render();};
         function render(){
             catalog.replaceChildren();
@@ -2878,7 +2924,7 @@
                         save();render();
                     });
                     const actions=document.createElement('div');actions.className='nx-skin-actions';
-                    actions.append(nxSkinStar(active,skin.id,skin.label,render),createHatCopyButton(image,skin.label));
+                    actions.append(nxSkinStar(active,skin.id,skin.label,render),createHatCopyButton(image,skin.label),nxOthersSkinButton(active,skin,render));
                     if(skin.community){const remove=document.createElement('button');remove.type='button';remove.className='aio-skin-copy aio-community-remove';remove.textContent='×';remove.title='Remove from collection';remove.setAttribute('aria-label',remove.title);remove.addEventListener('click',e=>{e.stopPropagation();nxCommunitySetOwned(skin,false);render();});actions.append(remove);}
                     tile.append(card,actions);grid.append(tile);
                 }
@@ -2886,7 +2932,7 @@
                 status.textContent='Selected: '+(all.find(x=>x.id===selected)?.label||'Original');
             }
         }
-        section.append(title,communityButton,sources,catalog,community);render();return section;
+        section.append(title,communityButton,sources,hint,catalog,community);render();return section;
     }
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',nxHatShopUi,{once:true});else nxHatShopUi();
     if(selectedWinterSkin().id!=='original')winterHatImage(selectedWinterSkin().id);
@@ -7656,6 +7702,10 @@
             #pop-settings .aio-skin-tile>.aio-skin-card{width:100%;padding-top:17px}
             #pop-settings .aio-skin-copy{position:absolute;top:3px;right:3px;width:19px;height:19px;min-width:0;min-height:0;padding:0;display:flex;align-items:center;justify-content:center;box-sizing:border-box;background:#46555f;color:#e8eef0;border:1px solid #71838e;border-radius:3px;cursor:pointer;font:700 12px/1 system-ui;text-shadow:none;z-index:1}
             #pop-settings .aio-skin-copy:hover,#pop-settings .aio-skin-copy:focus-visible{background:#627983;border-color:#b4d7e5}
+            #pop-settings .aio-skin-actions{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:3px;padding:3px 0}
+            #pop-settings .aio-skin-actions :is(.aio-skin-copy,.nx-skin-star){position:static;width:23px;height:23px;min-width:0;min-height:0;padding:0;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
+            #pop-settings .nx-others-skin[aria-pressed=true]{background:#92b5c7;color:#263740;border-color:#d5eaf1}
+            #pop-settings .aio-skin-tile>.aio-skin-card{padding-top:6px}
             #pop-settings .aio-skin-card img{width:58px;height:58px;object-fit:contain;pointer-events:none}
             #pop-settings .aio-skin-card:hover,#pop-settings .aio-skin-card:focus-visible{border-color:#b4d7e5;background:#384952}
             #pop-settings .aio-skin-card.aio-skin-active{border-color:#92b5c7;box-shadow:inset 0 0 0 1px #92b5c7;background:#40545c}
@@ -7981,7 +8031,8 @@ function nxMobileInit(){
     html.nx-mobile #pop-settings .aio-skin-tabs {flex-wrap:wrap;}
     html.nx-mobile #pop-settings .aio-skin-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,124px),1fr))!important;max-height:none!important;overflow:visible!important;gap:8px!important;}
     html.nx-mobile #pop-settings .aio-skin-card {min-height:118px!important;overflow-wrap:anywhere;}
-    html.nx-mobile #pop-settings .aio-skin-tile>.aio-skin-card {padding-top:48px!important;}
+    html.nx-mobile #pop-settings .aio-skin-tile>.aio-skin-card {padding-top:6px!important;}
+    html.nx-mobile #pop-settings .aio-skin-actions :is(.aio-skin-copy,.nx-skin-star) {width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important;}
     html.nx-mobile #pop-settings .aio-skin-copy {width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important;}
     html.nx-mobile #pop-settings .aio-community-editor {min-width:0;grid-template-columns:minmax(0,1fr);}
     html.nx-mobile #pop-settings .aio-community-preview {max-width:100%;height:auto!important;aspect-ratio:1;}
