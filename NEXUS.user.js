@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.153
+// @version      3.9.154
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.153';
+    const NX_VERSION='3.9.154';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -719,6 +719,7 @@
                     upgradeMode=currentMode();startHatSession(socket,upgradeMode);
                     if(cfg.autoBuyHats)queueMicrotask(autoBuyHatTick);
                     inventory = m[4].slice(); power = inventory.includes(POWERMILL); opened = false; syncUI();
+                    nxNoticeLifeChanged(false);
                 } else if (socket === ws && m[0] === 15) {
                     nxSkidPingPacket(m);
                 } else if (socket === ws && m[0] === 14) {
@@ -726,7 +727,7 @@
                 } else if (socket === ws && m[0] === 19) {
                     const mode=upgradeMode,server=get('server-select')?.value,wasAlive=alive;
                     endHatLife(socket);resetLife(); opened = false; serverPlayPendingUntil=0;syncUI();
-                    if(wasAlive)upgradeQueueRespawn(socket,mode,server);
+                    if(wasAlive){nxNoticeLifeChanged(true);upgradeQueueRespawn(socket,mode,server);}
                 }
                 return;
             }
@@ -7583,7 +7584,7 @@
 
     const nxUpdateRaw='https://github.com/kurofunways-cpu/NEXUS/raw/refs/heads/main/NEXUS.user.js';
     const NX_NOTICE_ACK_KEY='NEXUS.updateNotice.ack.v1';
-    let nxNoticeBusy=false,nxNoticeNext=0,nxNoticePending=null,nxNoticeInstallVersion=null,nxNoticeAckMemory=null;
+    let nxNoticeBusy=false,nxNoticeNext=0,nxNoticePending=null,nxNoticeInstallVersion=null,nxNoticeAckMemory=null,nxNoticeDeathTimer=null;
     function nxNoticeLink(version){return nxUpdateRaw+'?v='+encodeURIComponent(version);}
     function nxNoticeShouldShow(version,current,dismissed){
         return nxNoticeVersion(version)&&nxNoticeVersion(current)&&nxVersionCompare(version,current)>0&&(!nxNoticeVersion(dismissed)||nxVersionCompare(version,dismissed)>0);
@@ -7613,6 +7614,27 @@
             return await r.text();
         }finally{clearTimeout(timer);}
     }
+    function nxNoticeMenuReady(){
+        return !alive&&(visible(get('homepage'))||visible(get('pop-death')));
+    }
+    function nxNoticeLifeChanged(died){
+        if(nxNoticeDeathTimer!==null){clearTimeout(nxNoticeDeathTimer);nxNoticeDeathTimer=null;}
+        // Reuse the already fetched announcement immediately. The native
+        // death UI may be revealed after the network packet is processed.
+        nxNoticeRender();
+        if(!died||alive||document.hidden)return;
+        void nxNoticePoll(true);
+        const until=performance.now()+6000;
+        function waitForMenu(){
+            nxNoticeDeathTimer=null;
+            if(alive||document.hidden)return;
+            nxNoticeRender();
+            if((!nxNoticeMenuReady()||document.querySelector('dialog[open]'))&&performance.now()<until)
+                nxNoticeDeathTimer=setTimeout(waitForMenu,100);
+        }
+        if(!nxNoticeMenuReady()||document.querySelector('dialog[open]'))
+            nxNoticeDeathTimer=setTimeout(waitForMenu,0);
+    }
     function nxNoticeRender(){
         const old=get('nx-update-notice');
         const version=nxNoticePending,ack=nxNoticeAcknowledged();
@@ -7621,7 +7643,7 @@
         if(!nxNoticeShouldShow(version,NX_VERSION,installing?null:ack)){
             nxNoticeInstallVersion=null;old?.remove();return;
         }
-        if(!document.body||document.hidden||document.querySelector('dialog[open]')||(!alive&&!visible(get('homepage')))){old?.remove();return;}
+        if(!document.body||document.hidden||document.querySelector('dialog[open]')||(!alive&&!nxNoticeMenuReady())){old?.remove();return;}
         const phase=installing?'installing':'available',mode=alive?'match':'menu';
         if(old?.dataset.version===version&&old.dataset.phase===phase&&old.dataset.mode===mode)return;
         old?.remove();
@@ -7653,17 +7675,19 @@
             nxNoticeAcknowledge(version);nxNoticeInstallVersion=version;setTimeout(nxNoticeRender,0);
         });
         reload.onclick=()=>{
-            if(alive||document.hidden||!visible(get('homepage')))return;
+            if(document.hidden||!nxNoticeMenuReady()||document.querySelector('dialog[open]'))return;
             nxNoticeAcknowledge(version);nxNoticeInstallVersion=null;box.remove();window.location.reload();
         };
         later.onclick=()=>{nxNoticeAcknowledge(version);nxNoticeInstallVersion=null;box.remove();};
         for(const type of ['pointerdown','pointerup','mousedown','mouseup','click'])box.addEventListener(type,e=>e.stopPropagation());
         actions.append(link);if(installing)actions.append(reload);actions.append(later);box.append(title,text,actions);document.body.append(box);
     }
-    async function nxNoticePoll(){
+    async function nxNoticePoll(force=false){
         if(document.hidden)return;
         nxNoticeRender();
-        if(nxNoticeBusy||Date.now()<nxNoticeNext)return;
+        // Only explicit lifecycle calls bypass the schedule. Focus/load
+        // Event objects must not accidentally force a network request.
+        if(nxNoticeBusy||(force!==true&&Date.now()<nxNoticeNext))return;
         // A visible client checks continuously, even while playing. Jitter
         // spreads requests across clients; the existing 5s timer bounds delay.
         nxNoticeBusy=true;nxNoticeNext=Date.now()+30000+Math.floor(Math.random()*5000);
