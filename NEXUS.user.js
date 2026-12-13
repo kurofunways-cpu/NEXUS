@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.154
+// @version      3.9.155
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.154';
+    const NX_VERSION='3.9.155';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -137,7 +137,7 @@
     // Opt-in server-wide in-game coordinate sharing. No player keys, nicknames
     // or credentials are sent. Participants must use the same relay.
     let ownPosition=null, ownSpawnNickname='', ownNameplateState=null, peerSocket=null, peerKey='', peerEpoch=0, peerConnectPending=false;
-    let peerRetryAt=0, peerLastSent=0, peerStatus='Disabled',peerRelayGear=false,peerRelayRank=false;
+    let peerRetryAt=0, peerLastSent=0, peerStatus='Disabled',peerRelayGear=false,peerRelayRank=false,peerRelayArrowVisibility=false,peerHelloAt=-Infinity;
     let peerRoomTag='', peerSent=0, peerReceived=0, peerAccepted=0, peerRoomCount=null, peerLastAck=0;
     const nexusPeers=new Map(), nexusArrows=new Map();
     const peerPlayerNames=new WeakMap();
@@ -306,7 +306,7 @@
     }
     function disconnectPeers(){
         peerEpoch++;peerConnectPending=false;
-        const s=peerSocket;peerSocket=null;peerKey='';peerLastSent=0;peerRelayGear=false;peerRelayRank=false;
+        const s=peerSocket;peerSocket=null;peerKey='';peerLastSent=0;peerRelayGear=false;peerRelayRank=false;peerRelayArrowVisibility=false;peerHelloAt=-Infinity;
         peerRoomTag='';peerSent=peerReceived=peerAccepted=peerLastAck=0;peerRoomCount=null;
         nexusPeers.clear();clearPeerArrows();
         if(s)try{s.close(1000,'Leaving room');}catch{}
@@ -320,7 +320,7 @@
         let m;try{m=JSON.parse(raw);}catch{return;}
         if(!m||typeof m!=='object')return;
         if(m.t==='status'){
-            peerRelayGear=m.gearSkins===1;peerRelayRank=m.rankBadges===1;
+            peerRelayGear=m.gearSkins===1;peerRelayRank=m.rankBadges===1;peerRelayArrowVisibility=m.arrowVisibility===1;
             if(Number.isInteger(m.count)&&m.count>=1&&m.count<=64&&Number.isInteger(m.accepted)&&m.accepted>=0){peerRoomCount=m.count;peerAccepted=m.accepted;peerLastAck=now;}
             return;
         }
@@ -328,7 +328,7 @@
         if(m.t==='leave'){nexusPeers.delete(m.id);return;}
         if(m.t!=='position'||!validPeerPosition(m.x,m.y))return;
         if(nexusPeers.size>=64&&!nexusPeers.has(m.id))return;
-        nexusPeers.set(m.id,{x:m.x,y:m.y,at:now,gameId:validGamePlayerId(m.gameId)?m.gameId:null,hatSkin:validWinterSkin(m.hatSkin)?m.hatSkin:'original',gear:validatedPeerGear(m.gear),rank:nxRankId(m.rank)});peerReceived++;nxRankSchedule();
+        nexusPeers.set(m.id,{x:m.x,y:m.y,at:now,gameId:validGamePlayerId(m.gameId)?m.gameId:null,hatSkin:validWinterSkin(m.hatSkin)?m.hatSkin:'original',gear:validatedPeerGear(m.gear),rank:nxRankId(m.rank),showYellow:m.showYellow!==false});peerReceived++;nxRankSchedule();
     }
     async function connectPeers(options,key){
         peerConnectPending=true;
@@ -341,10 +341,10 @@
             peerRoomTag=room.slice(0,8);
             peerSent=peerReceived=peerAccepted=peerLastAck=0;peerRoomCount=null;
             const s=new NativeWebSocket(options.base+'/room/'+room);
-            peerSocket=s;peerRelayGear=false;peerRelayRank=false;peerStatus='Connecting…';
+            peerSocket=s;peerRelayGear=false;peerRelayRank=false;peerRelayArrowVisibility=false;peerHelloAt=-Infinity;peerStatus='Connecting…';
             s.addEventListener('open',()=>{if(peerSocket===s){peerStatus='Connected';peerLastSent=-Infinity;publishPeerPosition(performance.now());}});
             s.addEventListener('message',e=>{if(peerSocket===s&&peerConfig()){acceptPeerMessage(e.data,performance.now());if(!document.hidden){renderNexusArrows(performance.now());renderPlayerArrow();}}});
-            s.addEventListener('close',()=>{if(peerSocket===s){peerSocket=null;peerRelayGear=false;peerRelayRank=false;nexusPeers.clear();clearPeerArrows();peerRetryAt=performance.now()+5000;peerStatus='Disconnected · retrying';}});
+            s.addEventListener('close',()=>{if(peerSocket===s){peerSocket=null;peerRelayGear=false;peerRelayRank=false;peerRelayArrowVisibility=false;peerHelloAt=-Infinity;nexusPeers.clear();clearPeerArrows();peerRetryAt=performance.now()+5000;peerStatus='Disconnected · retrying';}});
             s.addEventListener('error',()=>{if(peerSocket===s){peerStatus='Connection failed';try{s.close();}catch{}}});
         }catch{if(epoch===peerEpoch){peerStatus='Connection failed';peerRetryAt=performance.now()+5000;}}
         finally{if(epoch===peerEpoch)peerConnectPending=false;}
@@ -357,6 +357,7 @@
         const active=new Set(),positions=[];
         const matches=matchNexusPlayers(playerDirections,nexusPeers,now,myId);
         for(const [id,p] of nexusPeers){
+            if(p.showYellow===false)continue;
             const pos=matches.get(id)||p;
             const dx=pos.x-ownPosition.x,dy=pos.y-ownPosition.y;
             if(dx===0&&dy===0)continue;
@@ -377,8 +378,21 @@
         for(const [id,a] of nexusArrows)if(!active.has(id)){a.remove();nexusArrows.delete(id);}
     }
     function publishPeerPosition(now){
-        if(!peerConfig()||peerSocket?.readyState!==1||now-peerLastSent<425||peerSocket.bufferedAmount>=4096)return;
-        try{originalSend.call(peerSocket,JSON.stringify({t:'position',x:ownPosition.x,y:ownPosition.y,...(validGamePlayerId(myId)?{gameId:myId}:{}),hatSkin:validWinterSkin(selectedWinterSkin().id)?selectedWinterSkin().id:'original',...(peerRelayGear?{gear:ownPeerGear()}: {}),rank:nxRankId(cfg.visualRank)}));peerLastSent=now;peerSent++;}catch{}
+        if(!peerConfig()||peerSocket?.readyState!==1||peerSocket.bufferedAmount>=4096)return;
+        // A coordinate-free handshake negotiates privacy before publishing.
+        // Old relays ignore hello; never publish hidden positions to them.
+        if(!peerRelayArrowVisibility&&now-peerHelloAt>=5000){
+            try{originalSend.call(peerSocket,JSON.stringify({t:'hello',arrowVisibility:1}));peerHelloAt=now;}catch{}
+        }
+        if(cfg.showNexusPeerArrows===false&&!peerRelayArrowVisibility)return;
+        if(now-peerLastSent<425)return;
+        try{originalSend.call(peerSocket,JSON.stringify({t:'position',x:ownPosition.x,y:ownPosition.y,...(validGamePlayerId(myId)?{gameId:myId}:{}),hatSkin:validWinterSkin(selectedWinterSkin().id)?selectedWinterSkin().id:'original',...(peerRelayGear?{gear:ownPeerGear()}: {}),rank:nxRankId(cfg.visualRank),arrowVisibility:1,showYellow:cfg.showNexusPeerArrows!==false}));peerLastSent=now;peerSent++;}catch{}
+    }
+    function setPeerYellowArrows(enabled){
+        cfg.showNexusPeerArrows=!!enabled;save();
+        // Clear legacy receivers' cached positions via leave on old relays.
+        if(!enabled&&!peerRelayArrowVisibility&&peerSocket)disconnectPeers();
+        peerTick();renderNexusArrows(performance.now());renderPlayerArrow();syncUI();
     }
     function peerTick(){
         const now=performance.now();
@@ -394,7 +408,7 @@
             publishPeerPosition(now);
             renderNexusArrows(now);
         }
-        setText(get('aio-peer-status'),peerStatus+(peerSocket?.readyState===1?' · '+nexusPeers.size+' peers · '+(peerRelayGear?'Gear skins synced':'Gear skins: relay update needed')+(!publishedRelay?' (saved relay)':''):''));
+        setText(get('aio-peer-status'),peerStatus+(peerSocket?.readyState===1?' · '+nexusPeers.size+' peers · '+(peerRelayGear?'Gear skins synced':'Gear skins: relay update needed')+(cfg.showNexusPeerArrows===false&&!peerRelayArrowVisibility?' · Sharing paused: relay update needed':'')+(!publishedRelay?' (saved relay)':''):''));
         const ackFresh=peerRoomCount!==null&&now-peerLastAck<15000;
         setText(get('aio-peer-detail'),peerSocket?.readyState===1?'Room '+peerRoomTag+' · TX '+peerSent+' · RX '+peerReceived+(ackFresh?' · Relay accepted '+peerAccepted+' · Room users '+peerRoomCount:' · Awaiting relay status'):'');
     }
@@ -861,7 +875,7 @@
         if (!document.body) return;
         const active = new Set(), positioned = [];
         const matches=cfg.showNexusPeerArrows&&peerConfig()?matchNexusPlayers(playerDirections,nexusPeers,performance.now(),myId):new Map();
-        const yellowIds=new Set([...matches.values()].map(t=>t.id));
+        const yellowIds=new Set([...matches].filter(([id])=>nexusPeers.get(id)?.showYellow!==false).map(([,t])=>t.id));
         for (const target of playerDirections) {
             if(yellowIds.has(target.id))continue;
             active.add(target.id);
@@ -7876,9 +7890,8 @@
         if (!get('aio-options')) {
             const root=document.createElement('div'); root.id='aio-options';
             const automation=document.createElement('section');
-            automation.innerHTML='<label class="aio-row">Player direction arrows <input id="aio-player-arrow-toggle" type="checkbox"></label><label class="aio-row">Server switching lock <input id="aio-server-lock" type="checkbox"></label><label class="aio-row">Live server list <input id="aio-live-servers-toggle" type="checkbox"></label><div class="aio-appearance-card"><div class="aio-appearance-title">Startup server</div><label class="aio-row">Auto-select busiest server <input id="aio-prefer-frankfurt" type="checkbox"></label><label class="aio-row" style="flex-wrap:wrap">Game mode <select class="aio-bind" id="aio-preferred-mode" style="min-height:44px;max-width:100%;background:#293e4d;color:#e3e9ec"><option value="sandbox">Sandbox</option><option value="classic">Classic</option><option value="event">Event</option></select></label><label class="aio-row" style="flex-wrap:wrap">Region <select class="aio-bind" id="aio-preferred-region" style="min-height:44px;max-width:100%;background:#293e4d;color:#e3e9ec"><option value="EU">Europe (EU)</option><option value="USA">USA</option><option value="AS">Asia</option><option value="any">Any region</option></select></label><p style="font:12px/1.4 system-ui;color:#aab8bf;margin:5px 0 9px">Applies on next page load. Manual choices and PLAY take priority.</p></div>';
+            automation.innerHTML='<label class="aio-row">Server switching lock <input id="aio-server-lock" type="checkbox"></label><label class="aio-row">Live server list <input id="aio-live-servers-toggle" type="checkbox"></label><div class="aio-appearance-card"><div class="aio-appearance-title">Startup server</div><label class="aio-row">Auto-select busiest server <input id="aio-prefer-frankfurt" type="checkbox"></label><label class="aio-row" style="flex-wrap:wrap">Game mode <select class="aio-bind" id="aio-preferred-mode" style="min-height:44px;max-width:100%;background:#293e4d;color:#e3e9ec"><option value="sandbox">Sandbox</option><option value="classic">Classic</option><option value="event">Event</option></select></label><label class="aio-row" style="flex-wrap:wrap">Region <select class="aio-bind" id="aio-preferred-region" style="min-height:44px;max-width:100%;background:#293e4d;color:#e3e9ec"><option value="EU">Europe (EU)</option><option value="USA">USA</option><option value="AS">Asia</option><option value="any">Any region</option></select></label><p style="font:12px/1.4 system-ui;color:#aab8bf;margin:5px 0 9px">Applies on next page load. Manual choices and PLAY take priority.</p></div>';
             root.append(automation); collapseGroup(automation,'Automation');
-            automation.querySelector('#aio-player-arrow-toggle').addEventListener('change',e=>{cfg.showPlayerArrow=e.target.checked;save();renderPlayerArrow();syncUI();});
             automation.querySelector('#aio-prefer-frankfurt').addEventListener('change',e=>{cfg.preferFrankfurt=e.target.checked;preferredManual=true;save();syncUI();});
             for(const [id,key,allowed] of [['aio-preferred-mode','preferredServerMode',['sandbox','classic','event']],['aio-preferred-region','preferredServerRegion',['EU','USA','AS','any']]])automation.querySelector('#'+id).addEventListener('change',e=>{if(!allowed.includes(e.target.value))return;cfg[key]=e.target.value;preferredManual=true;save();syncUI();});
             automation.querySelector('#aio-live-servers-toggle').addEventListener('change',e=>{cfg.liveServers=e.target.checked;save();renderServerList();refreshServerDirectory();syncUI();});
@@ -7896,11 +7909,12 @@
             autoHats.querySelector('#aio-auto-hat-buy').checked=!!cfg.autoBuyHats;
             autoHats.querySelector('#aio-auto-hat-buy').addEventListener('change',e=>{cfg.autoBuyHats=e.target.checked;if(cfg.autoBuyHats)retryMissingHats();save();queueMicrotask(autoBuyHatTick);});
             const peers=document.createElement('div');peers.className='aio-appearance-card';
-            peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">See other NEXUS players on your server and share your position and hat skin with them.</div><label class="aio-row">Share position and sync skins <input type="checkbox" id="aio-nexus-peers"></label><label class="aio-row">Show yellow arrows <input type="checkbox" id="aio-peer-arrows"></label><label class="aio-row">Share while tab is in background <input type="checkbox" id="aio-peer-background"></label><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div><div id="aio-peer-detail" style="font:10px/1.5 system-ui;color:#aab8bf;overflow-wrap:anywhere"></div>';
+            peers.innerHTML='<div class="aio-appearance-title">NEXUS peers</div><div class="aio-appearance-desc">See other NEXUS players on your server and share your position and hat skin with them.</div><label class="aio-row">Share position and sync skins <input type="checkbox" id="aio-nexus-peers"></label><label class="aio-row" title="Also hides your yellow arrow from other NEXUS players. Position sharing pauses on older relays.">Show yellow arrows <input type="checkbox" id="aio-peer-arrows"></label><label class="aio-row">Show blue arrows <input id="aio-player-arrow-toggle" type="checkbox"></label><label class="aio-row">Share while tab is in background <input type="checkbox" id="aio-peer-background"></label><div id="aio-peer-status" style="font:11px system-ui;color:#92b5c7">Disabled</div><div id="aio-peer-detail" style="font:10px/1.5 system-ui;color:#aab8bf;overflow-wrap:anywhere"></div>';
             automation.append(peers);
 
             peers.querySelector('#aio-nexus-peers').addEventListener('change',e=>{cfg.nexusPeers=e.target.checked;cfg.nexusPublicConsent=e.target.checked;cfg.nexusDefaultOffered=true;save();disconnectPeers();if(e.target.checked)directoryNext=0;peerTick();syncUI();});
-            peers.querySelector('#aio-peer-arrows').addEventListener('change',e=>{cfg.showNexusPeerArrows=e.target.checked;save();renderNexusArrows(performance.now());renderPlayerArrow();syncUI();});
+            peers.querySelector('#aio-peer-arrows').addEventListener('change',e=>setPeerYellowArrows(e.target.checked));
+            peers.querySelector('#aio-player-arrow-toggle').addEventListener('change',e=>{cfg.showPlayerArrow=e.target.checked;save();renderPlayerArrow();syncUI();});
             peers.querySelector('#aio-peer-background').addEventListener('change',e=>{cfg.nexusBackground=e.target.checked;save();peerTick();syncUI();});
             const appearance=document.createElement('section');
             appearance.className='aio-appearance-section';

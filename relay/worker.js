@@ -332,17 +332,35 @@ export class Room extends DurableObject {
   async webSocketMessage(ws,raw){
     if(typeof raw!=='string'||raw.length>256){ws.close(1008,'Invalid message');return;}
     let m;try{m=JSON.parse(raw);}catch{return;}
-    if(!position(m))return;
     const state=ws.deserializeAttachment();if(!state)return;
-    const now=Date.now();if(now-state.last<400)return;
+    const now=Date.now();
+    if(m?.t==='hello'&&m.arrowVisibility===1){
+      if(state.arrowVisibility===true)return;
+      state.arrowVisibility=true;ws.serializeAttachment(state);
+      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted||0,gearSkins:1,communitySkins:1,rankBadges:1,arrowVisibility:1}));}catch{}
+      return;
+    }
+    if(!position(m)||now-state.last<400)return;
+    if(m.arrowVisibility===1)state.arrowVisibility=true;
+    const wasHidden=state.showYellow===false;
+    state.showYellow=!(state.arrowVisibility===true&&m.showYellow===false);
     state.last=now;state.accepted=(state.accepted||0)+1;
     if(!state.ack||now-state.ack>=3000){
-      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted,gearSkins:1,communitySkins:1,rankBadges:1}));}catch{}
+      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted,gearSkins:1,communitySkins:1,rankBadges:1,arrowVisibility:1}));}catch{}
       state.ack=now;
     }
     ws.serializeAttachment(state);
     const gear=gearSkin(m.gear);
-    this.broadcast(ws,{t:'position',id:state.id,x:m.x,y:m.y,rank:rankBadge(m.rank),...(gear?{gear}:{}),...(Number.isInteger(m.gameId)&&m.gameId>=0&&m.gameId<=65535?{gameId:m.gameId}:{}),...(["original","arctic","explorer","festive","royal","shadow","wolf","fox","penguin","owl","dragon","yeti","rabbit","reindeer","panda","snowman","viking","samurai","knight","astronaut","cyber","witch","mushroom","crystal","phantom","crown","face-cozy-knit","face-frosty"].includes(m.hatSkin)?{hatSkin:m.hatSkin}:{})});
+    const packet={t:'position',id:state.id,x:m.x,y:m.y,rank:rankBadge(m.rank),showYellow:state.showYellow,...(gear?{gear}:{}),...(Number.isInteger(m.gameId)&&m.gameId>=0&&m.gameId<=65535?{gameId:m.gameId}:{}),...(["original","arctic","explorer","festive","royal","shadow","wolf","fox","penguin","owl","dragon","yeti","rabbit","reindeer","panda","snowman","viking","samurai","knight","astronaut","cyber","witch","mushroom","crystal","phantom","crown","face-cozy-knit","face-frosty"].includes(m.hatSkin)?{hatSkin:m.hatSkin}:{})};
+    // Legacy clients do not honor showYellow; remove their previous arrow
+    // and never send them hidden positions. Updated peers retain cosmetics.
+    if(state.showYellow)this.broadcast(ws,packet);
+    else for(const s of this.ctx.getWebSockets())if(s!==ws){
+      try{
+        if(s.deserializeAttachment()?.arrowVisibility===true)s.send(JSON.stringify(packet));
+        else if(!wasHidden)s.send(JSON.stringify({t:'leave',id:state.id}));
+      }catch{}
+    }
   }
   async webSocketClose(ws){const s=ws.deserializeAttachment();if(s)this.broadcast(ws,{t:'leave',id:s.id});}
   async webSocketError(ws){const s=ws.deserializeAttachment();if(s)this.broadcast(ws,{t:'leave',id:s.id});try{ws.close(1011,'Connection error');}catch{}}

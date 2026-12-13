@@ -56,3 +56,8 @@ Deploy the Worker before publishing global settings. GET retains schema 2 for ol
 ### Additional cosmetic badges (v3.9.144)
 
 Redeploy the Worker to relay cosmetic IDs 19 and 20 and accept them in global defaults. ID 19 uses the supplied game asset URL /img/ui/rank19.png (availability and official name not independently confirmed). ID 20 is the NEXUS-only Gold Skull option using the owner's supplied 68×45 transparent WebP, embedded locally; it does not assert an official rank 20. Existing IDs and consent rules are unchanged. Both clients must update, and the Worker must be deployed for remote display of these IDs. No new secrets or bindings are needed.
+
+
+### Yellow and blue arrows (v3.9.155)
+
+Deploy this Worker with `npx wrangler deploy` in `relay/`. Clients negotiate `arrowVisibility:1` using a coordinate-free hello. Turning off Show yellow arrows hides incoming yellow arrows and prevents others from drawing your yellow arrow. Updated peers still receive positions and cosmetics; older clients receive a leave packet and no hidden positions. Until the Worker supports the capability, clients with yellow arrows disabled do not send positions or cosmetics. Show blue arrows controls ordinary visible-player arrows independently; a hidden yellow peer can still appear as an ordinary visible player. This is a display preference, not anonymity from other players or a guarantee against modified clients. No new secrets or bindings are needed.
