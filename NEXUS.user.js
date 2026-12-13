@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.145
+// @version      3.9.146
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.145';
+    const NX_VERSION='3.9.146';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -2393,7 +2393,7 @@
             button.classList.toggle('aio-skin-active',selected);
             button.setAttribute('aria-pressed',String(selected));
         }
-        setText(section.querySelector('.aio-hat-selected'),'Selected: '+skin.label);
+        setText(section.querySelector('[data-nx-hat-selected="14"]'),'Selected: '+skin.label);
     }
 
     // Copy the original sprite pixels, not the scaled preview or its card.
@@ -2762,58 +2762,59 @@
     function createHatSkinSection(){
         const section=document.createElement('section');section.id='aio-hat-skins';section.dataset.aioGroup='Hat skins';section.className='aio-appearance-section';
         const title=document.createElement('h3');title.className='aio-skin-heading';title.textContent='Hat skins';
-        const tabs=document.createElement('div');tabs.className='aio-skin-tabs';tabs.style.cssText='display:flex;flex-wrap:wrap;gap:6px';
-        const status=document.createElement('p');status.className='aio-hat-selected';
-        const grid=document.createElement('div');grid.className='aio-skin-grid';
+        const catalog=document.createElement('div');catalog.className='aio-community-catalog';
+        const collapsed=new Set();
         const sources=document.createElement('div');sources.className='nx-skin-sources';sources.setAttribute('aria-label','Skin source');
-        let source=['all','ai','players'].includes(cfg.hatSkinSource)?cfg.hatSkinSource:'all',active=1;
+        let source=['all','ai','players'].includes(cfg.hatSkinSource)?cfg.hatSkinSource:'all';
         for(const [id,label] of [['all','All'],['ai','AI'],['players','Players']]){const tab=document.createElement('button');tab.type='button';tab.className='aio-skin-tab';tab.dataset.nxSkinSource=id;tab.textContent=label;tab.addEventListener('click',()=>{source=id;cfg.hatSkinSource=id;save();render();});sources.append(tab);}
         const communityButton=document.createElement('button');communityButton.type='button';communityButton.className='aio-skin-tab';communityButton.textContent='Community';
         const community=createCommunityHatStore(()=>render());
-        communityButton.addEventListener('click',()=>{const show=community.hidden;tabs.hidden=status.hidden=grid.hidden=sources.hidden=show;communityButton.textContent=show?'My skins':'Community';if(show)community.open();else{community.hidden=true;render();}});
+        communityButton.addEventListener('click',()=>{const show=community.hidden;catalog.hidden=sources.hidden=show;communityButton.textContent=show?'My skins':'Community';if(show)community.open();else{community.hidden=true;render();}});
         section.nxRefreshGlobal=()=>{source=['all','ai','players'].includes(cfg.hatSkinSource)?cfg.hatSkinSource:'all';render();};
         function render(){
-            syncTabs();
-            for(const b of tabs.children)b.setAttribute('aria-pressed',String(Number(b.dataset.hatId)===active));
-            grid.replaceChildren();
-            const ownCommunity=nxCommunityOwned().filter(x=>x.hat===active).map(meta=>({...meta,community:true,src:nxCommunityLookup(meta.id,meta.hat)?.src}));
-            const all=[...(active===14?ALL_WINTER_SKINS:[{id:'original',label:'Original'},...(nxHatCatalog.get(active)||[])]),...ownCommunity];
-            const skins=nxSkinSort(nxSkinFilter(all,source),active);
+            catalog.replaceChildren();
             for(const b of sources.children)b.setAttribute('aria-pressed',String(b.dataset.nxSkinSource===source));
-            const selected=active===14?cfg.winterHatSkin:(cfg.hatSkins?.[active]||'original');
-            for(const skin of skins){
-                const tile=document.createElement('div');tile.className='aio-skin-tile';
-                const card=document.createElement('button');card.type='button';card.className='aio-skin-card';
-                if(active===14)card.dataset.winterSkin=skin.id;
-                card.classList.toggle('aio-skin-active',selected===skin.id);card.setAttribute('aria-pressed',String(selected===skin.id));
-                const image=document.createElement('img');image.alt=skin.label;image.draggable=false;image.loading='lazy';image.decoding='async';
-                if(skin.src)image.src=skin.src;
-                else if(skin.community)nxCommunityLoad(skin.id).then(record=>{if(image.isConnected&&record?.hat===skin.hat)image.src=record.src;});
-                else {image.dataset.nxOriginal=String(active);const src=nxNativeOriginal(active);if(src)image.src=src;else image.style.visibility='hidden';}
-                const label=document.createElement('span');label.textContent=skin.label;
-                if(skin.realistic){card.style.borderColor='#9b8964';card.title='Realistic material illustration';}
-                card.append(image,label);card.addEventListener('click',e=>{
-                    e.stopPropagation();
-                    if(active===14){cfg.winterHatSkin=skin.id;if(skin.id!=='original')winterHatImage(skin.id);patchWinterHatUi();publishPeerPosition(performance.now());}
-                    else {if(!cfg.hatSkins||typeof cfg.hatSkins!=='object'||Array.isArray(cfg.hatSkins))cfg.hatSkins={};cfg.hatSkins[active]=skin.id;nxHatImage(active);nxHatShopUi();publishPeerPosition(performance.now());}
-                    save();render();
-                });
-                const actions=document.createElement('div');actions.className='nx-skin-actions';
-                actions.append(nxSkinStar(active,skin.id,skin.label,render),createHatCopyButton(image,skin.label));
-                if(skin.community){const remove=document.createElement('button');remove.type='button';remove.className='aio-skin-copy aio-community-remove';remove.textContent='×';remove.title='Remove from collection';remove.setAttribute('aria-label',remove.title);remove.addEventListener('click',e=>{e.stopPropagation();nxCommunitySetOwned(skin,false);render();});actions.append(remove);}
-                tile.append(card,actions);grid.append(tile);
-            }
-            if(!skins.length){const empty=document.createElement('p');empty.className='aio-hat-selected';empty.textContent=source==='players'?'Add skins from Community.':'No skins in this category';grid.append(empty);}
-            status.textContent='Selected: '+(all.find(x=>x.id===selected)?.label||'Original');
-        }
-        function syncTabs(){
             const owned=nxCommunityOwned();
-            const ids=NX_HAT_FAMILIES.filter(([id])=>id===14||nxHatCatalog.get(id)?.length||owned.some(x=>x.hat===id));
-            if(!ids.some(([id])=>id===active))active=1;
-            const key=ids.map(([id])=>id).join(',');if(tabs.dataset.hats===key)return;tabs.dataset.hats=key;tabs.replaceChildren();
-            for(const [id,name] of ids){const tab=document.createElement('button');tab.type='button';tab.className='aio-skin-tab';tab.dataset.hatId=id;tab.textContent=name;tab.addEventListener('click',()=>{active=id;render();});tabs.append(tab);}
+            for(const [active,category] of NX_HAT_FAMILIES){
+                const group=document.createElement('div');group.className='aio-community-category';
+                const header=document.createElement('button');header.type='button';header.className='aio-skin-tab aio-community-category-toggle';
+                const body=document.createElement('div');
+                const status=document.createElement('p');status.className='aio-hat-selected';status.dataset.nxHatSelected=String(active);
+                const grid=document.createElement('div');grid.className='aio-skin-grid';
+                const ownCommunity=owned.filter(x=>x.hat===active).map(meta=>({...meta,community:true,src:nxCommunityLookup(meta.id,meta.hat)?.src}));
+                const all=[...(active===14?ALL_WINTER_SKINS:[{id:'original',label:'Original'},...(nxHatCatalog.get(active)||[])]),...ownCommunity];
+                const skins=nxSkinSort(nxSkinFilter(all,source),active);
+                const paint=()=>{const closed=collapsed.has(active);body.hidden=closed;header.textContent=(closed?'▸ ':'▾ ')+category+' ('+skins.length+')';header.setAttribute('aria-expanded',String(!closed));};
+                header.addEventListener('click',()=>{if(collapsed.has(active))collapsed.delete(active);else collapsed.add(active);paint();});
+                paint();body.append(status,grid);group.append(header,body);catalog.append(group);
+                const selected=active===14?cfg.winterHatSkin:(cfg.hatSkins?.[active]||'original');
+                for(const skin of skins){
+                    const tile=document.createElement('div');tile.className='aio-skin-tile';
+                    const card=document.createElement('button');card.type='button';card.className='aio-skin-card';
+                    if(active===14)card.dataset.winterSkin=skin.id;
+                    card.classList.toggle('aio-skin-active',selected===skin.id);card.setAttribute('aria-pressed',String(selected===skin.id));
+                    const image=document.createElement('img');image.alt=skin.label;image.draggable=false;image.loading='lazy';image.decoding='async';
+                    if(skin.src)image.src=skin.src;
+                    else if(skin.community)nxCommunityLoad(skin.id).then(record=>{if(image.isConnected&&record?.hat===skin.hat)image.src=record.src;});
+                    else {image.dataset.nxOriginal=String(active);const src=nxNativeOriginal(active);if(src)image.src=src;else image.style.visibility='hidden';}
+                    const label=document.createElement('span');label.textContent=skin.label;
+                    if(skin.realistic){card.style.borderColor='#9b8964';card.title='Realistic material illustration';}
+                    card.append(image,label);card.addEventListener('click',e=>{
+                        e.stopPropagation();
+                        if(active===14){cfg.winterHatSkin=skin.id;if(skin.id!=='original')winterHatImage(skin.id);patchWinterHatUi();publishPeerPosition(performance.now());}
+                        else {if(!cfg.hatSkins||typeof cfg.hatSkins!=='object'||Array.isArray(cfg.hatSkins))cfg.hatSkins={};cfg.hatSkins[active]=skin.id;nxHatImage(active);nxHatShopUi();publishPeerPosition(performance.now());}
+                        save();render();
+                    });
+                    const actions=document.createElement('div');actions.className='nx-skin-actions';
+                    actions.append(nxSkinStar(active,skin.id,skin.label,render),createHatCopyButton(image,skin.label));
+                    if(skin.community){const remove=document.createElement('button');remove.type='button';remove.className='aio-skin-copy aio-community-remove';remove.textContent='×';remove.title='Remove from collection';remove.setAttribute('aria-label',remove.title);remove.addEventListener('click',e=>{e.stopPropagation();nxCommunitySetOwned(skin,false);render();});actions.append(remove);}
+                    tile.append(card,actions);grid.append(tile);
+                }
+                if(!skins.length){const empty=document.createElement('p');empty.className='aio-hat-selected';empty.textContent=source==='players'?'Add skins from Community.':'No skins in this category';grid.append(empty);}
+                status.textContent='Selected: '+(all.find(x=>x.id===selected)?.label||'Original');
+            }
         }
-        section.append(title,communityButton,sources,tabs,status,grid,community);render();return section;
+        section.append(title,communityButton,sources,catalog,community);render();return section;
     }
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',nxHatShopUi,{once:true});else nxHatShopUi();
     if(selectedWinterSkin().id!=='original')winterHatImage(selectedWinterSkin().id);
