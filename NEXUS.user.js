@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.142
+// @version      3.9.143
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.142';
+    const NX_VERSION='3.9.143';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -1572,6 +1572,44 @@
         const result=btoa(raw);if(result.length>90000)throw Error('Skin exceeds upload limit');
         return result;
     }
+    function nxCommunityUploadName(value){
+        return typeof value==='string'&&value.trim().length>=1&&value.trim().length<=32&&!/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(value)?value.trim():null;
+    }
+    function nxCommunityStoredDeflate(raw){
+        // RFC 1950/1951 zlib stream with bounded stored blocks. No browser
+        // encoder, canvas PNG metadata, or third-party dependency is needed.
+        const out=new Uint8Array(2+raw.length+5*Math.ceil(raw.length/65535)+4);
+        out[0]=0x78;out[1]=0x01;let p=2,a=1,b=0;
+        for(let i=0;i<raw.length;){
+            const n=Math.min(65535,raw.length-i),inv=n^65535;
+            out[p++]=i+n===raw.length?1:0;out[p++]=n&255;out[p++]=n>>>8;out[p++]=inv&255;out[p++]=inv>>>8;
+            out.set(raw.subarray(i,i+n),p);p+=n;i+=n;
+        }
+        for(const v of raw){a=(a+v)%65521;b=(b+a)%65521;}
+        new DataView(out.buffer).setUint32(p,((b<<16)|a)>>>0);
+        return out;
+    }
+    function nxCommunityPngChunk(type,data){
+        const bytes=new Uint8Array(12+data.length),v=new DataView(bytes.buffer);
+        v.setUint32(0,data.length);for(let i=0;i<4;i++)bytes[4+i]=type.charCodeAt(i);
+        bytes.set(data,8);v.setUint32(8+data.length,nxCommunityCRC(bytes,4,8+data.length));return bytes;
+    }
+    async function nxCommunityEncodeUpload(rgba,layout){
+        if(!rgba||rgba.length!==128*128*4)throw Error('Invalid 128 × 128 artwork');
+        // Explicit RGBA8 scanlines, filter 0, noninterlaced. Preserve every
+        // normalized pixel including alpha, and carry the existing alignment.
+        const raw=new Uint8Array(128*(1+128*4));
+        for(let y=0;y<128;y++)raw.set(rgba.subarray(y*512,(y+1)*512),y*513+1);
+        let packed=null;
+        if(typeof CompressionStream==='function'&&typeof Blob==='function'&&typeof Response==='function'){
+            try{packed=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());}catch{}
+        }
+        if(!packed||!packed.length||packed.length>65680)packed=nxCommunityStoredDeflate(raw);
+        const header=new Uint8Array(13),v=new DataView(header.buffer);v.setUint32(0,128);v.setUint32(4,128);header[8]=8;header[9]=6;
+        const parts=[new Uint8Array([137,80,78,71,13,10,26,10]),nxCommunityPngChunk('IHDR',header),nxCommunityPngChunk('IDAT',packed),nxCommunityPngChunk('IEND',new Uint8Array(0))];
+        let binary='';for(const part of parts)for(let i=0;i<part.length;i+=8192)binary+=String.fromCharCode(...part.subarray(i,i+8192));
+        return nxCommunityWriteLayout(btoa(binary),layout);
+    }
     function nxCommunityFullFrame(args,sourceW,sourceH){
         if(!(sourceW>0&&sourceH>0))return null;
         if(args.length===4){
@@ -2688,19 +2726,22 @@
         cancel.addEventListener('click',()=>{stopTest();editor.hidden=true;});
         publish.addEventListener('click',async()=>{
             if(publish.disabled||!inputImage)return;
-            const label=name.value.trim(),hat=Number(filter.value);
-            if(!label||label.length>32||!nxCommunityHat(hat)){status.textContent='Choose a hat and a skin name';return;}
+            const label=nxCommunityUploadName(name.value),hat=Number(filter.value);
+            if(!nxCommunityHat(hat)){status.textContent='Choose a valid hat category';return;}
+            if(!label){status.textContent='Enter a skin name of 1–32 characters without invisible control characters';return;}
             draw();
             const rgba=output.getContext('2d').getImageData(0,0,128,128).data;
             let transparent=0,visible=0;for(let i=3;i<rgba.length;i+=4){if(rgba[i]<20)transparent++;if(rgba[i]>100)visible++;}
             if(transparent<164||visible<164){status.textContent='Use a transparent image with a visible hat';return;}
-            let png;try{png=nxCommunityWriteLayout(output.toDataURL('image/png').split(',')[1],editorLayout());}catch(e){status.textContent=e.message;return;}
-            publishing=true;publish.disabled=true;updateBackgroundButtons();status.textContent='Publishing…';
+            const layout=editorLayout();
+            publishing=true;publish.disabled=true;updateBackgroundButtons();status.textContent='Preparing PNG…';
             try{
+                const png=await nxCommunityEncodeUpload(rgba,layout);
+                status.textContent='Publishing…';
                 const base=await nxCommunityBase(),result=await nxCommunityFetch(base+'/skins',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label,hat,png})});
                 const meta=nxCommunityMeta(result);if(!meta||meta.hat!==hat)throw Error('Invalid publication');
                 nxCommunityCacheRecord(meta,png);stopTest();editor.hidden=true;await refresh();status.textContent='Published';
-            }catch(e){status.textContent=e.message;}finally{publishing=false;publish.disabled=!inputImage;updateBackgroundButtons();}
+            }catch(e){status.textContent=e.message==='Use a 128px PNG and a valid hat name'?'Server rejected the normalized 128 × 128 PNG or name. Try another name; if it persists, report the error to the NEXUS owner.':e.message;}finally{publishing=false;publish.disabled=!inputImage;updateBackgroundButtons();}
         });
         panel.append(heading,toolbar,editor,status,grid,pager);
         panel.open=()=>{panel.hidden=false;if(!opened){opened=true;refresh();}else render();if(!editor.hidden)draw();};
