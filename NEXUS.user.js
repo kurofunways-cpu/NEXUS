@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.147
+// @version      3.9.148
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.147';
+    const NX_VERSION='3.9.148';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -403,7 +403,8 @@
     // Remember legal upgrade choices, scoped to the current game mode.
     // Protocol: server JSON [14, options], client binary [14, item], server clear 34.
     let upgradeOffer=null,upgradePending=null,upgradeMode=null,upgradeHudAnchor=null,upgradeHudButton=null,upgradeRespawn=null,upgradeRespawnObserver=null;
-    function upgradeReset(){upgradeOffer=null;upgradePending=null;upgradeMode=null;upgradeHudAnchor=null;upgradeClearRespawn();}
+    let upgradeAim=null;
+    function upgradeReset(){upgradeAimStop(false);upgradeOffer=null;upgradePending=null;upgradeMode=null;upgradeHudAnchor=null;upgradeClearRespawn();}
     function upgradeKey(items){
         if(!Array.isArray(items)||!items.length||items.length>64||items.some(x=>!Number.isInteger(x)||x<0||x>254))return null;
         return [...new Set(items)].sort((a,b)=>a-b).join(',');
@@ -433,18 +434,85 @@
         const key=upgradeKey(items);if(key===null)return;
         if(upgradeOffer?.key===key)return;
         // A new server offer replaces the old one; never guess a choice.
-        upgradePending=null;
-        upgradeOffer={key,items:[...new Set(items)],sent:false,readyAt:performance.now()+60};
+        upgradeAimStop(true);upgradePending=null;
+        upgradeOffer={key,items:[...new Set(items)],sent:false,readyAt:performance.now()+60,icons:[],aimTried:false};
         setTimeout(upgradeReplay,60);
     }
+    // Observe the actual canvas item positions; never move the physical cursor.
+    function upgradeCaptureIcon(canvas,b,now){
+        const offer=upgradeOffer;if(!offer||offer.sent||!b||!canvas.width||!canvas.height||!cfg.rememberUpgrades)return;
+        const x=b.x+b.w/2,y=b.y+b.h/2;
+        offer.icons=offer.icons.filter(v=>v.canvas===canvas&&now-v.at<=120);
+        const duplicate=offer.icons.find(v=>Math.abs(v.x-x)<Math.max(3,Math.min(v.w,b.w)*.25)&&Math.abs(v.y-y)<Math.max(3,Math.min(v.h,b.h)*.25));
+        const icon={canvas,x,y,w:b.w,h:b.h,at:now,width:canvas.width,height:canvas.height};
+        if(duplicate)Object.assign(duplicate,icon);else if(offer.icons.length<64)offer.icons.push(icon);
+    }
+    function upgradeAimTarget(offer,id,now){
+        const canvas=get('game-canvas');if(!canvas||!canvas.isConnected)return null;
+        const icons=offer.icons.filter(v=>v.canvas===canvas&&v.width===canvas.width&&v.height===canvas.height&&now-v.at<=120);
+        // Only map a complete, single row in server-offer order.
+        if(icons.length!==offer.items.length||!icons.length)return null;
+        icons.sort((a,b)=>a.x-b.x);
+        if(icons.some((v,i)=>Math.abs(v.y-icons[0].y)>Math.min(v.h,icons[0].h)*.55||
+            i>0&&v.x-icons[i-1].x<Math.min(v.w,icons[i-1].w)*.4))return null;
+        const icon=icons[offer.items.indexOf(id)];if(!icon)return null;
+        const rect=canvas.getBoundingClientRect();if(!(rect.width>0&&rect.height>0))return null;
+        return Math.atan2((icon.y/canvas.height-.5)*rect.height,(icon.x/canvas.width-.5)*rect.width);
+    }
+    function upgradeAimAllowed(){
+        return !!(cfg.rememberUpgrades&&alive&&!document.hidden&&!blocked()&&!automationBlocked()&&
+            ownPosition&&performance.now()-lastPlayerTick<=1000&&!creatorPending&&!millJob&&!holdOneDown&&!holdSpinActive&&
+            !attacking&&!autoAttacking&&!qOneDown&&!foodKeyDown&&!manualSelection&&!capture&&
+            !nxPadState?.visualAim?.active&&!nxPadState?.attackOwned&&!nxPadState?.buildType&&!creatorDirectionActive(performance.now()));
+    }
+    function upgradeAimStop(restore=true){
+        const v=upgradeAim;if(!v)return;upgradeAim=null;
+        if(v.timer!=null)clearTimeout(v.timer);
+        if(restore&&alive&&ws===v.socket&&creatorLife===v.life&&ws.readyState===1&&!creatorPending&&!millJob&&!holdSpinActive&&!creatorDirectionActive(performance.now())){
+            const direction=aim||v.restore;
+            if(direction?.length===2)try{send(13,...direction);}catch{}
+        }
+    }
+    function upgradeVisualAim(){
+        const v=upgradeAim,now=performance.now();
+        return v&&v.socket===ws&&v.life===creatorLife&&now<=v.until&&upgradeAimAllowed()?v:null;
+    }
+    function upgradeAimPacket(p,data){
+        const v=upgradeAim;if(!v||!p)return data;
+        if([0,2,8,9,14,18,19,23].includes(p[0])){upgradeAimStop(true);return data;}
+        if(p[0]===13&&p.length===3&&upgradeVisualAim())return new Uint8Array([13,...v.direction]);
+        return data;
+    }
+    function upgradeAimStart(offer,id,angle,now){
+        const restore=(aim||serverAim)?.slice();if(!restore||!Number.isFinite(angle))return false;
+        const base=(restore[0]|restore[1]<<8)*spinTau/65535-Math.PI;
+        const v={offer,id,angle,base,offset:0,started:now,until:now+450,selectAt:now+110,socket:ws,life:creatorLife,restore,direction:spinAngleBytes(angle),timer:null,upgrade:true};
+        upgradeAim=v;offer.aimTried=true;
+        try{send(13,...v.direction);}catch{upgradeAimStop(false);return false;}
+        v.timer=setTimeout(upgradeReplay,110);return true;
+    }
     function upgradeReplay(){
-        const offer=upgradeOffer,profile=upgradeProfile();
+        const offer=upgradeOffer,profile=upgradeProfile(),now=performance.now();
+        if(upgradeAim&&(!upgradeAimAllowed()||now>upgradeAim.until||upgradeAim.socket!==ws||upgradeAim.life!==creatorLife))upgradeAimStop(true);
         if(!cfg.rememberUpgrades||automationBlocked()||!offer||offer.sent||upgradePending||!profile||
-            creatorPending||millJob||ws.bufferedAmount>=2048||performance.now()<offer.readyAt)return;
+            creatorPending||millJob||ws.bufferedAmount>=2048||now<offer.readyAt)return;
         const id=profile[offer.key];
         if(!Number.isInteger(id)||!offer.items.includes(id))return;
+        if(upgradeAim&&(upgradeAim.offer!==offer||upgradeAim.id!==id))upgradeAimStop(true);
+        if(upgradeAim&&now<upgradeAim.selectAt)return;
+        if(!offer.aimTried&&upgradeAimAllowed()){
+            const angle=upgradeAimTarget(offer,id,now);
+            if(angle!==null&&upgradeAimStart(offer,id,angle,now))return;
+            if(angle===null&&now<offer.readyAt+250){offer.retryTimer??=setTimeout(()=>{offer.retryTimer=null;upgradeReplay();},50);return;}
+        }
         upgradeChosen(id);
-        try{send(14,id);}catch{upgradePending=null;offer.sent=false;}
+        try{
+            send(14,id);
+            if(upgradeAim?.offer===offer){
+                const v=upgradeAim;v.until=now+180;clearTimeout(v.timer);
+                v.timer=setTimeout(()=>{if(upgradeAim===v)upgradeAimStop(true);},180);
+            }
+        }catch{upgradePending=null;offer.sent=false;upgradeAimStop(true);}
     }
     function upgradeClearRespawn(){
         upgradeRespawn=null;upgradeRespawnObserver?.disconnect();upgradeRespawnObserver=null;
@@ -908,7 +976,7 @@
         // Cache native aim even when the decorative spin owns the idle angle.
         // Preserve the native attack payload and give actual attacks priority.
         if(p&&this===ws&&holdSpinActive&&!holdSpinBeforeNativePacket(p))return;
-        const result = originalSend.call(this,this===ws?creatorDirectionPacket(p,data,performance.now()):data);
+        const result = originalSend.call(this,this===ws?creatorDirectionPacket(p,upgradeAimPacket(p,data),performance.now()):data);
         if (p && this === ws) {
             if(p[0]===5&&p.length===2)noteNativeHatRequest(this,p[1],performance.now());
             if (p[0] === 14 && p.length === 2) {
@@ -3860,6 +3928,11 @@
             }
             markSprite(this);
             nxRankCacheAsset(this,img,args);
+            // Observe actual upgrade icon coordinates independently of Slate.
+            if(alive&&upgradeOffer&&!upgradeOffer.sent&&cfg.rememberUpgrades&&this.canvas?.id==='game-canvas'&&img&&hudAssetKind(img.currentSrc||img.src)==='item'){
+                const d=args.length===8?args.slice(4):args.length===4?args:args.length===2?[...args,img.naturalWidth||img.width,img.naturalHeight||img.height]:null;
+                if(d){const b=box(this,...d);if(b&&hudAssetZone('item',b,this.canvas.width,this.canvas.height)==='upgrade')upgradeCaptureIcon(this.canvas,b,performance.now());}
+            }
             // Capture the real wood icon bounds even when the Slate theme is off.
             if(alive&&this.canvas?.id==='game-canvas'&&img){
                 const src=img.currentSrc||img.src||'';
@@ -4866,8 +4939,9 @@
         return Math.atan2(point.y-innerHeight/2,point.x-innerWidth/2);
     }
     window.addEventListener('mousemove',e=>{
-        if(e.isTrusted)holdSpinMouse={x:e.clientX,y:e.clientY};
+        if(e.isTrusted){upgradeAimStop(true);holdSpinMouse={x:e.clientX,y:e.clientY};}
     },true);
+    window.addEventListener('pointerdown',e=>{if(e.isTrusted)upgradeAimStop(true);},true);
     // The local player is predicted from the real mouse, independently of
     // the server angle. Rotate only the local avatar's canvas transform.
     function spinVisualAngle(now=performance.now()){
@@ -4930,7 +5004,7 @@
         const rotate=proto.rotate,transform=proto.transform,modified=new WeakMap(),localTracks=new WeakMap(),padTracks=new WeakMap(),mouseTracks=new WeakMap();
         proto.rotate=function(angle){
             if(this.canvas?.id!=='game-canvas'||!Number.isFinite(angle))return rotate.call(this,angle);
-            const prior=modified.get(this),padAim=nxPadVisualAim(),mouseAim=padAim?null:nxHoldMouseVisual(performance.now());
+            const prior=modified.get(this),padAim=upgradeVisualAim()||nxPadVisualAim(),mouseAim=padAim?null:nxHoldMouseVisual(performance.now());
             if(!holdSpinActive&&!padAim&&!mouseAim&&!prior)return rotate.call(this,angle);
             const matrix=this.getTransform();
             if(prior){
@@ -4968,7 +5042,7 @@
                 padTracks.set(this,{...pivot,offset:result.offset,nativeBase:result.nativeBase});
                 const out=rotate.call(this,result.angle);
                 modified.set(this,{native:angle,applied:result.angle,after:this.getTransform()});
-                nxPadVisualStats.draws++;nxPadVisualStats.lastAt=now;nxPadVisualStats.lastNative=angle;nxPadVisualStats.lastApplied=result.angle;nxPadVisualStats.swing=result.swing;nxPadVisualStats.kind='rotate';
+                if(!padAim.upgrade){nxPadVisualStats.draws++;nxPadVisualStats.lastAt=now;nxPadVisualStats.lastNative=angle;nxPadVisualStats.lastApplied=result.angle;nxPadVisualStats.swing=result.swing;nxPadVisualStats.kind='rotate';}
                 return out;
             }
             if(!holdSpinActive||!alive||!ownPosition||document.hidden)return rotate.call(this,angle);
@@ -5026,7 +5100,7 @@
         // with zero translation through the same local-pivot guard.
         if(typeof transform==='function')proto.transform=function(a,b,c,d,e,f){
             if(this.canvas?.id!=='game-canvas'||!(Math.abs(e)<1e-8&&Math.abs(f)<1e-8&&Math.abs(a-d)<1e-6&&Math.abs(b+c)<1e-6&&Math.abs(a*a+b*b-1)<1e-6))return transform.apply(this,arguments);
-            const pad=nxPadVisualAim(),mouse=pad?null:nxHoldMouseVisual(performance.now());
+            const pad=upgradeVisualAim()||nxPadVisualAim(),mouse=pad?null:nxHoldMouseVisual(performance.now());
             if((pad||mouse||holdSpinActive||modified.has(this))&&(Math.abs(b)>1e-8||Math.abs(a-1)>1e-8||!!pad||!!mouse||holdSpinActive)){
                 const count=nxPadVisualStats.draws;
                 const out=proto.rotate.call(this,Math.atan2(b,a));
