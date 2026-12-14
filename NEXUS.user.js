@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.164
+// @version      3.9.165
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.164';
+    const NX_VERSION='3.9.165';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -140,6 +140,7 @@
     let peerRetryAt=0, peerLastSent=0, peerStatus='Disabled',peerRelayGear=false,peerRelayRank=false,peerRelayArrowVisibility=false,peerHelloAt=-Infinity;
     let peerRoomTag='', peerSent=0, peerReceived=0, peerAccepted=0, peerRoomCount=null, peerLastAck=0;
     const nexusPeers=new Map(), nexusArrows=new Map();
+    let peerRelayAccounts=false,peerAccountAt=-Infinity,peerAccountBound=false;
     const peerPlayerNames=new WeakMap();
     let peerHatList=null,peerHatListText='',peerHatDrag=null;
     function peerHatClamp(x,y,w,h,vw,vh){
@@ -326,7 +327,7 @@
     }
     function disconnectPeers(){
         peerEpoch++;peerConnectPending=false;
-        const s=peerSocket;peerSocket=null;peerKey='';peerLastSent=0;peerRelayGear=false;peerRelayRank=false;peerRelayArrowVisibility=false;peerHelloAt=-Infinity;
+        const s=peerSocket;peerSocket=null;peerKey='';peerLastSent=0;peerRelayGear=false;peerRelayRank=false;peerRelayArrowVisibility=false;peerHelloAt=-Infinity;peerRelayAccounts=false;peerAccountAt=-Infinity;peerAccountBound=false;
         peerRoomTag='';peerSent=peerReceived=peerAccepted=peerLastAck=0;peerRoomCount=null;
         nexusPeers.clear();clearPeerArrows();
         if(s)try{s.close(1000,'Leaving room');}catch{}
@@ -341,14 +342,20 @@
         if(!m||typeof m!=='object')return;
         if(m.t==='status'){
             peerRelayGear=m.gearSkins===1;peerRelayRank=m.rankBadges===1;peerRelayArrowVisibility=m.arrowVisibility===1;
+            peerRelayAccounts=m.accounts===1&&nxAccountRelayTrusted();
             if(Number.isInteger(m.count)&&m.count>=1&&m.count<=64&&Number.isInteger(m.accepted)&&m.accepted>=0){peerRoomCount=m.count;peerAccepted=m.accepted;peerLastAck=now;}
+            return;
+        }
+        if(m.t==='account-status'){
+            peerAccountBound=peerRelayAccounts&&nxAccountRelayTrusted()&&m.ok===true&&m.accountId===nxAccountSession?.account.id;
             return;
         }
         if(typeof m.id!=='string'||!/^[a-f0-9-]{36}$/i.test(m.id))return;
         if(m.t==='leave'){nexusPeers.delete(m.id);return;}
         if(m.t!=='position'||!validPeerPosition(m.x,m.y))return;
         if(nexusPeers.size>=64&&!nexusPeers.has(m.id))return;
-        nexusPeers.set(m.id,{x:m.x,y:m.y,at:now,gameId:validGamePlayerId(m.gameId)?m.gameId:null,hatSkin:validWinterSkin(m.hatSkin)?m.hatSkin:'original',gear:validatedPeerGear(m.gear),rank:nxRankId(m.rank),showYellow:m.showYellow!==false});peerReceived++;nxRankSchedule();
+        const account=peerRelayAccounts&&nxAccountRelayTrusted()&&nxAccountId(m.accountId)&&nxAccountName(m.accountName)?{accountId:m.accountId,accountName:m.accountName}:{};
+        nexusPeers.set(m.id,{...account,x:m.x,y:m.y,at:now,gameId:validGamePlayerId(m.gameId)?m.gameId:null,hatSkin:validWinterSkin(m.hatSkin)?m.hatSkin:'original',gear:validatedPeerGear(m.gear),rank:nxRankId(m.rank),showYellow:m.showYellow!==false});peerReceived++;nxRankSchedule();
     }
     async function connectPeers(options,key){
         peerConnectPending=true;
@@ -361,10 +368,10 @@
             peerRoomTag=room.slice(0,8);
             peerSent=peerReceived=peerAccepted=peerLastAck=0;peerRoomCount=null;
             const s=new NativeWebSocket(options.base+'/room/'+room);
-            peerSocket=s;peerRelayGear=false;peerRelayRank=false;peerRelayArrowVisibility=false;peerHelloAt=-Infinity;peerStatus='Connecting…';
+            peerSocket=s;peerRelayGear=false;peerRelayRank=false;peerRelayArrowVisibility=false;peerHelloAt=-Infinity;peerRelayAccounts=false;peerAccountAt=-Infinity;peerAccountBound=false;peerStatus='Connecting…';
             s.addEventListener('open',()=>{if(peerSocket===s){peerStatus='Connected';peerLastSent=-Infinity;publishPeerPosition(performance.now());}});
             s.addEventListener('message',e=>{if(peerSocket===s&&peerConfig()){acceptPeerMessage(e.data,performance.now());if(!document.hidden){renderNexusArrows(performance.now());renderPlayerArrow();}}});
-            s.addEventListener('close',()=>{if(peerSocket===s){peerSocket=null;peerRelayGear=false;peerRelayRank=false;peerRelayArrowVisibility=false;peerHelloAt=-Infinity;nexusPeers.clear();clearPeerArrows();peerRetryAt=performance.now()+5000;peerStatus='Disconnected · retrying';}});
+            s.addEventListener('close',()=>{if(peerSocket===s){peerSocket=null;peerRelayGear=false;peerRelayRank=false;peerRelayArrowVisibility=false;peerHelloAt=-Infinity;peerRelayAccounts=false;peerAccountAt=-Infinity;peerAccountBound=false;nexusPeers.clear();clearPeerArrows();peerRetryAt=performance.now()+5000;peerStatus='Disconnected · retrying';}});
             s.addEventListener('error',()=>{if(peerSocket===s){peerStatus='Connection failed';try{s.close();}catch{}}});
         }catch{if(epoch===peerEpoch){peerStatus='Connection failed';peerRetryAt=performance.now()+5000;}}
         finally{if(epoch===peerEpoch)peerConnectPending=false;}
@@ -404,9 +411,16 @@
         if(!peerRelayArrowVisibility&&now-peerHelloAt>=5000){
             try{originalSend.call(peerSocket,JSON.stringify({t:'hello',arrowVisibility:1}));peerHelloAt=now;}catch{}
         }
+        const identity=nxAccountSession?.share===true&&nxAccountToken(nxAccountSession.token)&&nxAccountRelayTrusted();
+        if(identity&&peerRelayAccounts&&now-peerAccountAt>=60000){
+            try{originalSend.call(peerSocket,JSON.stringify({t:'account',token:nxAccountSession.token}));peerAccountAt=now;}catch{}
+        }
         if(cfg.showNexusPeerArrows===false&&!peerRelayArrowVisibility)return;
         if(now-peerLastSent<425)return;
-        try{originalSend.call(peerSocket,JSON.stringify({t:'position',x:ownPosition.x,y:ownPosition.y,...(validGamePlayerId(myId)?{gameId:myId}:{}),hatSkin:validWinterSkin(selectedWinterSkin().id)?selectedWinterSkin().id:'original',...(peerRelayGear?{gear:ownPeerGear()}: {}),rank:nxRankId(cfg.visualRank),arrowVisibility:1,showYellow:cfg.showNexusPeerArrows!==false}));peerLastSent=now;peerSent++;}catch{}
+        // Never announce an account-linked cosmetic anonymously while the
+        // official relay is verifying the session. Guest skins remain free.
+        const suppress=identity&&!peerAccountBound;
+        try{originalSend.call(peerSocket,JSON.stringify({t:'position',x:ownPosition.x,y:ownPosition.y,...(validGamePlayerId(myId)?{gameId:myId}:{}),hatSkin:!suppress&&validWinterSkin(selectedWinterSkin().id)?selectedWinterSkin().id:'original',...(peerRelayGear&&!suppress?{gear:ownPeerGear()}: {}),rank:nxRankId(cfg.visualRank),arrowVisibility:1,showYellow:cfg.showNexusPeerArrows!==false}));peerLastSent=now;peerSent++;}catch{}
     }
     function setPeerYellowArrows(enabled){
         cfg.showNexusPeerArrows=!!enabled;save();
@@ -1722,9 +1736,103 @@
     let nxCommunityActive=0,nxCommunityBasePromise=null;
     const nxCommunityId=id=>typeof id==='string'&&/^u-[a-f0-9]{32}$/.test(id);
     const nxCommunityHat=id=>Number.isInteger(id)&&((id>=1&&id<=11)||id===14);
+    // Community identities and private local block preferences are separate
+    // from game nicknames, global HUD defaults and the creator session.
+    const nxAccountBase='https://nexus-peer-relay.kurofunways.workers.dev';
+    const nxAccountStorage='NEXUS.community.account.v1',nxBlockStorage='NEXUS.community.blocks.v1';
+    const nxAccountId=id=>typeof id==='string'&&/^a-[a-f0-9]{32}$/.test(id);
+    const nxAccountName=name=>typeof name==='string'&&/^[A-Za-z0-9_][A-Za-z0-9_.-]{2,23}$/.test(name)?name:null;
+    const nxAccountToken=token=>typeof token==='string'&&/^a-[a-f0-9]{32}\.[a-f0-9]{64}$/.test(token);
+    function nxAccountPublic(value){
+        return nxAccountId(value?.id)&&nxAccountName(value.name)?{id:value.id,name:value.name,suspended:value.suspended===true,banned:value.banned===true}:null;
+    }
+    function nxAccountRead(){
+        try{
+            const v=JSON.parse(localStorage.getItem(nxAccountStorage)||'null'),account=nxAccountPublic(v?.account);
+            return account&&!account.banned&&nxAccountToken(v.token)&&v.token.startsWith(account.id+'.')?{account,token:v.token,share:v.share===true}:null;
+        }catch{return null;}
+    }
+    let nxAccountSession=nxAccountRead(),nxAccountRevision=0;
+    function nxAccountSet(value,reconnect=true){
+        const prior=nxAccountSession;
+        nxAccountSession=value;nxAccountRevision++;
+        try{if(value)localStorage.setItem(nxAccountStorage,JSON.stringify(value));else localStorage.removeItem(nxAccountStorage);}catch{}
+        if(reconnect&&(prior?.token!==value?.token||prior?.share!==value?.share)){
+            disconnectPeers();peerTick();
+        }
+    }
+    async function nxAccountRequest(action,body={},token=''){
+        if(!['register','login','session','logout','remove'].includes(action))throw Error('Invalid account action');
+        try{return await nxCommunityFetch(nxAccountBase+'/skins/account/'+action,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',...(nxAccountToken(token)?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)});}
+        catch(e){if(e.status===401&&token&&nxAccountSession?.token===token)nxAccountSet(null);throw e;}
+    }
+    async function nxAccountAuthenticate(action,name,password,accept,share){
+        const revision=nxAccountRevision,result=await nxAccountRequest(action,{name,password,accept});
+        const account=nxAccountPublic(result.account);
+        if(!account||account.banned||!nxAccountToken(result.token)||!result.token.startsWith(account.id+'.'))throw Error('Invalid account response');
+        if(revision!==nxAccountRevision)throw Error('Account changed; retry');
+        nxAccountSet({account,token:result.token,share:share===true});return account;
+    }
+    async function nxAccountCheck(){
+        const session=nxAccountSession;if(!session)return null;
+        const result=await nxAccountRequest('session',{},session.token),account=nxAccountPublic(result.account);
+        if(!account||account.id!==session.account.id||account.banned)throw Error('Invalid account response');
+        if(nxAccountSession?.token===session.token)nxAccountSet({...nxAccountSession,account},false);
+        return account;
+    }
+    function nxAccountRelayTrusted(socket=peerSocket){
+        try{return new URL(socket?.url||'').origin===nxAccountBase.replace('https:','wss:');}catch{return false;}
+    }
+    function nxBlockRead(){
+        const out=new Map();
+        try{
+            const rows=JSON.parse(localStorage.getItem(nxBlockStorage)||'[]');
+            if(Array.isArray(rows))for(const r of rows.slice(0,200)){
+                if(!nxAccountId(r?.id)||!nxAccountName(r.name))continue;
+                const skins={};
+                for(const [hat,id] of Object.entries(r.skins||{}))if(nxCommunityHat(Number(hat))&&typeof id==='string'&&/^[a-z0-9][a-z0-9-]{0,47}$/.test(id))skins[hat]=id;
+                out.set(r.id,{id:r.id,name:r.name,skins});
+            }
+        }catch{}
+        return out;
+    }
+    const nxBlockedUsers=nxBlockRead();
+    function nxBlockSave(){try{localStorage.setItem(nxBlockStorage,JSON.stringify([...nxBlockedUsers.values()]));}catch{}}
+    function nxBlockUser(id,name){
+        if(!nxAccountId(id)||!nxAccountName(name)||id===nxAccountSession?.account.id)return false;
+        if(!nxBlockedUsers.has(id)&&nxBlockedUsers.size>=200)throw Error('Blocked users list is full');
+        if(!nxBlockedUsers.has(id)){nxBlockedUsers.set(id,{id,name,skins:{}});nxBlockSave();}
+        return true;
+    }
+    function nxBlockRemove(id){nxBlockedUsers.delete(id);nxBlockSave();}
+    function nxBlockChoices(hat){
+        const built=hat===14?ALL_WINTER_SKINS:(nxHatCatalog.get(hat)||[]);
+        return [{id:'original',label:'Original'},...built.filter(x=>x.id!=='original'),...nxCommunityOwned().filter(x=>x.hat===hat&&!nxBlockedUsers.has(x.ownerId))];
+    }
+    function nxBlockedSkin(id,hat){
+        const block=nxBlockedUsers.get(id);if(!block)return null;
+        const selected=block.skins[hat];
+        if(!selected||selected==='original')return null;
+        if(nxCommunityId(selected)){
+            const record=nxCommunityInstalled(selected,hat)&&nxCommunityLookup(selected,hat);
+            return record&&!nxBlockedUsers.has(record.ownerId)?record.id:null;
+        }
+        return (hat===14?ALL_WINTER_SKINS:nxHatCatalog.get(hat))?.some(x=>x.id===selected)?selected:null;
+    }
+    function nxBlockSetSkin(id,hat,skin){
+        const block=nxBlockedUsers.get(id);
+        if(!block||!nxCommunityHat(hat)||!nxBlockChoices(hat).some(x=>x.id===skin))return false;
+        if(skin==='original')delete block.skins[hat];else block.skins[hat]=skin;
+        nxBlockSave();return true;
+    }
+    function nxCommunityVisiblePeerSkin(id,hat){
+        const record=nxCommunityLookup(id,hat);
+        return record&&!nxBlockedUsers.has(record.ownerId)?record.id:null;
+    }
     function nxCommunityMeta(data){
         if(!data||!nxCommunityId(data.id)||!nxCommunityHat(data.hat)||typeof data.label!=='string'||data.label.length<1||data.label.length>32||/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(data.label))return null;
-        return {id:data.id,hat:data.hat,label:data.label};
+        const owner=nxAccountId(data.ownerId)&&nxAccountName(data.ownerName)?{ownerId:data.ownerId,ownerName:data.ownerName}:{};
+        return {id:data.id,hat:data.hat,label:data.label,...owner};
     }
     async function nxCommunityBase(){
         if(publishedRelay){const u=new URL(publishedRelay);u.protocol='https:';return u.href.replace(/\/+$/,'');}
@@ -1977,6 +2085,7 @@
         const src='data:image/png;base64,'+png,old=nxCommunityCache.get(meta.id);
         const same=old&&old.src===src&&old.hat===meta.hat;
         const record=same?old:{...meta,src,community:true,layout:nxCommunityPngLayout(png)};
+        if(same){record.ownerId=meta.ownerId;record.ownerName=meta.ownerName;}
         record.expires=Date.now()+60000;
         if(old&&!same){nxHatImages.delete(meta.id);winterHatImages.delete(meta.id);}
         nxCommunityCache.delete(meta.id);nxCommunityCache.set(meta.id,record);
@@ -2035,9 +2144,10 @@
         if(!wearer||wearer.id===self)return null;
         const exact=[...peers.values()].filter(p=>validGamePlayerId(p.gameId)&&p.gameId===wearer.id&&now>=p.at&&now-p.at<=3500);
         if(exact.length!==1)return null;
+        if(nxBlockedUsers.has(exact[0].accountId))return nxBlockedSkin(exact[0].accountId,hat);
         const gear=exact[0].gear;
         if(!Array.isArray(gear)||gear[0]!==hat||!nxCommunityId(gear[1]))return null;
-        return nxCommunityLookup(gear[1],hat)?.id||null;
+        return nxCommunityVisiblePeerSkin(gear[1],hat);
     }
     function nxHatChoice(id){
         const selected=cfg.hatSkins?.[id];
@@ -2090,7 +2200,7 @@
             }else if(!Number.isFinite(wearer.x)||!Number.isFinite(wearer.y)||
                 Math.hypot(wearer.x-p.x,wearer.y-p.y)<=350)return null;
         }
-        return nxCommunityId(id)?nxCommunityLookup(id,hat)?.id||null:id;
+        return nxCommunityId(id)?nxCommunityVisiblePeerSkin(id,hat):id;
     }
     function nxPeerSkinForWearer(id,wearer,self,own,peers,now){
         if(!wearer)return null;
@@ -2099,9 +2209,10 @@
         const exact=[...peers.values()].filter(p=>validGamePlayerId(p.gameId)&&p.gameId===wearer.id&&now>=p.at&&now-p.at<=3500);
         if(exact.length===0)return nxNonPeerSkin(id,wearer,self,peers,now);
         if(exact.length!==1)return null;
+        if(nxBlockedUsers.has(exact[0].accountId))return nxBlockedSkin(exact[0].accountId,id);
         const gear=validatedPeerGear(exact[0].gear);
         if(gear?.[0]!==id)return null;
-        return nxCommunityId(gear[1])?nxCommunityLookup(gear[1],id)?.id||null:gear[1];
+        return nxCommunityId(gear[1])?nxCommunityVisiblePeerSkin(gear[1],id):gear[1];
     }
     function nxHatImage(id,skinId=nxHatChoice(id)?.id){
         const skin=nxCommunityId(skinId)?nxCommunityLookup(skinId,id):nxHatCatalog.get(id)?.find(s=>s.id===skinId);if(!skin)return null;
@@ -2539,7 +2650,11 @@
         // rather than requiring relay coordinates to match every rendered frame.
         // Expire with the same lifetime as the existing peer connection.
         const exact=[...peers.values()].filter(p=>validGamePlayerId(p.gameId)&&p.gameId===wearer.id&&now>=p.at&&now-p.at<=3500);
-        if(exact.length===1){const gear=exact[0].gear;if(gear?.[0]===14&&nxCommunityId(gear[1]))return nxCommunityLookup(gear[1],14)?.id||'original';return validWinterSkin(exact[0].hatSkin)?exact[0].hatSkin:'original';}
+        if(exact.length===1){
+            if(nxBlockedUsers.has(exact[0].accountId))return nxBlockedSkin(exact[0].accountId,14)||'original';
+            const gear=exact[0].gear;if(gear?.[0]===14&&nxCommunityId(gear[1]))return nxCommunityVisiblePeerSkin(gear[1],14)||'original';
+            return validWinterSkin(exact[0].hatSkin)?exact[0].hatSkin:'original';
+        }
         if(exact.length>1)return 'original';
         // Old clients without a game ID remain compatible with the original
         // conservative coordinate matching. Do not mix in other explicit IDs.
@@ -2547,6 +2662,7 @@
         const matches=matchNexusPlayers(targets,legacy,now,self);
         for(const [id,target] of matches)if(target.id===wearer.id){
             const peer=legacy.get(id);
+            if(nxBlockedUsers.has(peer?.accountId))return nxBlockedSkin(peer.accountId,14)||'original';
             return validWinterSkin(peer?.hatSkin)?peer.hatSkin:'original';
         }
         const winterId=ws&&hatSessions.get(ws)?.winterId||14;
@@ -2827,7 +2943,102 @@
         const toolbar=make('div','aio-community-toolbar');toolbar.append(reload,openUpload);
         const status=make('div','aio-hat-selected'),catalog=make('div','aio-community-catalog');
         const collapsed=new Set();let observer=null;
-        let entries=[],loaded=false,request=0,opened=false;
+        let entries=[],loaded=false,request=0,opened=false,accountsAvailable=false,onlyMine=false,accountBusy=false;
+        const accountPanel=make('div','aio-community-editor'),accountTitle=make('h3','aio-skin-heading','Community account');
+        const accountStatus=make('div','aio-hat-selected'),authForm=make('div','aio-community-controls');
+        const username=make('input','aio-community-input'),password=make('input','aio-community-input');
+        username.type='text';username.placeholder='Username';username.autocomplete='username';username.maxLength=24;
+        password.type='password';password.placeholder='Password (15–128 characters)';password.autocomplete='current-password';password.maxLength=128;
+        username.setAttribute('aria-label','Community username');password.setAttribute('aria-label','Community password');
+        const warning=make('p','','WARNING: IF YOU LOSE YOUR PASSWORD, YOUR ACCOUNT CANNOT BE RECOVERED. EVEN THE NEXUS CREATOR CANNOT RECOVER YOUR PASSWORD.');
+        warning.style.cssText='font:bold 20px/1.35 system-ui;color:#ff9999;border:2px solid #e07777;padding:12px;overflow-wrap:anywhere;';
+        const ack=make('input','');ack.type='checkbox';
+        const ackRow=make('label','aio-community-slider');ackRow.append(ack,make('span','','I understand that password recovery is impossible.'));
+        const share=make('input','');share.type='checkbox';
+        const shareRow=make('label','aio-community-slider');shareRow.append(share,make('span','','Share my Community username and ID with NEXUS Peers in matches (optional).'));
+        const privacy=make('p','aio-hat-selected','No email or phone. Skin authorship is public. Match identity is shared only if you enable this option and have consented to NEXUS Peers. Use a unique password.');
+        const login=button('Sign in'),register=button('Create account'),logout=button('Sign out'),mine=button('My Published Skins');
+        const authButtons=make('div','aio-community-toolbar');authButtons.append(login,register,logout,mine);
+        authForm.append(username,password,warning,ackRow,privacy);
+        accountPanel.append(accountTitle,accountStatus,authForm,shareRow,authButtons);
+        function accountPaint(){
+            const a=nxAccountSession?.account;
+            if(!a)onlyMine=false;
+            authForm.hidden=!!a;login.hidden=register.hidden=!!a;logout.hidden=mine.hidden=!a;
+            login.disabled=register.disabled=accountBusy||!accountsAvailable;logout.disabled=accountBusy;
+            share.checked=nxAccountSession?.share===true||!a&&share.checked;share.disabled=accountBusy;
+            mine.setAttribute('aria-pressed',String(onlyMine));mine.textContent=onlyMine?'All Public Skins':'My Published Skins';
+            accountStatus.textContent=!accountsAvailable?'Account service requires the updated relay. Browsing remains free.':a?'Signed in as '+a.name+(a.suspended?' · Publishing suspended':''):'Sign in or create an account to publish. Browsing and installing skins are free.';
+        }
+        async function auth(action){
+            if(accountBusy)return;
+            if(action==='register'&&!ack.checked){status.textContent='Accept the password warning first.';return;}
+            if(!nxAccountName(username.value.trim())||password.value.length<15){status.textContent='Use a username of 3–24 characters and password of at least 15 characters.';return;}
+            const name=username.value.trim(),pass=password.value,link=share.checked;password.value='';
+            accountBusy=true;accountPaint();
+            try{const a=await nxAccountAuthenticate(action,name,pass,ack.checked,link);username.value='';ack.checked=false;onlyMine=false;status.textContent='Signed in as '+a.name;render();}
+            catch(e){status.textContent=e.message;}finally{accountBusy=false;accountPaint();}
+        }
+        login.addEventListener('click',()=>auth('login'));register.addEventListener('click',()=>auth('register'));
+        share.addEventListener('change',()=>{if(nxAccountSession)nxAccountSet({...nxAccountSession,share:share.checked});});
+        logout.addEventListener('click',async()=>{
+            if(accountBusy||!nxAccountSession)return;
+            accountBusy=true;accountPaint();const token=nxAccountSession.token;
+            try{await nxAccountRequest('logout',{},token);}
+            catch(e){if(e.status!==401){status.textContent='Could not revoke session: '+e.message;return;}}
+            finally{accountBusy=false;accountPaint();}
+            if(nxAccountSession?.token===token)nxAccountSet(null);
+            share.checked=false;onlyMine=false;accountPaint();render();status.textContent='Signed out';
+        });
+        mine.addEventListener('click',()=>{onlyMine=!onlyMine;accountPaint();render();});
+        const blockPanel=make('div','aio-community-editor'),blockTitle=make('h3','aio-skin-heading','Blocked Users'),blockList=make('div','aio-community-controls'),matchList=make('div','aio-community-controls'),refreshPlayers=button('Refresh players in match');
+        blockPanel.append(blockTitle,make('p','aio-hat-selected','Blocks are saved on this browser. Blocked accounts use Original or your chosen skin. Their public uploads are hidden. Anonymous peers cannot be reliably identified.'),blockList,refreshPlayers,matchList);
+        function blockPaint(){
+            blockList.replaceChildren();matchList.replaceChildren();
+            if(!nxBlockedUsers.size)blockList.append(make('p','aio-hat-selected','No blocked users'));
+            for(const b of nxBlockedUsers.values()){
+                const row=make('div','aio-community-controls'),top=make('div','aio-community-toolbar');
+                const unblock=button('Unblock'),hat=make('select','aio-community-input'),skin=make('select','aio-community-input');
+                for(const [id,title] of NX_HAT_FAMILIES){const opt=make('option','',title);opt.value=id;hat.append(opt);}
+                const choices=()=>{skin.replaceChildren();const h=Number(hat.value);for(const item of nxBlockChoices(h)){const opt=make('option','',item.label);opt.value=item.id;skin.append(opt);}skin.value=b.skins[h]||'original';if(!skin.value)skin.value='original';};
+                hat.addEventListener('change',choices);skin.addEventListener('change',()=>{nxBlockSetSkin(b.id,Number(hat.value),skin.value);});choices();
+                unblock.addEventListener('click',()=>{nxBlockRemove(b.id);render();onChange();});
+                top.append(make('span','',b.name),unblock);row.append(top,hat,skin);blockList.append(row);
+            }
+            const now=performance.now(),seen=new Set();
+            for(const p of nexusPeers.values()){
+                if(!nxAccountId(p.accountId)||!nxAccountName(p.accountName)||now-p.at>3500||seen.has(p.accountId)||p.accountId===nxAccountSession?.account.id)continue;
+                seen.add(p.accountId);
+                const row=make('div','aio-community-toolbar'),b=button(nxBlockedUsers.has(p.accountId)?'Unblock':'Block User');
+                b.addEventListener('click',()=>{try{if(nxBlockedUsers.has(p.accountId))nxBlockRemove(p.accountId);else nxBlockUser(p.accountId,p.accountName);render();onChange();}catch(e){status.textContent=e.message;}});
+                row.append(make('span','',p.accountName),b);matchList.append(row);
+            }
+            if(!seen.size)matchList.append(make('p','aio-hat-selected','No identified Community accounts in the current match'));
+        }
+        refreshPlayers.addEventListener('click',blockPaint);
+        // Same server-authorized moderation boundary as Delete from store.
+        // No operator credential or password hash is exposed to the UI.
+        const modPanel=make('div','aio-community-editor'),modName=make('input','aio-community-input'),modStatus=make('div','aio-hat-selected'),modButtons=make('div','aio-community-toolbar');
+        modName.placeholder='Community username';modName.maxLength=24;modName.setAttribute('aria-label','Account to moderate');
+        modPanel.append(make('h3','aio-skin-heading','Community moderation · Creator'),modName,modButtons,modStatus);
+        let modBusy=false;
+        async function moderate(action,name=modName.value.trim()){
+            if(modBusy||!secretAuthorized||!secretToken())return;
+            if(!nxAccountName(name)){modStatus.textContent='Enter a valid Community username';return;}
+            if(['delete-all','ban','suspend'].includes(action)&&!window.confirm((action==='delete-all'?'Permanently delete all skins by ':action+' account ')+name+'?'))return;
+            modBusy=true;modStatus.textContent='Working…';
+            try{
+                const result=await nxCommunityFetch(nxAccountBase+'/secret/skin-users',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:secretToken(),action,name})});
+                const a=nxAccountPublic(result.account);if(!result.ok||!a)throw Error('Moderation failed');
+                if(Array.isArray(result.deleted))for(const id of result.deleted)if(nxCommunityId(id))nxCommunityForget(id);
+                modName.value=a.name;modStatus.textContent=a.name+' · '+(a.banned?'Banned':a.suspended?'Publishing suspended':'Active')+' · '+Number(result.count||0)+' skins'+(action==='delete-all'?' · All publications deleted':'');
+                if(action==='delete-all'){onChange();await refresh();}
+            }catch(e){if(e.status===401)void secretValidate();modStatus.textContent=e.message;}finally{modBusy=false;}
+        }
+        for(const [action,label] of [['lookup','Find User'],['delete-all','Delete all skins'],['suspend','Suspend publishing'],['ban','Ban account'],['restore','Unban / restore']]){
+            const b=button(label);b.addEventListener('click',()=>moderate(action));modButtons.append(b);
+        }
+        function modPaint(){modPanel.hidden=!secretAuthorized||!secretToken();}
         const editor=make('div','aio-community-editor');editor.hidden=true;
         const name=make('input','aio-community-input');name.type='text';name.placeholder='Skin name';name.maxLength=32;
         const file=make('input','aio-community-input');file.type='file';file.accept=nxMobileIsTouch()?'image/png,image/webp,image/jpeg,.png,.webp,.jpg,.jpeg':'image/png,image/webp';
@@ -2952,12 +3163,12 @@
             img.onerror=()=>{URL.revokeObjectURL(url);if(token===loading)status.textContent='Could not open image';};img.src=url;
         });
         function render(){
-            observer?.disconnect();catalog.replaceChildren();
+            observer?.disconnect();catalog.replaceChildren();accountPaint();blockPaint();modPaint();
             const pending=new Map(),fallback=[];
             const loadImage=async(img,meta)=>{if(!img.isConnected)return;const record=await nxCommunityLoad(meta.id);if(img.isConnected&&record?.hat===meta.hat)img.src=record.src;};
             observer=typeof IntersectionObserver==='function'?new IntersectionObserver(changes=>{for(const change of changes){if(!change.isIntersecting)continue;const img=change.target,meta=pending.get(img);observer?.unobserve(img);pending.delete(img);if(meta)void loadImage(img,meta);}}):null;
             for(const [hat,category] of NX_HAT_FAMILIES){
-                const items=nxSkinSort(entries.filter(x=>x.hat===hat),hat);
+                const items=nxSkinSort(entries.filter(x=>x.hat===hat&&!nxBlockedUsers.has(x.ownerId)&&(!onlyMine||x.ownerId===nxAccountSession?.account.id)),hat);
                 const group=make('div','aio-community-category'),header=button(''),grid=make('div','aio-skin-grid');
                 header.classList.add('aio-community-category-toggle');
                 const paint=()=>{const closed=collapsed.has(hat);grid.hidden=closed;header.textContent=(closed?'▸ ':'▾ ')+category+' ('+items.length+')';header.setAttribute('aria-expanded',String(!closed));};
@@ -2992,8 +3203,23 @@
                     copy.src=record.src;
                 });
                 const star=nxSkinStar(meta.hat,meta.id,meta.label,()=>{onChange();render();});
-                tile.append(star,img,label,toggle,edit);
+                tile.append(star,img,label,toggle,edit,make('span','aio-hat-selected',meta.ownerName?'By '+meta.ownerName:'Legacy · author unknown'));
+                if(meta.ownerId&&meta.ownerId!==nxAccountSession?.account.id){
+                    const b=button('Block User');b.addEventListener('click',()=>{try{nxBlockUser(meta.ownerId,meta.ownerName);render();onChange();}catch(e){status.textContent=e.message;}});tile.append(b);
+                }
+                if(meta.ownerId&&meta.ownerId===nxAccountSession?.account.id){
+                    const ownDelete=button('Delete my skin');ownDelete.addEventListener('click',async()=>{
+                        if(!nxAccountSession||!window.confirm('Permanently delete your skin "'+meta.label+'"?'))return;
+                        ownDelete.disabled=true;
+                        try{
+                            const result=await nxAccountRequest('remove',{id:meta.id},nxAccountSession.token);
+                            if(!result.ok)throw Error('Could not delete skin');
+                            nxCommunityForget(meta.id);entries=entries.filter(x=>x.id!==meta.id);onChange();render();await refresh();status.textContent='Your skin was deleted';
+                        }catch(e){status.textContent=e.message;render();}finally{ownDelete.disabled=false;}
+                    });tile.append(ownDelete);
+                }
                 if(secretAuthorized&&secretToken()){
+                    if(meta.ownerName){const manage=button('Moderate author');manage.addEventListener('click',()=>{modName.value=meta.ownerName;void moderate('lookup',meta.ownerName);modPanel.scrollIntoView({block:'nearest'});});tile.append(manage);}
                     const del=button('Delete from store');
                     del.style.cssText='color:#f0a3a3;border-color:#95666b';
                     del.title='Permanently remove this public skin for everyone';
@@ -3029,15 +3255,22 @@
                 const base=await nxCommunityBase(),result=await nxCommunityFetch(base+'/skins');
                 if(result?.version!==1||!Array.isArray(result.skins)||result.skins.length>200)throw Error('Community store unavailable');
                 if(token!==request)return;
-                entries=result.skins.map(nxCommunityMeta).filter(Boolean);loaded=true;status.textContent='';render();
+                entries=result.skins.map(nxCommunityMeta).filter(Boolean);loaded=true;accountsAvailable=result.accounts===1;status.textContent='';render();
+                if(accountsAvailable&&nxAccountSession){try{await nxAccountCheck();}catch(e){status.textContent=e.message;}if(token===request)render();}
             }catch(e){if(token===request)status.textContent=e.message;}
         }
         filter.addEventListener('change',()=>{stopTest();draw();});
         reload.addEventListener('click',refresh);
-        openUpload.addEventListener('click',()=>{editor.hidden=!editor.hidden;if(!editor.hidden)draw();});
+        openUpload.addEventListener('click',()=>{
+            // Browsing, editing and local preview do not require an account.
+            // Only the explicit public publication is authenticated.
+            editor.hidden=!editor.hidden;if(!editor.hidden){draw();if(!nxAccountSession)status.textContent='Sign in before publishing; local preview is free.';}
+        });
         cancel.addEventListener('click',()=>{stopTest();editor.hidden=true;});
         publish.addEventListener('click',async()=>{
             if(publish.disabled||!inputImage)return;
+            const session=nxAccountSession;
+            if(!accountsAvailable||!session||session.account.suspended){status.textContent='Sign in with an active Community account to publish.';accountPanel.scrollIntoView({block:'nearest'});return;}
             const label=nxCommunityUploadName(name.value),hat=Number(filter.value);
             if(!nxCommunityHat(hat)){status.textContent='Choose a valid hat category';return;}
             if(!label){status.textContent='Enter a skin name of 1–32 characters without invisible control characters';return;}
@@ -3050,13 +3283,14 @@
             try{
                 const png=await nxCommunityEncodeUpload(rgba,layout);
                 status.textContent='Publishing…';
-                const base=await nxCommunityBase(),result=await nxCommunityFetch(base+'/skins',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label,hat,png})});
-                const meta=nxCommunityMeta(result);if(!meta||meta.hat!==hat)throw Error('Invalid publication');
+                if(nxAccountSession?.token!==session.token)throw Error('Account changed; retry');
+                const result=await nxCommunityFetch(nxAccountBase+'/skins',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.token},body:JSON.stringify({label,hat,png})});
+                const meta=nxCommunityMeta(result);if(!meta||meta.hat!==hat||meta.ownerId!==session.account.id)throw Error('Invalid publication');
                 nxCommunityCacheRecord(meta,png);stopTest();editor.hidden=true;await refresh();status.textContent='Published';
-            }catch(e){status.textContent=e.message==='Use a 128px PNG and a valid hat name'?'Server rejected the normalized 128 × 128 PNG or name. Try another name; if it persists, report the error to the NEXUS owner.':e.message;}finally{publishing=false;publish.disabled=!inputImage;updateBackgroundButtons();}
+            }catch(e){if(e.status===401&&nxAccountSession?.token===session.token){nxAccountSet(null);render();}status.textContent=e.message==='Use a 128px PNG and a valid hat name'?'Server rejected the normalized 128 × 128 PNG or name. Try another name; if it persists, report the error to the NEXUS owner.':e.message;}finally{publishing=false;publish.disabled=!inputImage;updateBackgroundButtons();}
         });
-        panel.append(heading,toolbar,editor,status,catalog);
-        panel.open=()=>{panel.hidden=false;if(!opened){opened=true;render();refresh();}else render();if(!editor.hidden)draw();};
+        panel.append(heading,accountPanel,blockPanel,modPanel,toolbar,editor,status,catalog);
+        panel.open=()=>{panel.hidden=false;if(!opened){opened=true;render();refresh();}else{render();if(accountsAvailable&&nxAccountSession)void nxAccountCheck().then(render).catch(e=>{status.textContent=e.message;render();});}if(!editor.hidden)draw();};
         return panel;
     }
 

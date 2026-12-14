@@ -12,7 +12,7 @@ const gearSkin=value=>{
 // Durable Object namespace. Game rooms still send tiny cosmetic IDs only.
 const skinHat=id=>Number.isInteger(id)&&((id>=1&&id<=11)||id===14);
 const communityId=id=>typeof id==='string'&&/^u-[a-f0-9]{32}$/.test(id);
-const skinRoute=p=>p==='/skins'||p==='/skins/remove'||/^\/skins\/u-[a-f0-9]{32}$/.test(p);
+const skinRoute=p=>p==='/skins'||p==='/skins/remove'||p==='/skins/admin'||/^\/skins\/u-[a-f0-9]{32}$/.test(p)||/^\/skins\/account\/(?:register|login|session|logout|remove)$/.test(p);
 const skinHeaders=origin=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type, Authorization','Cache-Control':'no-store','Vary':'Origin','Content-Type':'application/json','X-Content-Type-Options':'nosniff'});
 const skinReply=(origin,status,data)=>new Response(JSON.stringify(data),{status,headers:skinHeaders(origin)});
 const MAX_SKIN_JSON=96000,MAX_SKINS=200,SKIN_SIZE=128,MAX_PNG_B64=90000;
@@ -64,23 +64,131 @@ async function validSkinPng(b64){
     return total===expected;
   }catch{return false;}finally{try{reader?.releaseLock();}catch{}}
 }
+// Community account IDs are separate from game nicknames, skins and Secret.
+const ACCOUNT_LIMIT=2000,ACCOUNT_SESSION_MS=30*86400000,ACCOUNT_KDF_ITERATIONS=100000;
+const accountId=id=>typeof id==='string'&&/^a-[a-f0-9]{32}$/.test(id);
+const accountName=name=>typeof name==='string'&&/^[A-Za-z0-9_][A-Za-z0-9_.-]{2,23}$/.test(name)?name:null;
+const accountPassword=p=>typeof p==='string'&&p.length>=15&&p.length<=128;
+const accountPepper=env=>typeof env.NEXUS_ACCOUNT_PEPPER==='string'&&/^[a-f0-9]{64}$/.test(env.NEXUS_ACCOUNT_PEPPER);
+const accountPublic=a=>({id:a.id,name:a.name,suspended:a.suspended===true,banned:a.banned===true});
+const accountBytes=h=>Uint8Array.from(h.match(/../g),v=>parseInt(v,16));
+async function accountHash(password,salt,pepper){
+  const enc=new TextEncoder();
+  const pk=await crypto.subtle.importKey('raw',accountBytes(pepper),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const secret=await crypto.subtle.sign('HMAC',pk,enc.encode(password));
+  const key=await crypto.subtle.importKey('raw',secret,{name:'PBKDF2'},false,['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:accountBytes(salt),iterations:ACCOUNT_KDF_ITERATIONS},key,256));
+}
+async function accountCredentials(req){
+  const m=(req.headers.get('Authorization')||'').match(/^Bearer (a-[a-f0-9]{32})\.([a-f0-9]{64})$/);
+  return m?{id:m[1],hash:await digest(m[2])}:null;
+}
+async function accountSession(tx,credentials,now=Date.now()){
+  if(!credentials)return null;
+  const a=await tx.get('account:id:'+credentials.id);
+  return a&&!a.banned&&a.session?.expires>now&&equal(a.session.hash,credentials.hash)?a:null;
+}
+// Reserve a slot before expensive hashing; bounded window, no raw IPs.
+async function accountRate(storage,req,env,register,now){
+  const window=Math.floor(now/900000),actor=(await digest(env.NEXUS_ACCOUNT_PEPPER+'|'+window+'|'+(req.headers.get('CF-Connecting-IP')||'unknown'))).slice(0,32);
+  return storage.transaction(async tx=>{
+    let r=await tx.get('account:rate');
+    if(!r||r.window!==window)r={window,total:0,actors:{}};
+    const v=r.actors[actor]||{auth:0,register:0};
+    if(r.total>=300||v.auth>=12||register&&v.register>=3)return false;
+    v.auth++;if(register)v.register++;r.total++;r.actors[actor]=v;await tx.put('account:rate',r);return true;
+  });
+}
+async function accountAuthRequest(req,env,storage,body,reply,path){
+  if(!accountPepper(env))return reply(503,{error:'Community accounts are not enabled'});
+  const now=Date.now(),action=path.slice('/skins/account/'.length);
+  if(action==='register'||action==='login'){
+    const name=accountName(body?.name),password=body?.password,register=action==='register';
+    if(!name||!accountPassword(password))return reply(400,{error:'Use 3–24 letters, numbers, dots, underscores or hyphens and a password of 15–128 characters'});
+    if(register&&body?.accept!==true)return reply(400,{error:'Acknowledge the no-recovery warning'});
+    if(!await accountRate(storage,req,env,register,now))return reply(429,{error:'Too many attempts. Try again in 15 minutes.'});
+    const nameKey='account:name:'+name.toLowerCase(),knownId=await storage.get(nameKey),known=knownId&&await storage.get('account:id:'+knownId);
+    if(register&&knownId)return reply(409,{error:'Username unavailable'});
+    const salt=register?hex(crypto.getRandomValues(new Uint8Array(16))):known?.salt||'00000000000000000000000000000000';
+    const hash=await accountHash(password,salt,env.NEXUS_ACCOUNT_PEPPER);
+    if(!register&&(!known||known.banned||!equal(known.hash,hash)))return reply(401,{error:'Invalid username or password'});
+    const id=register?'a-'+hex(crypto.getRandomValues(new Uint8Array(16))):known.id;
+    const token=hex(crypto.getRandomValues(new Uint8Array(32))),session={hash:await digest(token),expires:now+ACCOUNT_SESSION_MS};
+    const result=await storage.transaction(async tx=>{
+      if(register){
+        if(await tx.get(nameKey))return {status:409,data:{error:'Username unavailable'}};
+        const count=(await tx.get('account:count'))||0;
+        if(count>=ACCOUNT_LIMIT)return {status:507,data:{error:'Account limit reached'}};
+        const a={id,name,salt,hash,session,suspended:false,banned:false};
+        await tx.put('account:id:'+id,a);await tx.put(nameKey,id);await tx.put('account:count',count+1);
+        return {status:201,data:{account:accountPublic(a),token:id+'.'+token}};
+      }
+      const a=await tx.get('account:id:'+id);
+      if(!a||a.banned||!equal(a.hash,hash))return {status:401,data:{error:'Invalid username or password'}};
+      a.session=session;await tx.put('account:id:'+id,a);
+      return {status:200,data:{account:accountPublic(a),token:id+'.'+token}};
+    });
+    return reply(result.status,result.data);
+  }
+  const credentials=await accountCredentials(req);
+  const result=await storage.transaction(async tx=>{
+    const a=await accountSession(tx,credentials,now);
+    if(!a)return {status:401,data:{error:'Sign in to your Community account'}};
+    if(action==='session')return {status:200,data:{account:accountPublic(a),expires:a.session.expires}};
+    if(action==='logout'){delete a.session;await tx.put('account:id:'+a.id,a);return {status:200,data:{ok:true}};}
+    if(action==='remove'){
+      if(!communityId(body?.id))return {status:400,data:{error:'Invalid skin ID'}};
+      const index=(await tx.get('skins:index'))||[],item=index.find(x=>x.id===body.id);
+      if(!item||item.ownerId!==a.id)return {status:403,data:{error:'You can only delete your own publications'}};
+      await tx.delete('skin:'+item.id);await tx.put('skins:index',index.filter(x=>x.id!==item.id));
+      return {status:200,data:{ok:true}};
+    }
+    return {status:405,data:{error:'Method not allowed'}};
+  });
+  return reply(result.status,result.data);
+}
+async function accountModerate(storage,body,reply){
+  const action=body?.action;
+  if(!['lookup','delete-all','suspend','ban','restore'].includes(action))return reply(400,{error:'Invalid action'});
+  const name=accountName(body?.name),id=accountId(body?.id)?body.id:name?await storage.get('account:name:'+name.toLowerCase()):null;
+  if(!accountId(id))return reply(404,{error:'Account not found'});
+  const result=await storage.transaction(async tx=>{
+    const a=await tx.get('account:id:'+id);if(!a)return {status:404,data:{error:'Account not found'}};
+    let deleted=[];
+    const index=(await tx.get('skins:index'))||[];
+    if(action==='delete-all'){
+      deleted=index.filter(x=>x.ownerId===id).map(x=>x.id);
+      for(const skin of deleted)await tx.delete('skin:'+skin);
+      await tx.put('skins:index',index.filter(x=>x.ownerId!==id));
+    }
+    if(action==='suspend'){a.suspended=true;await tx.put('account:id:'+id,a);}
+    if(action==='ban'){a.banned=true;a.suspended=true;delete a.session;await tx.put('account:id:'+id,a);}
+    if(action==='restore'){a.banned=false;a.suspended=false;await tx.put('account:id:'+id,a);}
+    return {status:200,data:{ok:true,account:accountPublic(a),deleted,count:index.filter(x=>x.ownerId===id).length-deleted.length}};
+  });
+  return reply(result.status,result.data);
+}
 async function skinCatalogRequest(req,env,storage){
   const origin=req.headers.get('Origin'),path=new URL(req.url).pathname;
   if(!allowedOrigin(origin))return new Response('Forbidden',{status:403});
   const reply=(status,data)=>skinReply(origin,status,data);
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers:skinHeaders(origin)});
   if(req.method==='GET'){
-    if(path==='/skins')return reply(200,{version:1,skins:(await storage.get('skins:index'))||[]});
+    if(path==='/skins')return reply(200,{version:1,accounts:accountPepper(env)?1:0,skins:(await storage.get('skins:index'))||[]});
     const id=path.slice(7);
     if(!communityId(id))return reply(404,{error:'Not found'});
     const item=await storage.get('skin:'+id);
     return item?reply(200,item):reply(404,{error:'Not found'});
   }
   if(req.method!=='POST')return reply(405,{error:'Method not allowed'});
-  // Public uploads require an operator-controlled removal credential.
   const admin=env.NEXUS_SKIN_ADMIN_TOKEN;
+  let body;try{body=await boundedSkinBody(req);}catch{return reply(400,{error:'Invalid request'});}
+  if(path.startsWith('/skins/account/'))return accountAuthRequest(req,env,storage,body,reply,path);
   if(typeof admin!=='string'||admin.length<32)return reply(503,{error:'Uploads not enabled'});
-  let body;try{body=await boundedSkinBody(req);}catch{return reply(400,{error:'Invalid upload'});}
+  if(path==='/skins/admin'){
+    if(!equal(req.headers.get('Authorization')||'','Bearer '+admin))return reply(403,{error:'Forbidden'});
+    return accountModerate(storage,body,reply);
+  }
   if(path==='/skins/remove'){
     if(!equal(req.headers.get('Authorization')||'','Bearer '+admin))return reply(403,{error:'Forbidden'});
     if(!communityId(body?.id))return reply(400,{error:'Invalid ID'});
@@ -88,26 +196,34 @@ async function skinCatalogRequest(req,env,storage){
     return reply(200,{ok:true});
   }
   if(path!=='/skins')return reply(405,{error:'Method not allowed'});
+  if(!accountPepper(env))return reply(503,{error:'Community accounts are not enabled'});
+  const credentials=await accountCredentials(req);
+  const owner=await accountSession(storage,credentials);
+  if(!owner)return reply(401,{error:'Sign in to publish skins'});
+  if(owner.suspended)return reply(403,{error:'Publishing suspended'});
   const label=cleanSkinName(body?.label),hat=body?.hat,png=body?.png;
   if(!label||!skinHat(hat)||!await validSkinPng(png))return reply(400,{error:'Use a 128px PNG and a valid hat name'});
-  const id='u-'+(await digest(hat+'|'+label+'|'+png)).slice(0,32),now=Date.now(),day=Math.floor(now/86400000);
-  // Bounded daily counter; no raw IP, account or game name is retained.
+  // Account-scoped identity prevents taking ownership of Legacy uploads.
+  const id='u-'+(await digest(owner.id+'|'+hat+'|'+label+'|'+png)).slice(0,32),now=Date.now(),day=Math.floor(now/86400000);
   const actor=(await digest(admin+'|'+day+'|'+(req.headers.get('CF-Connecting-IP')||'unknown'))).slice(0,32);
-  const item={id,hat,label,at:now};
   const result=await storage.transaction(async tx=>{
+    const a=await accountSession(tx,credentials,now);
+    if(!a||a.id!==owner.id)return {status:401,data:{error:'Sign in to publish skins'}};
+    if(a.suspended)return {status:403,data:{error:'Publishing suspended'}};
     const index=(await tx.get('skins:index'))||[];
-    const existing=index.find(x=>x.id===id);if(existing)return {status:200,data:existing};
+    const existing=index.find(x=>x.id===id);if(existing)return existing.ownerId===a.id?{status:200,data:existing}:{status:409,data:{error:'Skin ID collision'}};
     if(index.length>=MAX_SKINS)return {status:507,data:{error:'Community store full'}};
     let rate=await tx.get('skins:rate');if(!rate||rate.day!==day)rate={day,total:0,actors:{}};
-    if(rate.total>=100||(rate.actors[actor]||0)>=100)return {status:429,data:{error:'Daily upload limit'}};
-    rate.total++;rate.actors[actor]=(rate.actors[actor]||0)+1;
-    await tx.put('skin:'+id,{...item,png});
-    await tx.put('skins:index',[item,...index]);
-    await tx.put('skins:rate',rate);
+    rate.accounts??={};
+    if(rate.total>=100||(rate.actors[actor]||0)>=100||(rate.accounts[a.id]||0)>=20)return {status:429,data:{error:'Daily upload limit'}};
+    const item={id,hat,label,at:now,ownerId:a.id,ownerName:a.name};
+    rate.total++;rate.actors[actor]=(rate.actors[actor]||0)+1;rate.accounts[a.id]=(rate.accounts[a.id]||0)+1;
+    await tx.put('skin:'+id,{...item,png});await tx.put('skins:index',[item,...index]);await tx.put('skins:rate',rate);
     return {status:201,data:item};
   });
   return reply(result.status,result.data);
 }
+
 
 
     // Global settings schema: public preferences only, identical client/relay.
@@ -217,7 +333,7 @@ async function skinCatalogRequest(req,env,storage){
         for(let i=0;i<Math.max(x.length,y.length);i++){const d=(x[i]||0)-(y[i]||0);if(d)return Math.sign(d);}return 0;
     }
 
-const secretRoutes=new Set(['/secret/login','/secret/session','/secret/logout','/secret/module','/secret/skin-remove','/secret/hud-defaults','/secret/update-notice']);
+const secretRoutes=new Set(['/secret/login','/secret/session','/secret/logout','/secret/module','/secret/skin-remove','/secret/skin-users','/secret/hud-defaults','/secret/update-notice']);
 const secretHeaders=origin=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Cache-Control':'no-store','Vary':'Origin','Content-Type':'application/json'});
 const secretResponse=(origin,status,data)=>new Response(JSON.stringify(data),{status,headers:secretHeaders(origin)});
 const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
@@ -264,6 +380,13 @@ async function secretAuth(req,env,storage){
     return true;
   });
   if(!valid)return reply(401);
+  if(path==='/secret/skin-users'){
+    const admin=env.NEXUS_SKIN_ADMIN_TOKEN;
+    if(typeof admin!=='string'||admin.length<32)return reply(503);
+    const catalog=env.ROOMS.get(env.ROOMS.idFromName('nexus-community-skins-v1'));
+    const result=await catalog.fetch(new Request(new URL('/skins/admin',req.url),{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+admin,'Content-Type':'application/json'},body:JSON.stringify({action:body.action,id:body.id,name:body.name})}));
+    return reply(result.status,await result.json());
+  }
   if(path==='/secret/skin-remove'){
     if(!communityId(body.id))return reply(400);
     const admin=env.NEXUS_SKIN_ADMIN_TOKEN;
@@ -338,7 +461,28 @@ export class Room extends DurableObject {
     if(m?.t==='hello'&&m.arrowVisibility===1){
       if(state.arrowVisibility===true)return;
       state.arrowVisibility=true;ws.serializeAttachment(state);
-      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted||0,gearSkins:1,communitySkins:1,rankBadges:1,arrowVisibility:1}));}catch{}
+      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted||0,gearSkins:1,communitySkins:1,rankBadges:1,arrowVisibility:1,accounts:accountPepper(this.env)?1:0}));}catch{}
+      return;
+    }
+    if(m?.t==='account'){
+      if(!accountPepper(this.env)||now-(state.accountChecked||0)<10000)return;
+      state.accountChecked=now;state.accountWanted=true;ws.serializeAttachment(state);
+      const finish=account=>{
+        try{
+          const latest=ws.deserializeAttachment();if(latest?.accountChecked!==now)return;
+          latest.account=account;ws.serializeAttachment(latest);
+          ws.send(JSON.stringify({t:'account-status',ok:!!account,...(account?{accountId:account.id}:{})}));
+        }catch{}
+      };
+      if(typeof m.token!=='string'||!/^a-[a-f0-9]{32}\.[a-f0-9]{64}$/.test(m.token)){finish(null);return;}
+      try{
+        const catalog=this.env.ROOMS.get(this.env.ROOMS.idFromName('nexus-community-skins-v1'));
+        const r=await catalog.fetch(new Request('https://nexus-peer-relay.kurofunways.workers.dev/skins/account/session',{method:'POST',headers:{Origin:'https://sploop.io',Authorization:'Bearer '+m.token,'Content-Type':'application/json'},body:'{}'}));
+        if(!r.ok){finish(null);return;}
+        const v=await r.json();
+        if(!accountId(v.account?.id)||!accountName(v.account?.name)||!Number.isFinite(v.expires)||v.expires<=Date.now()){finish(null);return;}
+        finish({id:v.account.id,name:v.account.name,until:Math.min(v.expires,Date.now()+90000)});
+      }catch{finish(null);}
       return;
     }
     if(!position(m)||now-state.last<400)return;
@@ -347,12 +491,15 @@ export class Room extends DurableObject {
     state.showYellow=!(state.arrowVisibility===true&&m.showYellow===false);
     state.last=now;state.accepted=(state.accepted||0)+1;
     if(!state.ack||now-state.ack>=3000){
-      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted,gearSkins:1,communitySkins:1,rankBadges:1,arrowVisibility:1}));}catch{}
+      try{ws.send(JSON.stringify({t:'status',count:this.ctx.getWebSockets().length,accepted:state.accepted,gearSkins:1,communitySkins:1,rankBadges:1,arrowVisibility:1,accounts:accountPepper(this.env)?1:0}));}catch{}
       state.ack=now;
     }
     ws.serializeAttachment(state);
-    const gear=gearSkin(m.gear);
-    const packet={t:'position',id:state.id,x:m.x,y:m.y,rank:rankBadge(m.rank),showYellow:state.showYellow,...(gear?{gear}:{}),...(Number.isInteger(m.gameId)&&m.gameId>=0&&m.gameId<=65535?{gameId:m.gameId}:{}),...(["original","arctic","explorer","festive","royal","shadow","wolf","fox","penguin","owl","dragon","yeti","rabbit","reindeer","panda","snowman","viking","samurai","knight","astronaut","cyber","witch","mushroom","crystal","phantom","crown","face-cozy-knit","face-frosty"].includes(m.hatSkin)?{hatSkin:m.hatSkin}:{})};
+    const authenticated=state.account?.until>now;
+    const suppress=state.accountWanted&&!authenticated;
+    const gear=suppress?null:gearSkin(m.gear);
+    const account=authenticated?{accountId:state.account.id,accountName:state.account.name}:{};
+    const packet={t:'position',id:state.id,...account,x:m.x,y:m.y,rank:rankBadge(m.rank),showYellow:state.showYellow,...(gear?{gear}:{}),...(Number.isInteger(m.gameId)&&m.gameId>=0&&m.gameId<=65535?{gameId:m.gameId}:{}),...(!suppress&&["original","arctic","explorer","festive","royal","shadow","wolf","fox","penguin","owl","dragon","yeti","rabbit","reindeer","panda","snowman","viking","samurai","knight","astronaut","cyber","witch","mushroom","crystal","phantom","crown","face-cozy-knit","face-frosty"].includes(m.hatSkin)?{hatSkin:m.hatSkin}:{})};
     // Legacy clients do not honor showYellow; remove their previous arrow
     // and never send them hidden positions. Updated peers retain cosmetics.
     if(state.showYellow)this.broadcast(ws,packet);
