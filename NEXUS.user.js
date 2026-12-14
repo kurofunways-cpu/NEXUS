@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.167
+// @version      3.9.168
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,9 +12,9 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.167';
+    const NX_VERSION='3.9.168';
     const KEY = 'SploopAIO.v3';
-    const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
+    const POWERMILL = 19;
     const get = id => document.getElementById(id);
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
     const stored = read(KEY);
@@ -1213,7 +1213,7 @@
         if(aim||job.aim)send(13,...(aim||job.aim));
     }
     function canMill() {
-        return secretAuthorized && cfg.autoPowerMill && alive && power && !nxPadState?.buildType && !holdOneDown && !foodKeyDown && !isFoodItem(heldItem) && !automationBlocked() && !playersBlocked() &&
+        return secretAuthorized && !!secretModule && typeof secretModule.runtime?.planPlacement==='function' && cfg.autoPowerMill && alive && power && !nxPadState?.buildType && !holdOneDown && !foodKeyDown && !isFoodItem(heldItem) && !automationBlocked() && !playersBlocked() &&
             !attacking && !autoAttacking && !manualSelection && heldItem!==null &&
             heldItem!==POWERMILL && !restorePending && !restoreFault && !batchPending &&
             performance.now()>=manualUntil && performance.now()>=retryAt && effectiveMillCount()<MILL_LIMIT &&
@@ -1221,32 +1221,28 @@
     }
     function autoMill() {
         if(creatorPending||!canMill()||millJob||lastPlacedSnapshot===snapshot)return;
-        const x=Number(!!(movement&8))-Number(!!(movement&4));
-        const y=Number(!!(movement&2))-Number(!!(movement&1));
-        if(!x&&!y)return;
-        const now=performance.now();
-        if(!ownPosition||!millTravel||now-millTravel.at>250||now-millResourceAt>10000)return;
-        // No minimum distance: try again on the next distinct position.
-        // Identical coordinates and duplicate snapshots cannot trigger a batch.
-        if(millLastTry&&ownPosition.x===millLastTry.x&&ownPosition.y===millLastTry.y)return;
-        const available=millAvailable(wood,stone,effectiveMillCount());
-        if(available<1||!(aim||serverAim))return;
+        const now=performance.now(),available=millAvailable(wood,stone,effectiveMillCount());
+        if(available<1||!(aim||serverAim)||!ownPosition||!millTravel)return;
+        const info=Object.freeze({now,movement,available,resourceAge:now-millResourceAt,
+            position:Object.freeze({...ownPosition}),travel:Object.freeze({...millTravel}),
+            previous:millLastTry?Object.freeze({...millLastTry}):null});
+        const plan=creatorRuntimeCall('planPlacement',[info],null);
+        // Keep only the bounded, validated transaction in the public host.
+        if(!Array.isArray(plan)||!plan.length||plan.length>available||
+            !plan.every(pair=>Array.isArray(pair)&&pair.length===2&&pair.every(v=>Number.isInteger(v)&&v>=0&&v<=255)))return;
         const restore=heldItem, originalAim=(aim||serverAim).slice();
         if(!Number.isInteger(restore)||restore<0||restore>254)return;
         lastPlacedSnapshot=snapshot;lastAttemptMove=movement;
         const startedAt=performance.now();
         millLastTry={x:ownPosition.x,y:ownPosition.y};
-        batchPending={at:startedAt,wood,stone,count:millCount,baseEstimate:effectiveMillCount(),attempts:available,manual:false,resourceConfirmed:0,countConfirmed:0,lastAck:startedAt};
-        const back=Math.atan2(-millTravel.dy,-millTravel.dx);
+        batchPending={at:startedAt,wood,stone,count:millCount,baseEstimate:effectiveMillCount(),attempts:plan.length,manual:false,resourceConfirmed:0,countConfirmed:0,lastAck:startedAt};
         millJob={restore,aim:originalAim};
         try{
             send(18);
-            for(const offset of [0,-SPREAD,SPREAD].slice(0,available)){
-                const target=back+offset,angle=Math.atan2(Math.sin(target),Math.cos(target));
-                const a=Math.round(65535*(angle+Math.PI)/(2*Math.PI));
+            for(const direction of plan){
                 // No timer or snapshot wait with the construction selected.
                 send(2,POWERMILL);
-                try{send(19,a&255,(a>>8)&255);}
+                try{send(19,...direction);}
                 finally{send(18);send(2,restore);send(13,...(aim||originalAim));}
             }
         }finally{
@@ -6240,11 +6236,11 @@
         const yellowCheck=root.querySelector('#aio-peer-arrows');if(yellowCheck)yellowCheck.checked=!!cfg.showNexusPeerArrows;
         const bgCheck=root.querySelector('#aio-peer-background');if(bgCheck)bgCheck.checked=!!cfg.nexusBackground;
 
-        const state=!secretAuthorized?'Locked':!cfg.autoPowerMill?'Disabled':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':effectiveMillCount()>=MILL_LIMIT?(millCount===null?'Estimated mill limit reached · awaiting counter':'PowerMill limit reached (8/8)'):restoreFault?'Paused · select a weapon manually':manualSelection||performance.now()<manualUntil?'Paused · manual selection':batchPending?'Waiting for placement confirmation':performance.now()<retryAt?'Paused · placement retry':!movement?'Waiting for movement':millLastTry&&ownPosition&&ownPosition.x===millLastTry.x&&ownPosition.y===millLastTry.y?'Waiting for next position':'Ready to place';
+        const state=!secretAuthorized?'Locked':!cfg.autoPowerMill?'Disabled':!secretModule||typeof secretModule.runtime?.planPlacement!=='function'?'Waiting for private module':!alive?'Waiting for a match':!power?'Waiting for PowerMill upgrade':cfg.pauseForPlayers && nearby>0?'Paused · '+nearby+' nearby player(s)':cfg.pauseForPlayers && nearby===0 && waitingAfterPlayers()?'Paused · '+Math.max(0,(2000-(performance.now()-(clearSince??performance.now())))/1000).toFixed(1)+' s':playersBlocked()?'Waiting for player detection':(attacking||autoAttacking)?'Paused · attacking':effectiveMillCount()>=MILL_LIMIT?(millCount===null?'Estimated mill limit reached · awaiting counter':'PowerMill limit reached (8/8)'):restoreFault?'Paused · select a weapon manually':manualSelection||performance.now()<manualUntil?'Paused · manual selection':batchPending?'Waiting for placement confirmation':performance.now()<retryAt?'Paused · placement retry':!movement?'Waiting for movement':millLastTry&&ownPosition&&ownPosition.x===millLastTry.x&&ownPosition.y===millLastTry.y?'Waiting for next position':'Ready to place';
         setText(root.querySelector('#aio-status'),state);
         root.querySelectorAll('[data-aio-bind]').forEach(b=>setText(b,capture===b.dataset.aioBind?'Press a key':keyLabel(cfg[b.dataset.aioBind])));
     }
-    // Creator authentication: no password or private feature implementation is bundled.
+    // Authenticated extension loader and guarded shared gameplay capabilities.
     const SECRET_ENDPOINT='https://nexus-peer-relay.kurofunways.workers.dev/secret/';
     const SECRET_STORAGE='NEXUS.creator.session.v1';
     let secretAuthorized=false,secretBusy=false,secretEpoch=0;
@@ -6298,9 +6294,10 @@
         return Number.isFinite(n)?Math.max(1,Math.min(200,Math.round(n))):fallback;
     }
     function creatorRuntimeRate(scan,now){
-        const fallback=creatorRateAllows(scan.health,now,scan.directions);
+        if(typeof secretModule?.runtime?.consumptionBaseline!=='function')return false;
         const info={health:scan.health,now,hidden:document.hidden,mode:creatorHealMode(),holdMs:creatorFoodHoldMs(),
             lastEatAt:creatorLastEatAt,players:scan.directions.map(p=>({id:p.id,item:p.item,hat:p.hat,distance:p.distance}))};
+        const fallback=creatorRuntimeCall('consumptionBaseline',[info],false)===true;
         const decision=creatorRuntimeCall('allowConsumption',[info,fallback],fallback);
         return typeof decision==='boolean'?decision:fallback;
     }
@@ -6353,13 +6350,7 @@
         stat.sources=stat.sources||{tab:0,worker:0,packet:0,runtime:0};stat.sources[source]=(stat.sources[source]||0)+1;
         if(actual<1000)stat.recentHold=stat.recentHold===undefined?actual:stat.recentHold*.8+actual*.2;
     }
-    function creatorTimingUI(){
-        const el=get('nx-heal-timing');if(!el||document.hidden)return;
-        const line=(name,v)=>name+': '+(v.n?Math.round(v.total/v.n)+' ms avg hold, +'+Math.round(v.maxLate)+' ms max delay ('+v.n+' eats)':'no eats')+' · max packet gap '+Math.round(v.maxGap)+' ms'+(v.sources?' · tab/worker/packet/runtime '+v.sources.tab+'/'+v.sources.worker+'/'+v.sources.packet+'/'+v.sources.runtime:'');
-        const content=line('Foreground',creatorTiming.foreground)+'\n'+line('Background',creatorTiming.background);
-        if(el.textContent!==content)el.textContent=content;
-    }
-    // Auto healing is network-driven, including in an inactive tab.
+    // Shared item transaction focus policy.
     function creatorBlocked(manual=false){
         return manual?blocked():automationBlocked();
     }
@@ -6370,21 +6361,6 @@
     // Separate the food selection delay from the consumption rate.
     function creatorHealMode(value=cfg.creatorHealMode){
         return value==='frequency'?'frequency':'adaptive';
-    }
-    function creatorHealInterval(health,mode=creatorHealMode()){
-        if(mode==='frequency')return 400;
-        if(!Number.isFinite(health))return 400;
-        return health<=35?180:health<=50?260:400;
-    }
-    function creatorRateAllows(health,now,players=[]){
-        if(!Number.isFinite(health)||health<=0)return false;
-        // Never delay an already requested survival heal. The private
-        // module owns the decision to heal; this is only an extra rate gate.
-        // Worst nominal Katana tier is 48.5 HP; round up for health encoding.
-        const nearbyCount=players.filter(p=>Number.isFinite(p.distance)&&p.distance<=180).length;
-        const survivalLimit=nearbyCount>=2?80:49;
-        if(health<=survivalLimit)return true;
-        return now+creatorFoodHoldMs()>=creatorLastEatAt+creatorHealInterval(health);
     }
     // Optional locally installed creator modules. No private policy is bundled.
     // Authenticated optional direction capability. The private module owns
@@ -6732,7 +6708,28 @@
                 return true;
             }catch{try{send(18);}catch{}return false;}
         }
-        const api=Object.freeze({version:2,active,cleanup:own,listen,on,
+        // Narrow preference and telemetry adapters; never expose cfg itself.
+        const preferences=Object.freeze({
+            read(key){
+                if(disposed||!secretAuthorized)return null;
+                if(key==='actionMode')return creatorHealMode();
+                if(key==='actionDelay')return creatorFoodHoldMs();
+                return null;
+            },
+            write(key,value){
+                if(!active())return false;
+                if(key==='actionMode'){if(!['adaptive','frequency'].includes(value))return false;cfg.creatorHealMode=value;}
+                else if(key==='actionDelay'){if(!Number.isInteger(value)||value<1||value>200)return false;cfg.creatorFoodHoldMs=value;}
+                else return false;
+                save();return true;
+            }
+        });
+        const telemetry=Object.freeze({action(){
+            if(disposed||!secretAuthorized)return null;
+            const copy=v=>Object.freeze({...v,sources:v.sources?Object.freeze({...v.sources}):undefined});
+            return Object.freeze({foreground:copy(creatorTiming.foreground),background:copy(creatorTiming.background)});
+        }});
+        const api=Object.freeze({version:2,active,cleanup:own,listen,on,preferences,telemetry,
             timeout:(fn,ms)=>timer(fn,ms),interval:(fn,ms)=>timer(fn,ms,true),
             game:Object.freeze({state:()=>!disposed&&secretAuthorized?secretGameState():null,send:sendGameplay,placeSelected,inputMethods:Object.freeze(['packet','pointer'])})});
         scope={api,panel:null,has:type=>active()&&!!handlers.get(type)?.size,
@@ -6760,39 +6757,6 @@
         const section=document.createElement('div');section.dataset.nxPrivateModule='1';
         try{
             module.mount(section,scope.api);
-            if(!section.querySelector('#nx-heal-mode')){
-                const row=document.createElement('label');row.className='aio-row';row.style.cssText='flex-wrap:wrap;';
-                const title=document.createElement('span');title.textContent='Healing method';
-                const select=document.createElement('select');select.id='nx-heal-mode';select.className='aio-bind';
-                for(const [value,label] of [['adaptive','Adaptive delay'],['frequency','Frequency control']]){
-                    const option=document.createElement('option');option.value=value;option.textContent=label;select.append(option);
-                }
-                select.value=creatorHealMode();select.style.cssText='max-width:100%;background:#35424a;color:#e3e9ec;';
-                select.setAttribute('aria-label','Healing method');
-                const desc=document.createElement('div');desc.style.cssText='font:11px system-ui;color:#aab8bf;padding:2px 3px 8px;';
-                const refresh=()=>{desc.textContent=creatorHealMode()==='frequency'?'400 ms preferred interval; survival heals take priority.':'180 / 260 / 400 ms preferred interval, based on HP; survival heals take priority.';};
-                select.addEventListener('change',()=>{cfg.creatorHealMode=creatorHealMode(select.value);refresh();save();});
-                refresh();row.append(title,select);
-                const heal=section.querySelector('#nx-private-heal')||section;heal.append(row,desc);
-            }
-            if(!section.querySelector('#nx-heal-timing')){
-                const timing=document.createElement('div');timing.id='nx-heal-timing';timing.style.cssText='font:11px/1.5 system-ui;color:#aab8bf;white-space:pre-line;padding:5px 3px;';
-                (section.querySelector('#nx-private-heal')||section).append(timing);creatorTimingUI();
-            }
-            if(!section.querySelector('#nx-food-hold-ms')){
-                const row=document.createElement('label');row.className='aio-row';
-                row.style.cssText='flex-wrap:wrap;';
-                const title=document.createElement('span');title.textContent='Food hold duration';
-                const control=document.createElement('span');control.style.cssText='display:flex;align-items:center;gap:8px;flex:1;justify-content:flex-end;min-width:135px;';
-                const slider=document.createElement('input');slider.type='range';slider.id='nx-food-hold-ms';slider.min='1';slider.max='200';slider.step='1';slider.value=String(creatorFoodHoldMs());
-                slider.setAttribute('aria-label','Food hold duration in milliseconds');slider.style.cssText='width:120px;max-width:100%;accent-color:#92b5c7;cursor:pointer;';
-                const output=document.createElement('output');output.htmlFor=slider.id;output.style.cssText='min-width:46px;text-align:right;font-variant-numeric:tabular-nums;';
-                const update=()=>{output.textContent=creatorFoodHoldMs()+' ms';};
-                slider.addEventListener('input',()=>{cfg.creatorFoodHoldMs=creatorFoodHoldMs(slider.value);update();save();});
-                update();control.append(slider,output);row.append(title,control);
-                const heal=section.querySelector('#nx-private-heal');
-                (heal||section).append(row);
-            }
             scope.panel=section;return section;
         }catch{section.remove();return null;}
     }
@@ -6801,7 +6765,7 @@
         const panel=secretBuildModulePanel(secretModule,secretModuleScope);
         if(!panel){secretModuleSetStatus('Private module UI error');return false;}
         if(panel.parentNode!==section)section.append(panel);
-        creatorTimingUI();return true;
+        return true;
     }
     const SECRET_RELEASE_ROOT='https://raw.githubusercontent.com/kurofunways-cpu/NEXUS/';
     const SECRET_INITIAL_RELEASE={revision:8,version:'1.0.16',commit:'e20b500342240714671a3c68d2761b000e3e42f1'};
@@ -6830,7 +6794,6 @@
         secretModule=next.module;secretModuleScope=next.scope;
         secretModuleRevision=next.revision;secretModuleVersion=next.version;secretModuleStaged=null;
         secretDisposeModule(old,oldScope);
-        creatorTimingUI();
         secretModuleSetStatus('Private module '+next.version+' loaded (release '+next.revision+')');return true;
     }
     async function secretLoadModule(force=false){
@@ -9863,7 +9826,6 @@ function nxMobileInit(){
     setInterval(secretValidate,300000);
     setInterval(()=>{if(secretAuthorized)void secretLoadModule();},30000);
     setInterval(()=>{if(secretModuleStaged)secretApplyStaged();},500);
-    setInterval(creatorTimingUI,500);
     if(document.readyState==='complete')secretValidate();else window.addEventListener('load',secretValidate,{once:true});
     setInterval(autoBuyHatTick,100);
     if(document.readyState==='complete') initialize(); else window.addEventListener('load',initialize,{once:true});
