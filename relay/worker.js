@@ -116,8 +116,8 @@ async function skinCatalogRequest(req,env,storage){
     const nxHudSkidColors=['arrowEnemy','arrowAlly','counterNormal','counterFull','markerMine','markerAlly','markerEnemy','bubbleColor','snowColor'];
     const nxHudSkidNumbers={arrowSize:[4,40],markerSize:[2,40],spinSpeed:[0,30],bubbleSize:[.4,2.5],bubbleSpeed:[0,3],nightDarkness:[0,90],rainVolume:[0,100]};
 
-    const nxGlobalBool=['rememberUpgrades','serverLock','liveServers','preferFrankfurt','autoBuyHats','autoPowerMill','pauseForPlayers','nexusPeerSuggested','nexusBackgroundSuggested'];
-    const nxGlobalEnums={preferredServerMode:['sandbox','classic','event'],preferredServerRegion:['EU','USA','AS','any'],hatSkinSource:['all','ai','players'],creatorHealMode:['adaptive','frequency'],rankFallbackSide:['auto','left','right'],slateTab:['automation','appearance','hats','binds','gamepad','sounds','rank','skid','native:Graphics','native:Texture Packs','native:Keybinds','native:Audio','native:Sound','native:Controls','native:General','native:Gameplay','native:Interface','native:Language','native:other']};
+    const nxGlobalBool=['rememberUpgrades','upgradeOnlyClear','showUpgradeHudButton','serverLock','liveServers','preferFrankfurt','autoBuyHats','autoPowerMill','pauseForPlayers','nexusPeerSuggested','nexusBackgroundSuggested'];
+    const nxGlobalEnums={hudLanguage:['en','pt','es','de','fr','ru','tr','pl','it','uk'],preferredServerMode:['sandbox','classic','event'],preferredServerRegion:['EU','USA','AS','any'],hatSkinSource:['all','ai','players'],creatorHealMode:['adaptive','frequency'],rankFallbackSide:['auto','left','right'],slateTab:['language','automation','appearance','hats','binds','gamepad','sounds','rank','skid','native:Graphics','native:Texture Packs','native:Keybinds','native:Audio','native:Sound','native:Controls','native:General','native:Gameplay','native:Interface','native:Language','native:other']};
     const nxGlobalKeys=['menuKey','settingsKey','millKey'];
     const nxGlobalPadBool=['enabled','buttonHud','custom','localAimSync','moveY','aimY'];
     const nxGlobalPadActions=['primary','secondary','heal','build','spike','trap','hold1','hold2','mill','attack','settings','menu','shop','auto','up','down','left','right'];
@@ -165,6 +165,7 @@ async function skinCatalogRequest(req,env,storage){
         for(const k of nxGlobalBool)if(typeof raw[k]==='boolean')out[k]=raw[k];
         for(const [k,values] of Object.entries(nxGlobalEnums))if(values.includes(raw[k]))out[k]=raw[k];
         for(const k of nxGlobalKeys)if(typeof raw[k]==='string'&&/^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|(?:Shift|Control|Alt|Meta)(?:Left|Right)|Escape|Space|Tab|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|BracketLeft|BracketRight|Backquote|Minus|Equal|Semicolon|Quote|Comma|Period|Slash|Backslash|CapsLock|Numpad[A-Za-z0-9]{1,12})$/.test(raw[k]))out[k]=raw[k];
+        if(Number.isInteger(raw.upgradeDelayMs)&&raw.upgradeDelayMs>=0&&raw.upgradeDelayMs<=5000)out.upgradeDelayMs=raw.upgradeDelayMs;
         if(Number.isInteger(raw.creatorFoodHoldMs)&&raw.creatorFoodHoldMs>=1&&raw.creatorFoodHoldMs<=200)out.creatorFoodHoldMs=raw.creatorFoodHoldMs;
         if(Number.isInteger(raw.visualRank)&&raw.visualRank>=-1&&raw.visualRank<=20)out.visualRank=raw.visualRank;
         if(typeof raw.musicPlaylist==='string'&&/^[A-Za-z0-9_-]{10,100}$/.test(raw.musicPlaylist))out.musicPlaylist=raw.musicPlaylist;
@@ -315,7 +316,7 @@ export class Room extends DurableObject {
     }
     if(new URL(req.url).pathname==='/hud-defaults'){
       const origin=req.headers.get('Origin');if(!allowedOrigin(origin)||req.method!=='GET')return new Response('Forbidden',{status:403});
-      return skinReply(origin,200,{schema:2,settingsRevision:3,defaults:nxHudClean(await this.ctx.storage.get('hud:defaults:v1'))});
+      return skinReply(origin,200,{schema:2,settingsRevision:4,defaults:nxHudClean(await this.ctx.storage.get('hud:defaults:v1'))});
     }
     if(skinRoute(new URL(req.url).pathname))return skinCatalogRequest(req,this.env,this.ctx.storage);
     if(secretRoutes.has(new URL(req.url).pathname))return secretAuth(req,this.env,this.ctx.storage);

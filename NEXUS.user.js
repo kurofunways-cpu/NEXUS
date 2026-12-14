@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.159
+// @version      3.9.160
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.159';
+    const NX_VERSION='3.9.160';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -7349,8 +7349,8 @@
     const nxHudSkidColors=['arrowEnemy','arrowAlly','counterNormal','counterFull','markerMine','markerAlly','markerEnemy','bubbleColor','snowColor'];
     const nxHudSkidNumbers={arrowSize:[4,40],markerSize:[2,40],spinSpeed:[0,30],bubbleSize:[.4,2.5],bubbleSpeed:[0,3],nightDarkness:[0,90],rainVolume:[0,100]};
 
-    const nxGlobalBool=['rememberUpgrades','serverLock','liveServers','preferFrankfurt','autoBuyHats','autoPowerMill','pauseForPlayers','nexusPeerSuggested','nexusBackgroundSuggested'];
-    const nxGlobalEnums={preferredServerMode:['sandbox','classic','event'],preferredServerRegion:['EU','USA','AS','any'],hatSkinSource:['all','ai','players'],creatorHealMode:['adaptive','frequency'],rankFallbackSide:['auto','left','right'],slateTab:['language','automation','appearance','hats','binds','gamepad','sounds','rank','skid','native:Graphics','native:Texture Packs','native:Keybinds','native:Audio','native:Sound','native:Controls','native:General','native:Gameplay','native:Interface','native:Language','native:other']};
+    const nxGlobalBool=['rememberUpgrades','upgradeOnlyClear','showUpgradeHudButton','serverLock','liveServers','preferFrankfurt','autoBuyHats','autoPowerMill','pauseForPlayers','nexusPeerSuggested','nexusBackgroundSuggested'];
+    const nxGlobalEnums={hudLanguage:['en','pt','es','de','fr','ru','tr','pl','it','uk'],preferredServerMode:['sandbox','classic','event'],preferredServerRegion:['EU','USA','AS','any'],hatSkinSource:['all','ai','players'],creatorHealMode:['adaptive','frequency'],rankFallbackSide:['auto','left','right'],slateTab:['language','automation','appearance','hats','binds','gamepad','sounds','rank','skid','native:Graphics','native:Texture Packs','native:Keybinds','native:Audio','native:Sound','native:Controls','native:General','native:Gameplay','native:Interface','native:Language','native:other']};
     const nxGlobalKeys=['menuKey','settingsKey','millKey'];
     const nxGlobalPadBool=['enabled','buttonHud','custom','localAimSync','moveY','aimY'];
     const nxGlobalPadActions=['primary','secondary','heal','build','spike','trap','hold1','hold2','mill','attack','settings','menu','shop','auto','up','down','left','right'];
@@ -7398,6 +7398,7 @@
         for(const k of nxGlobalBool)if(typeof raw[k]==='boolean')out[k]=raw[k];
         for(const [k,values] of Object.entries(nxGlobalEnums))if(values.includes(raw[k]))out[k]=raw[k];
         for(const k of nxGlobalKeys)if(typeof raw[k]==='string'&&/^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|(?:Shift|Control|Alt|Meta)(?:Left|Right)|Escape|Space|Tab|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|BracketLeft|BracketRight|Backquote|Minus|Equal|Semicolon|Quote|Comma|Period|Slash|Backslash|CapsLock|Numpad[A-Za-z0-9]{1,12})$/.test(raw[k]))out[k]=raw[k];
+        if(Number.isInteger(raw.upgradeDelayMs)&&raw.upgradeDelayMs>=0&&raw.upgradeDelayMs<=5000)out.upgradeDelayMs=raw.upgradeDelayMs;
         if(Number.isInteger(raw.creatorFoodHoldMs)&&raw.creatorFoodHoldMs>=1&&raw.creatorFoodHoldMs<=200)out.creatorFoodHoldMs=raw.creatorFoodHoldMs;
         if(Number.isInteger(raw.visualRank)&&raw.visualRank>=-1&&raw.visualRank<=20)out.visualRank=raw.visualRank;
         if(typeof raw.musicPlaylist==='string'&&/^[A-Za-z0-9_-]{10,100}$/.test(raw.musicPlaylist))out.musicPlaylist=raw.musicPlaylist;
@@ -7442,7 +7443,8 @@
     }
 
     function nxHudSnapshot(publish=false){
-        const preferences={...cfg,nxGamepad:nxPadConfig(),creatorHealMode:creatorHealMode(),creatorFoodHoldMs:creatorFoodHoldMs(),
+        const preferences={...cfg,hudLanguage:nxHudLanguage(),upgradeDelayMs:upgradeDelayMs(),upgradeOnlyClear:cfg.upgradeOnlyClear===true,showUpgradeHudButton:cfg.showUpgradeHudButton!==false,
+            nxGamepad:nxPadConfig(),creatorHealMode:creatorHealMode(),creatorFoodHoldMs:creatorFoodHoldMs(),
             nexusPeerSuggested:publish?!!cfg.nexusPeers:!!(cfg.nexusPeerSuggested??cfg.nexusPeers),
             nexusBackgroundSuggested:publish?!!cfg.nexusBackground:!!(cfg.nexusBackgroundSuggested??cfg.nexusBackground)};
         preferences.native=nxGlobalNativeSnapshot(publish);
@@ -7474,6 +7476,11 @@
             const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
             for(const [k,v] of Object.entries(remote.preferences)){
                 if(k==='nexusPeerSuggested'||k==='nexusBackgroundSuggested'){selected[k]=v;continue;}
+                if(k==='hudLanguage'){
+                    const hasLocalLanguage=nxGlobalEnums.hudLanguage.includes(original.hudLanguage)||nxGlobalEnums.hudLanguage.includes(original.nexusWelcomeLanguage);
+                    if(force||(!hasLocalLanguage&&same(cur[k],before[k])))selected[k]=v;
+                    continue;
+                }
                 if(k==='rankCalibration'){
                     if(force||(!original.rankCalibration&&same(cur[k],before[k])))selected[k]=v;
                     continue;
@@ -7491,6 +7498,7 @@
         }
         return result;
     }
+    let nxGlobalHudLanguageDefault=false;
     function nxHudApply(next,force=false){
         const current=nxHudSnapshot(),p=next.preferences,oldLock=cfg.serverLock;
         const changed=(k)=>force||JSON.stringify(p?.[k])!==JSON.stringify(current?.preferences?.[k]);
@@ -7498,7 +7506,8 @@
         if(nxPadConfig().buttonHud!==next.gamepadButtonHud)cfg.nxGamepad={...nxPadConfig(),buttonHud:next.gamepadButtonHud};
         Object.assign(nxSkidLmao,next.skid);
         if(p){
-            for(const k of [...nxGlobalBool,...Object.keys(nxGlobalEnums),...nxGlobalKeys,'creatorFoodHoldMs','visualRank','musicPlaylist','nxMobileDockPosition','peerHatPosition'])
+            if(Object.prototype.hasOwnProperty.call(p,'hudLanguage')&&changed('hudLanguage'))nxGlobalHudLanguageDefault=!force&&!nxGlobalEnums.hudLanguage.includes(cfg.hudLanguage);
+            for(const k of [...nxGlobalBool,...Object.keys(nxGlobalEnums),...nxGlobalKeys,'upgradeDelayMs','creatorFoodHoldMs','visualRank','musicPlaylist','nxMobileDockPosition','peerHatPosition'])
                 if(Object.prototype.hasOwnProperty.call(p,k)&&changed(k))cfg[k]=p[k];
             if(p.native&&changed('native'))nxGlobalNativeApply(p.native,force);
             if(p.nativeKeybinds&&changed('nativeKeybinds')){
@@ -7542,6 +7551,8 @@
             const music=get('nx-music-url');if(music&&changed('musicPlaylist'))music.value=nxMusicUrl(cfg.musicPlaylist);
             if(changed('visualRank')||changed('rankCalibration')){nxRankSchedule();peerTick();}
             positionPeerHatList();
+            if(changed('hudLanguage')){nxLangRefresh();nxNoticeRender();}
+            if(changed('showUpgradeHudButton')||changed('rememberUpgrades'))upgradeHudTick();
             const panel=get('pop-settings');if(panel)setupSlate(panel,panel.querySelector('.pop-settings-content')||panel);
             for(const el of document.querySelectorAll('[data-nx-pad-pref]')){const v=nxPadConfig()[el.dataset.nxPadPref];if(el.type==='checkbox')el.checked=!!v;else el.value=v;}
             if(document.documentElement){nxHatShopUi();patchWinterHatUi();}
@@ -7561,7 +7572,7 @@
         try{
             const r=await fetch(new URL('../hud-defaults',SECRET_ENDPOINT),{credentials:'omit',cache:'no-store',signal:controller.signal});
             if(!r.ok)throw Error('Global defaults unavailable ('+r.status+')');
-            const data=await r.json();if(requireV3&&(data.schema!==2||data.settingsRevision!==3))throw Error('Deploy the updated Cloudflare Worker first.');if(data.defaults===null)return null;
+            const data=await r.json();if(requireV3&&(data.schema!==2||(!Number.isInteger(data.settingsRevision)||data.settingsRevision<4)))throw Error('Deploy the updated Cloudflare Worker first.');if(data.defaults===null)return null;
             const cleaned=nxHudClean(data.defaults);if(!cleaned)throw Error('Invalid global defaults');
             return cleaned;
         }finally{clearTimeout(timer);}
@@ -7573,6 +7584,8 @@
             const remote=await nxHudFetch();if(!remote)return;
             const current=nxHudSnapshot();if(!current)return;
             const original={...stored,native:{...nxGlobalNativeClean(nxGlobalOriginalNative)},nativeKeybinds:nxGlobalNativeKeys(nxGlobalOriginalKeys),rankCalibration:nxRankInitialCal.cal?.source==='preset'?undefined:nxRankInitialCal.cal};
+            // A language selected while the defaults request was in flight is a local choice.
+            if(nxGlobalEnums.hudLanguage.includes(cfg.hudLanguage))original.hudLanguage=cfg.hudLanguage;
             for(const id of nxGlobalNativeTouched)original.native[id]=true;
             if(nxGlobalKeysTouched)Object.assign(original.nativeKeybinds,current.preferences.nativeKeybinds);
             const next=nxHudChoose(current,remote,original,baseline);
@@ -7773,8 +7786,9 @@
         return Object.prototype.hasOwnProperty.call(NX_HUD_LANGUAGES,cfg.nexusWelcomeLanguage)?cfg.nexusWelcomeLanguage:'en';
     }
     function nxHudAdoptWelcomeLanguage(value){
-        // Never overwrite a previously saved HUD language, including English.
-        if(Object.prototype.hasOwnProperty.call(NX_HUD_LANGUAGES,cfg.hudLanguage))return;
+        // A first-run global language is only a default; the welcome picker can override it.
+        if(!nxGlobalHudLanguageDefault&&Object.prototype.hasOwnProperty.call(NX_HUD_LANGUAGES,cfg.hudLanguage))return;
+        nxGlobalHudLanguageDefault=false;
         cfg.hudLanguage=nxHudLanguage(value);
         nxLangRefresh();
     }
@@ -7877,7 +7891,7 @@
             const option=document.createElement('option');option.value=code;option.lang=code;option.textContent=name;select.append(option);
         }
         select.value=nxHudLanguage();
-        select.addEventListener('change',()=>{cfg.hudLanguage=nxHudLanguage(select.value);save();nxLangRefresh();nxNoticeRender();});
+        select.addEventListener('change',()=>{nxGlobalHudLanguageDefault=false;cfg.hudLanguage=nxHudLanguage(select.value);save();nxLangRefresh();nxNoticeRender();});
         const help=document.createElement('p');help.textContent='Choose the language of the NEXUS menu. Changes apply immediately.';
         const note=document.createElement('p');note.className='aio-hat-selected';note.textContent='Untranslated text stays in English. Settings values are unchanged.';
         row.append(select);card.append(row,help,note);section.append(title,card);return section;
