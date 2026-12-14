@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.163
+// @version      3.9.164
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.163';
+    const NX_VERSION='3.9.164';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -1129,6 +1129,7 @@
         if(this===peerSocket)return originalSend.call(this,data);
         bind(this);
         const p = bytes(data);
+        if(p&&this===ws&&creatorPointerDispatch?.socket===this)return creatorPointerPacket(this,p,data);
         if(p&&this===ws&&creatorPending){
             if(creatorQueueNativeSelection(creatorPending,p))return;
             if([0,2,14].includes(p[0])){
@@ -5920,6 +5921,7 @@
     let creatorLife=0,creatorFood=null,creatorUsedSnapshot=-1,creatorMode=null,creatorPending=null,creatorFoodResult='idle',creatorFoodSerial=0,creatorFoodResultAt=0,creatorFoodServer=null,creatorFoodServerAt=0,creatorClown=false,creatorLastEatAt=-Infinity;
     const creatorTiming={foreground:{n:0,total:0,maxLate:0,maxGap:0},background:{n:0,total:0,maxLate:0,maxGap:0}};
     let creatorTimingLast=null;
+    let creatorPointerDispatch=null;
     // Dedicated, one-shot clock. No game state, credentials or packets
     // are sent to the worker. The main thread still validates every action.
     let creatorClock=null,creatorClockFailed=false,creatorClockSerial=0;
@@ -6163,15 +6165,71 @@
         if(!selection)return false;
         return manual||!creatorIsBuildSelection([selection.op,selection.id]);
     }
+    // Generic, opt-in native mouse input for an authorized item transaction.
+    // The module chooses the input method; the host owns validation and cleanup.
+    function creatorPointerTarget(){
+        if(document.hidden||!document.hasFocus()||blocked()||automationBlocked()||
+            attacking||autoAttacking||holdOneDown||holdSpinActive||qOneDown||foodKeyDown||
+            capture||manualSelection||millJob||nxPadState?.attackOwned||nxPadState?.buildType)return null;
+        const canvas=get('game-canvas'),point=holdSpinMouse;
+        if(!canvas?.isConnected||!point||![point.x,point.y].every(Number.isFinite))return null;
+        const r=canvas.getBoundingClientRect();
+        if(!(r.width>0&&r.height>0)||point.x<r.left||point.x>=r.right||point.y<r.top||point.y>=r.bottom)return null;
+        if(document.elementFromPoint(point.x,point.y)!==canvas)return null;
+        return {canvas,x:point.x,y:point.y};
+    }
+    function creatorPointerPacket(socket,p,data){
+        const tx=creatorPointerDispatch;
+        if(!tx||tx.socket!==socket||socket.readyState!==1)return;
+        // Only native direction, one use, and its matching release may pass
+        // during our synchronous event dispatch. Do not rewrite an attack
+        // heading, latch manual input state or originate a use packet here.
+        const op=p[0];
+        if(op===13&&p.length===3)return originalSend.call(socket,data);
+        if((op===9||op===19)&&p.length===3&&!tx.sent&&(tx.phase==='down'||tx.phase==='click')){
+            const result=originalSend.call(socket,data);
+            tx.sent=true;tx.op=op;tx.direction=[p[1],p[2]];return result;
+        }
+        if(tx.sent&&!tx.released&&(op===8&&tx.op===9&&p.length===3||op===18&&tx.op===19&&p.length===1)){
+            const result=originalSend.call(socket,data);tx.released=true;return result;
+        }
+    }
+    function creatorDispatchPointer(job,target){
+        if(!target||creatorPointerDispatch||!alive||!secretAuthorized||job.socket!==ws||
+            job.life!==creatorLife||heldItem!==job.id||ws?.readyState!==1)return false;
+        const tx={socket:ws,phase:'move',sent:false,released:false,op:null,direction:null};
+        const {canvas,x,y}=target;
+        const emit=(type,buttons)=>canvas.dispatchEvent(new MouseEvent(type,{
+            bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,
+            button:0,buttons,detail:type==='click'?1:0
+        }));
+        creatorPointerDispatch=tx;
+        try{
+            emit('mousemove',0);
+            tx.phase='down';
+            try{emit('mousedown',1);}finally{tx.phase='up';emit('mouseup',0);}
+            tx.phase='click';emit('click',0);
+        }catch{}finally{
+            creatorPointerDispatch=null;
+            // A native handler may omit its release; end any action we actually
+            // observed before restoration, without synthesizing another use.
+            if(tx.sent&&!tx.released&&ws===tx.socket&&ws.readyState===1){
+                try{if(tx.op===9)send(8,...tx.direction);else send(18);}catch{}
+            }
+        }
+        return tx.sent;
+    }
     function creatorUseItem(id,cost,frame,life,socket,manual=false){
         if(creatorPending||(!manual&&(!secretAuthorized||creatorMode!=='sandbox'||creatorClown))||!alive||frame!==snapshot||life!==creatorLife||socket!==ws||
             (!manual&&creatorUsedSnapshot===frame)||creatorBlocked(manual)||(manual&&capture)||creatorManualConflict(manual)||millJob||
             ws?.readyState!==1||ws.bufferedAmount>=2048||!isFoodItem(id)||!inventory.includes(id)||
             !Number.isInteger(cost)||cost<1||creatorFood===null||creatorFood<cost||
             !Number.isInteger(heldItem)||isFoodItem(heldItem)||!inventory.includes(heldItem))return false;
+        const inputMode=!manual&&creatorRuntimeCall('inputMethod',[],'packet')==='pointer'?'pointer':'packet';
+        if(inputMode==='pointer'&&!creatorPointerTarget())return false;
         const direction=aim||serverAim;if(!direction)return false;
         const now=performance.now();
-        const job={id,cost,restore:heldItem,life,socket,manual,serial:creatorFoodSerial+1,direction:direction.slice(),timer:null,due:Infinity};
+        const job={id,cost,restore:heldItem,life,socket,manual,inputMode,serial:creatorFoodSerial+1,direction:direction.slice(),timer:null,due:Infinity};
         creatorUsedSnapshot=frame;creatorPending=job;creatorFoodSerial++;creatorFoodResult='equipping';creatorFoodResultAt=now;manualPriority(now);
         try{
             if(!holdSpinActive&&autoAttacking)send(23,0);
@@ -6222,9 +6280,29 @@
             !inventory.includes(job.restore)||creatorFood===null||creatorFood<job.cost){
             creatorCancelFood(true);return;
         }
+        let pointer=null;
+        if(job.inputMode==='pointer'){
+            pointer=creatorPointerTarget();
+            if(!pointer){creatorCancelFood(true);return;}
+            // Native input is only safe after the fresh movement state has
+            // confirmed the selected item. Keep the existing clocks guarded
+            // and stop waiting after a bounded interval.
+            if(heldItem!==job.id){
+                if(performance.now()-job.equippedAt<400){
+                    clearTimeout(job.timer);job.timer=setTimeout(()=>creatorFinishFood(job,'tab'),25);return;
+                }
+                creatorCancelFood(true);return;
+            }
+        }
         creatorPending=null;creatorClearClock(job);
         try{
-            send(19,...(aim||serverAim||job.direction));
+            if(job.inputMode==='pointer'){
+                if(!creatorDispatchPointer(job,pointer)){
+                    creatorFoodResult='cancelled';creatorFoodResultAt=performance.now();
+                    if(!job.manual)creatorRuntimeCall('onResult',[creatorRuntimeInfo(job),{result:'cancelled'}],null);
+                    return;
+                }
+            }else send(19,...(aim||serverAim||job.direction));
             creatorFood-=job.cost;creatorFoodResult='sent';creatorFoodResultAt=performance.now();creatorLastEatAt=creatorFoodResultAt;if(!job.manual){creatorTimingEat(job,creatorFoodResultAt,document.hidden,source);creatorRuntimeCall('onResult',[creatorRuntimeInfo(job),{result:'sent',source}],null);}
         }catch{creatorFoodResult='cancelled';creatorFoodResultAt=performance.now();}finally{try{creatorRestoreFood(job);}catch{}}
     }
@@ -6325,7 +6403,7 @@
         }
         const api=Object.freeze({version:2,active,cleanup:own,listen,on,
             timeout:(fn,ms)=>timer(fn,ms),interval:(fn,ms)=>timer(fn,ms,true),
-            game:Object.freeze({state:()=>!disposed&&secretAuthorized?secretGameState():null,send:sendGameplay,placeSelected})});
+            game:Object.freeze({state:()=>!disposed&&secretAuthorized?secretGameState():null,send:sendGameplay,placeSelected,inputMethods:Object.freeze(['packet','pointer'])})});
         scope={api,panel:null,has:type=>active()&&!!handlers.get(type)?.size,
             emit(type,value){if(!active())return;for(const fn of [...(handlers.get(type)||[])])if(active())safe(()=>fn(value));},
             dispose(){if(disposed)return;disposed=true;for(const fn of [...cleanups].reverse())if(cleanups.delete(fn))safe(fn);handlers.clear();scope.panel?.remove();scope.panel=null;}};
