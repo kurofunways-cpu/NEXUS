@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.162
+// @version      3.9.163
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.162';
+    const NX_VERSION='3.9.163';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -3620,30 +3620,80 @@
         }
         return boxes;
     }
-    function nxRankClearCrownSlot(fit,label,crowns,owner){
-        if(!fit||!label)return fit;
+    // Native order: nickname, rank, crown. Reserve the rank slot first
+    // and translate only the crown, never flip the leader's rank to the left.
+    const nxRankRenderedFits=new Map(),nxRankCrownCopies=new WeakMap();
+    function nxRankLeaderFit(fit,label,leader){
+        if(!fit||!label||!leader)return fit;
         const em=Number.isFinite(label.em)&&label.em>0?label.em:label.h;
         if(!Number.isFinite(em)||em<=0)return fit;
-        const gap=Math.max(1,em*.18),side=fit.x+fit.w/2<label.x+label.w/2?'left':'right';
-        const boxes=(crowns||[]).filter(b=>nxRankCrownNear(b,label));
-        if(!boxes.length&&!owner)return fit;
-        if(!boxes.length&&side==='left')return fit;
-        if(boxes.length&&!boxes.some(b=>nxRankBoxesOverlap(fit,b,gap)))return fit;
-        const alternate=side==='right'?'left':'right';
-        const place=which=>({...fit,x:which==='left'?label.x-gap-fit.w:label.x+label.w+gap});
-        const other=place(alternate);
-        if(!boxes.some(b=>nxRankBoxesOverlap(other,b,gap)))return other;
-        // If both sides have icons, keep the selected side and move beyond
-        // all of its actual obstructions, leaving the original art untouched.
-        let moved=place(side);
-        for(let i=0;i<boxes.length;i++){
-            const overlaps=boxes.filter(b=>nxRankBoxesOverlap(moved,b,gap));if(!overlaps.length)break;
-            moved={...moved,x:side==='right'?Math.max(...overlaps.map(b=>b.x+b.w+gap)):Math.min(...overlaps.map(b=>b.x-gap-moved.w))};
-        }
-        return moved;
+        const geometry=nxRankCalValid(nxRankCal)?nxRankCal:NX_RANK_BASE;
+        return {...fit,x:label.x+label.w+em*geometry.gap};
+    }
+    function nxRankCrownAfter(crown,rank,label){
+        if(!crown||!rank||!label)return crown;
+        const em=Number.isFinite(label.em)&&label.em>0?label.em:label.h;
+        if(!Number.isFinite(em)||em<=0)return crown;
+        const gap=Math.max(1,em*.24);
+        return {...crown,x:Math.max(crown.x,rank.x+rank.w+gap)};
     }
     function nxRankSafeFit(fit,p,label,canvas,now){
-        return p&&label?nxRankClearCrownSlot(fit,label,nxRankCrowns(p,label,canvas,now),nxRankIsClanOwner(p,ws)):fit;
+        return p&&label?nxRankLeaderFit(fit,label,nxRankIsClanOwner(p,ws)||nxRankCrowns(p,label,canvas,now).length>0):fit;
+    }
+    function nxRankRememberFit(p,fit,canvas,now){
+        if(fit)nxRankRenderedFits.set(p.id,{fit,canvas,at:now,life:creatorLife,frame:nxCommunityFrame,globalId:p.globalId});
+    }
+    function nxRankCrownFit(ctx,box,now){
+        const matches=nxRankWearers().map(p=>({p,label:nxRankLabelForFrame(p,ctx.canvas,now)})).filter(x=>nxRankCrownNear(box,x.label));
+        // A crown must not be assigned to a neighbouring player by distance alone.
+        const owners=matches.filter(x=>nxRankIsClanOwner(x.p,ws));
+        const match=owners.length===1?owners[0]:matches.length===1?matches[0]:null;
+        if(!match)return box;
+        const {p,label}=match,id=nxRankForPlayer(p,myId,cfg.visualRank,nexusPeers,now,nxRankSharing());
+        if(id<0)return box;
+        const native=nxRankRaw.get(p.id);
+        if(nxRankFresh(native,ctx.canvas,now,120)&&native.nativeId===id)return box;
+        const drawn=nxRankRenderedFits.get(p.id);
+        if(nxRankFresh(drawn,ctx.canvas,now,120)&&drawn.frame===nxCommunityFrame&&drawn.globalId===p.globalId)return nxRankCrownAfter(box,drawn.fit,label);
+        // The native crown may precede the name/rank in the draw order.
+        const raw=nxRankWorldImage(id,nxRankFallbackPaint(ctx).variant);
+        if(!raw)return box;
+        const fit=nxRankFallbackFit(raw,label,nxRankCal,'right');
+        return nxRankCrownAfter(box,fit,label);
+    }
+    function nxRankCachedCrownPlan(ctx,img,args,rec,orig,label,fit,canvas=img,rankBox=null){
+        if(!fit||!label||!rec?.crowns?.length)return null;
+        const transform=ctx.getTransform(),moves=[];
+        for(const c of rec.crowns){
+            if(!c||c.x<0||c.y<0||c.x+c.w>img.width+.01||c.y+c.h>img.height+.01||
+                rec.draws.some(d=>nxRankBoxesOverlap(c,d.rankBox))||rankBox&&nxRankBoxesOverlap(c,rankBox))continue;
+            const world=nxRankMapBox(c,img,args,transform);
+            if(!nxRankCrownNear(world,label))continue;
+            const moved=nxRankCrownAfter(world,fit,label);
+            if(moved.x-world.x>.01)moves.push({source:c,box:moved});
+        }
+        if(!moves.length)return null;
+        // The original cached sprite is untouched. Remove only the confirmed
+        // crown rectangle on a separate copy; redraw its exact native pixels.
+        const key=moves.map(({source:b})=>[b.x,b.y,b.w,b.h].join(',')).join(';');
+        let copy=nxRankCrownCopies.get(canvas);
+        if(copy?.revision!==rec.revision||copy?.key!==key){
+            try{
+                const c=document.createElement('canvas');c.width=img.width;c.height=img.height;
+                const out=c.getContext('2d');if(!out)return null;
+                orig.drawImage.call(out,canvas,0,0);
+                for(const {source:b} of moves)orig.clearRect.call(out,Math.floor(b.x),Math.floor(b.y),Math.ceil(b.x+b.w)-Math.floor(b.x),Math.ceil(b.y+b.h)-Math.floor(b.y));
+                copy={revision:rec.revision,key,canvas:c};nxRankCrownCopies.set(canvas,copy);
+            }catch{return null;}
+        }
+        return {canvas:copy.canvas,source:img,moves};
+    }
+    function nxRankDrawCachedCrowns(ctx,plan,orig){
+        if(!plan)return;
+        ctx.save();try{
+            ctx.setTransform(1,0,0,1,0,0);
+            for(const {source:s,box:b} of plan.moves)orig.drawImage.call(ctx,plan.source,s.x,s.y,s.w,s.h,b.x,b.y,b.w,b.h);
+        }finally{ctx.restore();}
     }
     // Draw the fallback on the very same native nameplate pass. Never use a
     // DOM overlay: it sits above scene dimming, tinting and canvas effects.
@@ -3661,16 +3711,21 @@
         const which=side==='left'?'left':'right';
         return nxRankFit(image,nxRankCalBox(label,geometry,which),which);
     }
-    function nxRankDrawFallback(ctx,p,box,draw){
-        if(!p||!box||typeof draw!=='function'||ctx.canvas?.id!=='game-canvas'||!nxRankActive())return false;
+    function nxRankFallbackPlan(ctx,p,box,draw){
+        if(!p||!box||typeof draw!=='function'||ctx.canvas?.id!=='game-canvas'||!nxRankActive())return null;
         const now=performance.now(),id=nxRankForPlayer(p,myId,cfg.visualRank,nexusPeers,now,nxRankSharing());
         const native=nxRankNative.get(p.id);
-        if(id<0||nxRankFresh(native,ctx.canvas,now,120)&&nxCommunityFrame-native.frame>=0&&nxCommunityFrame-native.frame<=2)return false;
-        const paint=nxRankFallbackPaint(ctx),raw=nxRankWorldImage(id,paint.variant);if(!raw)return false;
+        if(id<0||nxRankFresh(native,ctx.canvas,now,120)&&nxCommunityFrame-native.frame>=0&&nxCommunityFrame-native.frame<=2)return null;
+        const paint=nxRankFallbackPaint(ctx),raw=nxRankWorldImage(id,paint.variant);if(!raw)return null;
         const image=nxRankStyledImage(raw,draw);
         const b=nxRankSafeFit(nxRankFallbackFit(image,box,nxRankCal,cfg.rankFallbackSide),p,box,ctx.canvas,now);
         if(!b||
-           b.x+b.w<0||b.y+b.h<0||b.x>ctx.canvas.width||b.y>ctx.canvas.height)return false;
+           b.x+b.w<0||b.y+b.h<0||b.x>ctx.canvas.width||b.y>ctx.canvas.height)return null;
+        return {image,fit:b,paint,now};
+    }
+    function nxRankDrawFallback(ctx,p,box,draw,plan=nxRankFallbackPlan(ctx,p,box,draw)){
+        if(!plan)return false;
+        const {image,fit:b,paint,now}=plan;
         // The preprocessed badge retains its original alpha and interior.
         // Preserve the game's current scene composition.
         ctx.save();
@@ -3678,6 +3733,7 @@
             ctx.setTransform(1,0,0,1,0,0);
             nxRankApplyPaint(ctx,paint,'absolute');
             draw.call(ctx,image,b.x,b.y,b.w,b.h);
+            nxRankRememberFit(p,b,ctx.canvas,now);
             nxRankCalStats.canvasFallbackDraws++;return true;
         }catch{nxRankCalStats.canvasFallbackErrors++;return false;}
         finally{ctx.restore();}
@@ -3690,7 +3746,15 @@
         const d=nxRankDest(img,args),b=d&&hudBounds(ctx.getTransform(),...d),now=performance.now();
         if(!b)return null;
         const source=img.currentSrc||img.src||nxHatSource(img),variant=nxRankVariant(source);
-        if(nxRankCrownAsset(source)){nxRankCrownRemember(b,ctx.canvas,now);return null;}
+        if(nxRankCrownAsset(source)){
+            nxRankCrownRemember(b,ctx.canvas,now);
+            const moved=nxRankCrownFit(ctx,b,now),dx=(moved.x-b.x)/ctx.getTransform().a;
+            if(dx>.01){
+                const next=args.slice(),i=args.length===8?4:0;next[i]+=dx;
+                return {crown:true,image:img,args:next};
+            }
+            return null;
+        }
         let nativeId=nxRankAssetId(source),bakedAlpha=1;
         if(nativeId<0){
             if(b.w/b.h<.2||b.w/b.h>5||b.h>ctx.canvas.height*.08||b.w>ctx.canvas.width*.13||rec?.draws?.length)return null;
@@ -3700,7 +3764,7 @@
         }
         nxRankCalStats.nativeAssets++;
         const p=nxRankSelectWearer(b,ctx.canvas,now,'','rank');if(!p)return null;
-        nxRankRaw.set(p.id,{box:b,canvas:ctx.canvas,at:now,life:creatorLife,frame:nxCommunityFrame});nxRankCalPair(p,ctx.canvas,now);
+        nxRankRaw.set(p.id,{box:b,nativeId,canvas:ctx.canvas,at:now,life:creatorLife,frame:nxCommunityFrame});nxRankCalPair(p,ctx.canvas,now);
         nxRankMarkNative(p,ctx.canvas,now);
         nxRankLearnPaint(nxRankPaintRead(ctx,variant,bakedAlpha));
         const id=nxRankForPlayer(p,myId,cfg.visualRank,nexusPeers,now,nxRankSharing());if(id<0||id===nativeId)return null;
@@ -3711,9 +3775,11 @@
         const transform=ctx.getTransform(),world=hudBounds(transform,fit.x,fit.y,fit.w,fit.h);
         const safe=nxRankSafeFit(world,p,label,ctx.canvas,now);
         if(safe&&world&&safe.x!==world.x)fit.x+=(safe.x-world.x)/transform.a;
+        nxRankRememberFit(p,safe,ctx.canvas,now);
         nxRankCalStats.nativeReplacements++;return {image,args:[fit.x,fit.y,fit.w,fit.h],bakedAlpha};
     }
     function nxRankDrawNativeReplacement(ctx,rank,orig){
+        if(rank.crown)return orig.drawImage.call(ctx,rank.image,...rank.args);
         ctx.save();
         try{
             const alpha=nxRankWorldAlpha(ctx.globalAlpha,nxRankAlpha(ctx.globalAlpha)*nxRankAlpha(rank.bakedAlpha));
@@ -3735,9 +3801,14 @@
         const now=performance.now();
         for(const crown of rec.crowns||[]){const world=nxRankMapBox(crown,img,args,ctx.getTransform());if(world)nxRankCrownRemember(world,ctx.canvas,now);}
         const b=rec.ranks?.length===1?rec.ranks[0]:nxRankFindCachedBadge(img,text,rec,orig,now);
-        if(!b)return {fallback:true,p,box};
+        const fallback=()=>{
+            const plan=nxRankFallbackPlan(ctx,p,box,orig.drawImage);
+            const crownPlan=plan&&nxRankCachedCrownPlan(ctx,img,args,rec,orig,box,plan.fit);
+            return {fallback:true,p,box,plan,crownPlan};
+        };
+        if(!b)return fallback();
         // Never erase a rectangle containing a native crown, including a mistaken pixel match.
-        if((rec.crowns||[]).some(c=>nxRankBoxesOverlap(b,c)))return {fallback:true,p,box};
+        if((rec.crowns||[]).some(c=>nxRankBoxesOverlap(b,c)))return fallback();
         if(!text||b.x<0||b.y<0||b.x+b.w>img.width+.01||b.y+b.h>img.height+.01||
            b.x<text.x+text.w&&b.x+b.w>text.x&&b.y<text.y+text.h&&b.y+b.h>text.y)return null;
         const nativeBox=nxRankMapBox(b,img,args,ctx.getTransform());if(!nativeBox)return null;
@@ -3758,7 +3829,9 @@
         }
         // Remove the native badge only from a copy, then draw the replacement
         // in world coordinates, allowing wider ranks beyond the old slot.
-        return {replacement:true,canvas:cached.canvas,image,fit,paint};
+        const crownPlan=nxRankCachedCrownPlan(ctx,img,args,rec,orig,box,fit,cached.canvas,b);
+        nxRankRememberFit(p,fit,ctx.canvas,now);
+        return {replacement:true,canvas:crownPlan?.canvas||cached.canvas,image,fit,paint,crownPlan};
     }
     function nxRankDrawCachedReplacement(ctx,rank,orig,args){
         const result=orig.drawImage.call(ctx,rank.canvas,...args),b=rank.fit;
@@ -3769,15 +3842,16 @@
             orig.drawImage.call(ctx,rank.image,b.x,b.y,b.w,b.h);nxRankCalStats.cachedReplacements++;
         }
         catch{nxRankCalStats.canvasFallbackErrors++;}finally{ctx.restore();}
+        nxRankDrawCachedCrowns(ctx,rank.crownPlan,orig);
         return result;
     }
     function nxRankClear(){
         nxRankAnchors.clear();nxRankLabels.clear();nxRankNative.clear();nxRankRaw.clear();nxRankCalPending=[];nxRankObservedPaint=null;
-        nxRankCrownByPlayer.clear();nxRankCrownBoxes=[];nxRankCrownFrame=-1;
+        nxRankCrownByPlayer.clear();nxRankRenderedFits.clear();nxRankCrownBoxes=[];nxRankCrownFrame=-1;
     }
     function nxRankRender(){
         const canvas=get('game-canvas'),now=performance.now();nxRankCalFlush(canvas,now);
-        for(const map of [nxRankAnchors,nxRankLabels,nxRankNative,nxRankRaw,nxRankCrownByPlayer])for(const [id,a] of map)if(now-a.at>1000||a.life!==creatorLife)map.delete(id);
+        for(const map of [nxRankAnchors,nxRankLabels,nxRankNative,nxRankRaw,nxRankCrownByPlayer,nxRankRenderedFits])for(const [id,a] of map)if(now-a.at>1000||a.life!==creatorLife)map.delete(id);
     }
     function nxRankSchedule(){
         nxRankPreload();if(nxRankRaf||document.hidden)return;
@@ -4228,7 +4302,7 @@
                 const rankRecord=spriteRecords.get(img)||nameplateBitmaps.get(img);
                 const rank=nxRankNativeDraw(this,img,args,orig,rankRecord);if(rank)return nxRankDrawNativeReplacement(this,rank,orig);
                 const rankSprite=nxRankCached(this,img,args,rankRecord,orig);
-                if(rankSprite?.fallback){const result=orig.drawImage.call(this,img,...args);nxRankDrawFallback(this,rankSprite.p,rankSprite.box,orig.drawImage);return result;}
+                if(rankSprite?.fallback){const result=orig.drawImage.call(this,rankSprite.crownPlan?.canvas||img,...args);nxRankDrawFallback(this,rankSprite.p,rankSprite.box,orig.drawImage,rankSprite.plan);nxRankDrawCachedCrowns(this,rankSprite.crownPlan,orig);return result;}
                 if(rankSprite?.replacement)return nxRankDrawCachedReplacement(this,rankSprite,orig,args);
                 nxCommunityCaptureBody(this,img,args);
             }
