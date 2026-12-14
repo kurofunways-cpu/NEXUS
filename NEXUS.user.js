@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.161
+// @version      3.9.162
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.161';
+    const NX_VERSION='3.9.162';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -439,6 +439,21 @@
     let upgradeOffer=null,upgradePending=null,upgradeMode=null,upgradeHudAnchor=null,upgradeHudButton=null,upgradeRespawn=null,upgradeRespawnObserver=null;
     const UPGRADE_AIM_GRACE=700,UPGRADE_AIM_SEND_MS=50;
     let upgradeAim=null,upgradeLastPickAt=-Infinity,upgradeManualAt=-Infinity;
+    // Keep an early offer only on the socket that delivered it. A death,
+    // clear-upgrade message or disconnect invalidates the staged offer.
+    const upgradeEarlyOffers=new WeakMap(),UPGRADE_EARLY_TTL=5000,UPGRADE_ACK_TIMEOUT=1500;
+    function upgradeStage(socket,items,now=performance.now()){
+        if(upgradeKey(items)!==null)upgradeEarlyOffers.set(socket,{items:items.slice(),at:now});
+    }
+    function upgradeTakeStaged(socket,now=performance.now()){
+        const pending=upgradeEarlyOffers.get(socket);upgradeEarlyOffers.delete(socket);
+        return pending&&now>=pending.at&&now-pending.at<=UPGRADE_EARLY_TTL?pending.items:null;
+    }
+    function upgradeOfferReady(now){
+        // Never send the first saved upgrade before the new life's own
+        // movement snapshot exists, even with zero configured delay.
+        return !!(alive&&ownPosition&&snapshot>0&&now>=lastPlayerTick&&now-lastPlayerTick<=1000);
+    }
     function upgradeReset(){upgradeAimStop(false);upgradeLastPickAt=upgradeManualAt=-Infinity;upgradeOffer=null;upgradePending=null;upgradeMode=null;upgradeHudAnchor=null;upgradeClearRespawn();}
     function upgradeKey(items){
         if(!Array.isArray(items)||!items.length||items.length>64||items.some(x=>!Number.isInteger(x)||x<0||x>254))return null;
@@ -459,10 +474,21 @@
         if(upgradeOffer?.key===p.key)upgradeOffer=null;
         upgradePending=null;
     }
-    function upgradeChosen(id){
+    function upgradeChosen(id,automatic=false,now=performance.now()){
         if(!alive||!upgradeOffer||!upgradeOffer.items.includes(id))return;
-        upgradePending={key:upgradeOffer.key,id};
+        upgradePending={key:upgradeOffer.key,id,automatic,at:now,life:creatorLife};
         upgradeOffer.sent=true;
+        if(automatic)upgradeOffer.attempts++;
+    }
+    function upgradeRetryUnconfirmed(now){
+        const offer=upgradeOffer,p=upgradePending;
+        // A single bounded retry is permitted only for an unacknowledged
+        // automatic selection of the same still-open offer in this life.
+        // Never retry a manual choice or an offer cleared by the server.
+        if(!offer||!p?.automatic||p.life!==creatorLife||p.key!==offer.key||
+            offer.attempts!==1||now-p.at<UPGRADE_ACK_TIMEOUT||!upgradeOfferReady(now))return;
+        if(inventory.includes(p.id))return;
+        upgradePending=null;offer.sent=false;offer.eligibleAt=null;offer.aimTried=true;
     }
     function upgradeReceive(items){
         if(!alive)return;
@@ -471,7 +497,7 @@
         // A new server offer replaces the old one; never guess a choice.
         upgradePending=null;
         const now=performance.now();
-        upgradeOffer={key,items:[...new Set(items)],sent:false,receivedAt:now,readyAt:now+60,eligibleAt:null,icons:[],aimTried:false};
+        upgradeOffer={key,items:[...new Set(items)],sent:false,receivedAt:now,readyAt:now+60,eligibleAt:null,icons:[],aimTried:false,attempts:0};
         if(upgradeAim){
             // A new offer continues the same visual session, even during the delay.
             if(upgradeAim.timer!=null)clearTimeout(upgradeAim.timer);
@@ -599,7 +625,9 @@
         return true;
     }
     function upgradeReplay(){
-        const offer=upgradeOffer,profile=upgradeProfile(),now=performance.now();
+        const now=performance.now();
+        if(cfg.rememberUpgrades&&!automationBlocked())upgradeRetryUnconfirmed(now);
+        const offer=upgradeOffer,profile=upgradeProfile();
         const paused=upgradePlayersBlocked(now),waiting=!!offer&&!offer.sent&&now<upgradeReadyAt(offer);
         const id=offer&&profile?profile[offer.key]:null,valid=!!offer&&Number.isInteger(id)&&offer.items.includes(id);
         if(offer&&!offer.sent&&(paused||waiting))offer.eligibleAt=null;
@@ -623,7 +651,7 @@
             }
         }
         if(!cfg.rememberUpgrades||automationBlocked()||!offer||offer.sent||upgradePending||!profile||
-            creatorPending||millJob||ws.bufferedAmount>=2048||paused||waiting||!valid)return;
+            !upgradeOfferReady(now)||creatorPending||millJob||ws.bufferedAmount>=2048||paused||waiting||!valid)return;
         if(offer.eligibleAt===null)offer.eligibleAt=now;
         if(upgradeAim?.phase==='turn'&&(upgradeAim.offer!==offer||upgradeAim.id!==id)){
             const v=upgradeAim;if(v.timer!=null)clearTimeout(v.timer);v.timer=null;v.phase='hold';offer.aimTried=false;
@@ -635,14 +663,14 @@
             if(angle===null&&now<offer.eligibleAt+250){offer.retryTimer??=setTimeout(()=>{offer.retryTimer=null;if(upgradeOffer===offer)upgradeReplay();},50);return;}
         }
         if(upgradeAim?.phase==='turn'&&upgradeAim.offer===offer&&!upgradeAimStep(upgradeAim,now,true))return;
-        upgradeChosen(id);
+        upgradeChosen(id,true,now);
         try{
             send(14,id);upgradeLastPickAt=now;
             if(upgradeAim){
                 const v=upgradeAim;v.phase='hold';v.until=now+UPGRADE_AIM_GRACE;
                 if(v.timer!=null)clearTimeout(v.timer);v.timer=null;
             }
-        }catch{upgradePending=null;offer.sent=false;upgradeAimStop(true);}
+        }catch{upgradePending=null;offer.sent=false;offer.attempts=Math.max(0,offer.attempts-1);upgradeAimStop(true);}
     }
     function upgradeSettingsSync(root){
         const enable=root.querySelector('#nx-upgrade-enable'),delay=root.querySelector('#nx-upgrade-delay'),clear=root.querySelector('#nx-upgrade-only-clear');
@@ -748,17 +776,20 @@
                     const spawn=Number(m[1]);
                     if(socket===ws&&alive&&myId===spawn){switchStats.duplicateSpawn++;return;}
                     if(info)nxActiveSerial=Math.max(nxActiveSerial,info.serial);
+                    const earlyUpgrade=upgradeTakeStaged(socket);
                     ws = socket; resetLife(); alive = true; preferredDone=true; myId = Number(m[1]);ownSpawnNickname=String(get('nickname')?.value||'').trim();creatorMode=currentMode();
                     serverPlayPendingUntil=0;if(serverListPanel)serverListPanel.hidden=true;
                     upgradeMode=currentMode();startHatSession(socket,upgradeMode);
                     if(cfg.autoBuyHats)queueMicrotask(autoBuyHatTick);
                     inventory = m[4].slice(); power = inventory.includes(POWERMILL); opened = false; syncUI();
                     nxNoticeLifeChanged(false);
+                    if(earlyUpgrade)upgradeReceive(earlyUpgrade);
                 } else if (socket === ws && m[0] === 15) {
                     nxSkidPingPacket(m);
-                } else if (socket === ws && m[0] === 14) {
-                    upgradeReceive(m[1]);
+                } else if (m[0] === 14 && isGameSocket(socket)) {
+                    if(socket===ws&&alive)upgradeReceive(m[1]);else upgradeStage(socket,m[1]);
                 } else if (socket === ws && m[0] === 19) {
+                    upgradeEarlyOffers.delete(socket);
                     const mode=upgradeMode,server=get('server-select')?.value,wasAlive=alive;
                     endHatLife(socket);resetLife(); opened = false; serverPlayPendingUntil=0;syncUI();
                     if(wasAlive){nxNoticeLifeChanged(true);upgradeQueueRespawn(socket,mode,server);}
@@ -767,6 +798,7 @@
             }
             const p=bytes(data);if(!p)return;
             nxRankObserveClan(socket,p,true);
+            if(p[0]===34)upgradeEarlyOffers.delete(socket);
             if(p[0]===5)observeHatStore(socket,p);if(socket===ws)handleBinary(p);
         }
         // Blob conversion is asynchronous; preserve per-socket message order
@@ -781,7 +813,7 @@
                 receive(data instanceof Blob?await data.arrayBuffer():data);
             }).catch(()=>nxConnectionEvent('packet-read-error')).finally(()=>{queued--;});
         });
-        socket.addEventListener('close', () => { hatSessions.delete(socket); if (socket === ws) { resetLife(); ws = null; opened = false;serverPlayPendingUntil=0;syncUI(); } });
+        socket.addEventListener('close', () => { upgradeEarlyOffers.delete(socket);hatSessions.delete(socket); if (socket === ws) { resetLife(); ws = null; opened = false;serverPlayPendingUntil=0;syncUI(); } });
     }
     // Movement snapshots: packet 20, 19-byte records, player type 0.
     // Protocol reference: Murka, Sploop.io Socket API (MIT), GreasyFork 550560.
