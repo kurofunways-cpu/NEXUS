@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.165
+// @version      3.9.166
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.165';
+    const NX_VERSION='3.9.166';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -1761,6 +1761,22 @@
             disconnectPeers();peerTick();
         }
     }
+    function nxAccountErrorMessage(error){
+        const code=error?.status;
+        if(code===404||code===405)return 'Account endpoint unavailable (HTTP '+code+'). Deploy the updated relay/worker.js.';
+        if(code===503)return 'Account service unavailable (HTTP 503). Check NEXUS_ACCOUNT_PEPPER and deploy the Worker.';
+        if(code===409)return 'Username already exists (HTTP 409). Sign in or choose another name.';
+        if(code===429)return 'Too many attempts (HTTP 429). Try again in 15 minutes.';
+        if(code===401)return 'Invalid username/password or expired session (HTTP 401).';
+        if(code===400)return 'Invalid account details (HTTP 400). Check the name, password and warning checkbox.';
+        if(code===403)return 'Account action forbidden (HTTP 403).';
+        if(code>=500)return 'Account server error (HTTP '+code+'). Check the Worker logs.';
+        if(Number.isInteger(code))return 'Account request failed (HTTP '+code+').';
+        if(error?.name==='AbortError'||error?.name==='TimeoutError')return 'Account request timed out. Try again; if the username now exists, sign in.';
+        if(error?.name==='TypeError')return 'Cannot reach the account service (network/CORS). Check the Worker deployment and connection.';
+        if(error?.name==='SyntaxError')return 'Invalid server response. Check the Worker deployment.';
+        return 'Account error: '+(error?.message||'Unknown error');
+    }
     async function nxAccountRequest(action,body={},token=''){
         if(!['register','login','session','logout','remove'].includes(action))throw Error('Invalid account action');
         try{return await nxCommunityFetch(nxAccountBase+'/skins/account/'+action,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',...(nxAccountToken(token)?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)});}
@@ -2943,9 +2959,17 @@
         const toolbar=make('div','aio-community-toolbar');toolbar.append(reload,openUpload);
         const status=make('div','aio-hat-selected'),catalog=make('div','aio-community-catalog');
         const collapsed=new Set();let observer=null;
-        let entries=[],loaded=false,request=0,opened=false,accountsAvailable=false,onlyMine=false,accountBusy=false;
+        let entries=[],loaded=false,request=0,opened=false,accountsAvailable=null,onlyMine=false,accountBusy=false,accountAction='';
         const accountPanel=make('div','aio-community-editor'),accountTitle=make('h3','aio-skin-heading','Community account');
         const accountStatus=make('div','aio-hat-selected'),authForm=make('div','aio-community-controls');
+        const accountFeedback=make('div','aio-hat-selected');
+        accountFeedback.setAttribute('role','status');accountFeedback.setAttribute('aria-live','polite');
+        accountFeedback.style.cssText='font:700 14px/1.45 system-ui;overflow-wrap:anywhere;white-space:normal;min-height:1.45em;';
+        authForm.style.gridTemplateColumns='minmax(0,1fr)';
+        function accountMessage(message,kind='info'){
+            accountFeedback.textContent=message;
+            accountFeedback.style.color=kind==='error'?'#ffabab':kind==='success'?'#a7e6a3':'#e8eef0';
+        }
         const username=make('input','aio-community-input'),password=make('input','aio-community-input');
         username.type='text';username.placeholder='Username';username.autocomplete='username';username.maxLength=24;
         password.type='password';password.placeholder='Password (15–128 characters)';password.autocomplete='current-password';password.maxLength=128;
@@ -2960,35 +2984,57 @@
         const login=button('Sign in'),register=button('Create account'),logout=button('Sign out'),mine=button('My Published Skins');
         const authButtons=make('div','aio-community-toolbar');authButtons.append(login,register,logout,mine);
         authForm.append(username,password,warning,ackRow,privacy);
-        accountPanel.append(accountTitle,accountStatus,authForm,shareRow,authButtons);
+        accountPanel.append(accountTitle,accountStatus,authForm,shareRow,authButtons,accountFeedback);
         function accountPaint(){
             const a=nxAccountSession?.account;
             if(!a)onlyMine=false;
             authForm.hidden=!!a;login.hidden=register.hidden=!!a;logout.hidden=mine.hidden=!a;
-            login.disabled=register.disabled=accountBusy||!accountsAvailable;logout.disabled=accountBusy;
+            // The account endpoint is independent of the catalog download.
+            // Always allow an explicit attempt, even before its capability
+            // flag arrives, so network/deployment errors cannot be silent.
+            login.disabled=register.disabled=logout.disabled=accountBusy;
+            login.textContent=accountBusy&&accountAction==='login'?'Signing in…':'Sign in';
+            register.textContent=accountBusy&&accountAction==='register'?'Creating account…':'Create account';
+            logout.textContent=accountBusy&&accountAction==='logout'?'Signing out…':'Sign out';
             share.checked=nxAccountSession?.share===true||!a&&share.checked;share.disabled=accountBusy;
             mine.setAttribute('aria-pressed',String(onlyMine));mine.textContent=onlyMine?'All Public Skins':'My Published Skins';
-            accountStatus.textContent=!accountsAvailable?'Account service requires the updated relay. Browsing remains free.':a?'Signed in as '+a.name+(a.suspended?' · Publishing suspended':''):'Sign in or create an account to publish. Browsing and installing skins are free.';
+            accountStatus.textContent=a?'Signed in as '+a.name+(a.suspended?' · Publishing suspended':''):
+                accountsAvailable===false?'Account service not confirmed. You can still try creating an account or signing in.':
+                accountsAvailable===null?'Checking the account service… You can sign in or create an account.':
+                'Sign in or create an account to publish. Browsing and installing skins are free.';
         }
         async function auth(action){
             if(accountBusy)return;
-            if(action==='register'&&!ack.checked){status.textContent='Accept the password warning first.';return;}
-            if(!nxAccountName(username.value.trim())||password.value.length<15){status.textContent='Use a username of 3–24 characters and password of at least 15 characters.';return;}
-            const name=username.value.trim(),pass=password.value,link=share.checked;password.value='';
-            accountBusy=true;accountPaint();
-            try{const a=await nxAccountAuthenticate(action,name,pass,ack.checked,link);username.value='';ack.checked=false;onlyMine=false;status.textContent='Signed in as '+a.name;render();}
-            catch(e){status.textContent=e.message;}finally{accountBusy=false;accountPaint();}
+            if(!nxAccountName(username.value.trim())){accountMessage('Enter a valid username (3–24 letters, numbers, dots, underscores or hyphens).','error');username.focus();return;}
+            if(password.value.length<15||password.value.length>128){accountMessage('Password must have 15–128 characters.','error');password.focus();return;}
+            if(action==='register'&&!ack.checked){accountMessage('Tick the checkbox under the password warning first.','error');ack.focus();return;}
+            const name=username.value.trim(),pass=password.value,link=share.checked;
+            accountBusy=true;accountAction=action;accountPaint();
+            accountMessage(action==='register'?'Creating account…':'Signing in…');
+            let a;
+            try{a=await nxAccountAuthenticate(action,name,pass,ack.checked,link);}
+            catch(e){accountMessage(nxAccountErrorMessage(e),'error');}
+            finally{accountBusy=false;accountAction='';}
+            if(a){
+                accountsAvailable=true;username.value='';password.value='';ack.checked=false;onlyMine=false;
+                accountMessage((action==='register'?'Account created successfully. ':'')+'Signed in as '+a.name+'.','success');
+                accountPaint();render();
+            }else accountPaint();
         }
-        login.addEventListener('click',()=>auth('login'));register.addEventListener('click',()=>auth('register'));
+        login.addEventListener('click',()=>{void auth('login');});register.addEventListener('click',()=>{void auth('register');});
+        for(const input of [username,password])input.addEventListener('keydown',e=>{
+            if(e.key==='Enter'){e.preventDefault();e.stopPropagation();void auth('login');}
+        });
         share.addEventListener('change',()=>{if(nxAccountSession)nxAccountSet({...nxAccountSession,share:share.checked});});
         logout.addEventListener('click',async()=>{
             if(accountBusy||!nxAccountSession)return;
-            accountBusy=true;accountPaint();const token=nxAccountSession.token;
+            accountBusy=true;accountAction='logout';accountPaint();const token=nxAccountSession.token;
+            accountMessage('Signing out…');
             try{await nxAccountRequest('logout',{},token);}
-            catch(e){if(e.status!==401){status.textContent='Could not revoke session: '+e.message;return;}}
-            finally{accountBusy=false;accountPaint();}
+            catch(e){if(e.status!==401){accountMessage(nxAccountErrorMessage(e),'error');return;}}
+            finally{accountBusy=false;accountAction='';accountPaint();}
             if(nxAccountSession?.token===token)nxAccountSet(null);
-            share.checked=false;onlyMine=false;accountPaint();render();status.textContent='Signed out';
+            share.checked=false;onlyMine=false;accountPaint();render();accountMessage('Signed out','success');
         });
         mine.addEventListener('click',()=>{onlyMine=!onlyMine;accountPaint();render();});
         const blockPanel=make('div','aio-community-editor'),blockTitle=make('h3','aio-skin-heading','Blocked Users'),blockList=make('div','aio-community-controls'),matchList=make('div','aio-community-controls'),refreshPlayers=button('Refresh players in match');
@@ -3255,9 +3301,13 @@
                 const base=await nxCommunityBase(),result=await nxCommunityFetch(base+'/skins');
                 if(result?.version!==1||!Array.isArray(result.skins)||result.skins.length>200)throw Error('Community store unavailable');
                 if(token!==request)return;
-                entries=result.skins.map(nxCommunityMeta).filter(Boolean);loaded=true;accountsAvailable=result.accounts===1;status.textContent='';render();
-                if(accountsAvailable&&nxAccountSession){try{await nxAccountCheck();}catch(e){status.textContent=e.message;}if(token===request)render();}
-            }catch(e){if(token===request)status.textContent=e.message;}
+                entries=result.skins.map(nxCommunityMeta).filter(Boolean);loaded=true;
+                // A successful explicit account request is stronger evidence
+                // than a catalog response from a possibly older relay.
+                if(result.accounts===1)accountsAvailable=true;else if(!nxAccountSession)accountsAvailable=false;
+                status.textContent='';render();
+                if(accountsAvailable&&nxAccountSession&&!accountBusy){try{await nxAccountCheck();}catch(e){if(token===request&&!accountBusy)accountMessage(nxAccountErrorMessage(e),'error');}if(token===request)render();}
+            }catch(e){if(token===request){status.textContent=e.message;if(accountsAvailable!==true)accountsAvailable=false;accountPaint();}}
         }
         filter.addEventListener('change',()=>{stopTest();draw();});
         reload.addEventListener('click',refresh);
@@ -3290,7 +3340,7 @@
             }catch(e){if(e.status===401&&nxAccountSession?.token===session.token){nxAccountSet(null);render();}status.textContent=e.message==='Use a 128px PNG and a valid hat name'?'Server rejected the normalized 128 × 128 PNG or name. Try another name; if it persists, report the error to the NEXUS owner.':e.message;}finally{publishing=false;publish.disabled=!inputImage;updateBackgroundButtons();}
         });
         panel.append(heading,accountPanel,blockPanel,modPanel,toolbar,editor,status,catalog);
-        panel.open=()=>{panel.hidden=false;if(!opened){opened=true;render();refresh();}else{render();if(accountsAvailable&&nxAccountSession)void nxAccountCheck().then(render).catch(e=>{status.textContent=e.message;render();});}if(!editor.hidden)draw();};
+        panel.open=()=>{panel.hidden=false;if(!opened||accountsAvailable!==true){opened=true;render();void refresh();}else{render();if(nxAccountSession&&!accountBusy)void nxAccountCheck().then(render).catch(e=>{accountMessage(nxAccountErrorMessage(e),'error');render();});}if(!editor.hidden)draw();};
         return panel;
     }
 
