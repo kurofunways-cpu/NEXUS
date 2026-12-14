@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sploop.io All-in-One
 // @namespace    sploop.local.aio
-// @version      3.9.166
+// @version      3.9.167
 // @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,7 +12,7 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.166';
+    const NX_VERSION='3.9.167';
     const KEY = 'SploopAIO.v3';
     const POWERMILL = 19, SPREAD = 80 * Math.PI / 180;
     const get = id => document.getElementById(id);
@@ -1742,6 +1742,7 @@
     const nxAccountStorage='NEXUS.community.account.v1',nxBlockStorage='NEXUS.community.blocks.v1';
     const nxAccountId=id=>typeof id==='string'&&/^a-[a-f0-9]{32}$/.test(id);
     const nxAccountName=name=>typeof name==='string'&&/^[A-Za-z0-9_][A-Za-z0-9_.-]{2,23}$/.test(name)?name:null;
+    const nxAccountPassword=p=>typeof p==='string'&&p.length>0&&p.length<=4096;
     const nxAccountToken=token=>typeof token==='string'&&/^a-[a-f0-9]{32}\.[a-f0-9]{64}$/.test(token);
     function nxAccountPublic(value){
         return nxAccountId(value?.id)&&nxAccountName(value.name)?{id:value.id,name:value.name,suspended:value.suspended===true,banned:value.banned===true}:null;
@@ -1768,8 +1769,8 @@
         if(code===409)return 'Username already exists (HTTP 409). Sign in or choose another name.';
         if(code===429)return 'Too many attempts (HTTP 429). Try again in 15 minutes.';
         if(code===401)return 'Invalid username/password or expired session (HTTP 401).';
-        if(code===400)return 'Invalid account details (HTTP 400). Check the name, password and warning checkbox.';
-        if(code===403)return 'Account action forbidden (HTTP 403).';
+        if(code===400)return error?.message==='Choose a different new password'?'Choose a different new password.':'Invalid account details (HTTP 400). Check the name, password and warning checkbox.';
+        if(code===403)return error?.message==='Current password is incorrect'?'Current password is incorrect (HTTP 403).':'Account action forbidden (HTTP 403).';
         if(code>=500)return 'Account server error (HTTP '+code+'). Check the Worker logs.';
         if(Number.isInteger(code))return 'Account request failed (HTTP '+code+').';
         if(error?.name==='AbortError'||error?.name==='TimeoutError')return 'Account request timed out. Try again; if the username now exists, sign in.';
@@ -1778,7 +1779,7 @@
         return 'Account error: '+(error?.message||'Unknown error');
     }
     async function nxAccountRequest(action,body={},token=''){
-        if(!['register','login','session','logout','remove'].includes(action))throw Error('Invalid account action');
+        if(!['register','login','session','logout','remove','password'].includes(action))throw Error('Invalid account action');
         try{return await nxCommunityFetch(nxAccountBase+'/skins/account/'+action,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',...(nxAccountToken(token)?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)});}
         catch(e){if(e.status===401&&token&&nxAccountSession?.token===token)nxAccountSet(null);throw e;}
     }
@@ -1788,6 +1789,16 @@
         if(!account||account.banned||!nxAccountToken(result.token)||!result.token.startsWith(account.id+'.'))throw Error('Invalid account response');
         if(revision!==nxAccountRevision)throw Error('Account changed; retry');
         nxAccountSet({account,token:result.token,share:share===true});return account;
+    }
+    async function nxAccountChangePassword(currentPassword,newPassword){
+        const prior=nxAccountSession;
+        if(!prior)throw Error('Sign in first');
+        const result=await nxAccountRequest('password',{currentPassword,newPassword},prior.token);
+        const account=nxAccountPublic(result.account);
+        if(!account||account.banned||account.id!==prior.account.id||!nxAccountToken(result.token)||!result.token.startsWith(account.id+'.')||result.token===prior.token)throw Error('Invalid password change response');
+        if(nxAccountSession?.token!==prior.token)throw Error('Account changed; sign in again');
+        nxAccountSet({...nxAccountSession,account,token:result.token});
+        return account;
     }
     async function nxAccountCheck(){
         const session=nxAccountSession;if(!session)return null;
@@ -2972,7 +2983,7 @@
         }
         const username=make('input','aio-community-input'),password=make('input','aio-community-input');
         username.type='text';username.placeholder='Username';username.autocomplete='username';username.maxLength=24;
-        password.type='password';password.placeholder='Password (15–128 characters)';password.autocomplete='current-password';password.maxLength=128;
+        password.type='password';password.placeholder='Password';password.autocomplete='current-password';
         username.setAttribute('aria-label','Community username');password.setAttribute('aria-label','Community password');
         const warning=make('p','','WARNING: IF YOU LOSE YOUR PASSWORD, YOUR ACCOUNT CANNOT BE RECOVERED. EVEN THE NEXUS CREATOR CANNOT RECOVER YOUR PASSWORD.');
         warning.style.cssText='font:bold 20px/1.35 system-ui;color:#ff9999;border:2px solid #e07777;padding:12px;overflow-wrap:anywhere;';
@@ -2982,12 +2993,27 @@
         const shareRow=make('label','aio-community-slider');shareRow.append(share,make('span','','Share my Community username and ID with NEXUS Peers in matches (optional).'));
         const privacy=make('p','aio-hat-selected','No email or phone. Skin authorship is public. Match identity is shared only if you enable this option and have consented to NEXUS Peers. Use a unique password.');
         const login=button('Sign in'),register=button('Create account'),logout=button('Sign out'),mine=button('My Published Skins');
-        const authButtons=make('div','aio-community-toolbar');authButtons.append(login,register,logout,mine);
+        const change=button('Change password'),changeForm=make('div','aio-community-controls');
+        changeForm.hidden=true;changeForm.style.gridTemplateColumns='minmax(0,1fr)';
+        const passwordField=(label,autocomplete)=>{
+            const field=make('input','aio-community-input');
+            field.type='password';field.placeholder=label;field.autocomplete=autocomplete;field.setAttribute('aria-label',label);
+            return field;
+        };
+        const currentPassword=passwordField('Current password','current-password'),newPassword=passwordField('New password','new-password'),repeatPassword=passwordField('Confirm new password','new-password');
+        const changeSave=button('Save new password'),changeCancel=button('Cancel');
+        const changeButtons=make('div','aio-community-toolbar');changeButtons.append(changeSave,changeCancel);
+        changeForm.append(currentPassword,newPassword,repeatPassword,make('p','aio-hat-selected','Use a strong, unique password. If you forget it, nobody can recover your account.'),changeButtons);
+        function closePasswordForm(){changeForm.hidden=true;currentPassword.value=newPassword.value=repeatPassword.value='';}
+        const authButtons=make('div','aio-community-toolbar');authButtons.append(login,register,logout,mine,change);
         authForm.append(username,password,warning,ackRow,privacy);
-        accountPanel.append(accountTitle,accountStatus,authForm,shareRow,authButtons,accountFeedback);
+        accountPanel.append(accountTitle,accountStatus,authForm,shareRow,authButtons,changeForm,accountFeedback);
         function accountPaint(){
             const a=nxAccountSession?.account;
-            if(!a)onlyMine=false;
+            if(!a){onlyMine=false;closePasswordForm();}
+            change.hidden=!a;change.disabled=changeSave.disabled=changeCancel.disabled=accountBusy;
+            changeSave.textContent=accountBusy&&accountAction==='password'?'Changing password…':'Save new password';
+            for(const field of [currentPassword,newPassword,repeatPassword])field.disabled=accountBusy;
             authForm.hidden=!!a;login.hidden=register.hidden=!!a;logout.hidden=mine.hidden=!a;
             // The account endpoint is independent of the catalog download.
             // Always allow an explicit attempt, even before its capability
@@ -3006,7 +3032,7 @@
         async function auth(action){
             if(accountBusy)return;
             if(!nxAccountName(username.value.trim())){accountMessage('Enter a valid username (3–24 letters, numbers, dots, underscores or hyphens).','error');username.focus();return;}
-            if(password.value.length<15||password.value.length>128){accountMessage('Password must have 15–128 characters.','error');password.focus();return;}
+            if(!nxAccountPassword(password.value)){accountMessage('Enter a non-empty password (technical maximum: 4096 characters).','error');password.focus();return;}
             if(action==='register'&&!ack.checked){accountMessage('Tick the checkbox under the password warning first.','error');ack.focus();return;}
             const name=username.value.trim(),pass=password.value,link=share.checked;
             accountBusy=true;accountAction=action;accountPaint();
@@ -3036,6 +3062,27 @@
             if(nxAccountSession?.token===token)nxAccountSet(null);
             share.checked=false;onlyMine=false;accountPaint();render();accountMessage('Signed out','success');
         });
+        change.addEventListener('click',()=>{
+            if(accountBusy||!nxAccountSession)return;
+            if(changeForm.hidden){changeForm.hidden=false;accountMessage('Enter your current and new passwords.');currentPassword.focus();}
+            else{closePasswordForm();accountMessage('');}
+        });
+        changeCancel.addEventListener('click',()=>{if(!accountBusy){closePasswordForm();accountMessage('');}});
+        async function savePassword(){
+            if(accountBusy||!nxAccountSession||changeForm.hidden)return;
+            if(!nxAccountPassword(currentPassword.value)){accountMessage('Enter your current password.','error');currentPassword.focus();return;}
+            if(!nxAccountPassword(newPassword.value)){accountMessage('Enter a non-empty new password (technical maximum: 4096 characters).','error');newPassword.focus();return;}
+            if(newPassword.value!==repeatPassword.value){accountMessage('New passwords do not match.','error');repeatPassword.focus();return;}
+            if(currentPassword.value===newPassword.value){accountMessage('Choose a different new password.','error');newPassword.focus();return;}
+            accountBusy=true;accountAction='password';accountPaint();accountMessage('Changing password…');
+            try{
+                await nxAccountChangePassword(currentPassword.value,newPassword.value);
+                closePasswordForm();accountMessage('Password changed successfully. Previous sessions revoked.','success');
+            }catch(e){accountMessage(nxAccountErrorMessage(e),'error');}
+            finally{accountBusy=false;accountAction='';accountPaint();}
+        }
+        changeSave.addEventListener('click',()=>{void savePassword();});
+        for(const field of [currentPassword,newPassword,repeatPassword])field.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();void savePassword();}});
         mine.addEventListener('click',()=>{onlyMine=!onlyMine;accountPaint();render();});
         const blockPanel=make('div','aio-community-editor'),blockTitle=make('h3','aio-skin-heading','Blocked Users'),blockList=make('div','aio-community-controls'),matchList=make('div','aio-community-controls'),refreshPlayers=button('Refresh players in match');
         blockPanel.append(blockTitle,make('p','aio-hat-selected','Blocks are saved on this browser. Blocked accounts use Original or your chosen skin. Their public uploads are hidden. Anonymous peers cannot be reliably identified.'),blockList,refreshPlayers,matchList);

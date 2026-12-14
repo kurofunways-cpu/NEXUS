@@ -12,7 +12,7 @@ const gearSkin=value=>{
 // Durable Object namespace. Game rooms still send tiny cosmetic IDs only.
 const skinHat=id=>Number.isInteger(id)&&((id>=1&&id<=11)||id===14);
 const communityId=id=>typeof id==='string'&&/^u-[a-f0-9]{32}$/.test(id);
-const skinRoute=p=>p==='/skins'||p==='/skins/remove'||p==='/skins/admin'||/^\/skins\/u-[a-f0-9]{32}$/.test(p)||/^\/skins\/account\/(?:register|login|session|logout|remove)$/.test(p);
+const skinRoute=p=>p==='/skins'||p==='/skins/remove'||p==='/skins/admin'||/^\/skins\/u-[a-f0-9]{32}$/.test(p)||/^\/skins\/account\/(?:register|login|session|logout|remove|password)$/.test(p);
 const skinHeaders=origin=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type, Authorization','Cache-Control':'no-store','Vary':'Origin','Content-Type':'application/json','X-Content-Type-Options':'nosniff'});
 const skinReply=(origin,status,data)=>new Response(JSON.stringify(data),{status,headers:skinHeaders(origin)});
 const MAX_SKIN_JSON=96000,MAX_SKINS=200,SKIN_SIZE=128,MAX_PNG_B64=90000;
@@ -68,7 +68,8 @@ async function validSkinPng(b64){
 const ACCOUNT_LIMIT=2000,ACCOUNT_SESSION_MS=30*86400000,ACCOUNT_KDF_ITERATIONS=100000;
 const accountId=id=>typeof id==='string'&&/^a-[a-f0-9]{32}$/.test(id);
 const accountName=name=>typeof name==='string'&&/^[A-Za-z0-9_][A-Za-z0-9_.-]{2,23}$/.test(name)?name:null;
-const accountPassword=p=>typeof p==='string'&&p.length>=15&&p.length<=128;
+// A generous technical bound keeps two JSON-escaped passwords within the existing request limit.
+const accountPassword=p=>typeof p==='string'&&p.length>0&&p.length<=4096;
 const accountPepper=env=>typeof env.NEXUS_ACCOUNT_PEPPER==='string'&&/^[a-f0-9]{64}$/.test(env.NEXUS_ACCOUNT_PEPPER);
 const accountPublic=a=>({id:a.id,name:a.name,suspended:a.suspended===true,banned:a.banned===true});
 const accountBytes=h=>Uint8Array.from(h.match(/../g),v=>parseInt(v,16));
@@ -104,7 +105,7 @@ async function accountAuthRequest(req,env,storage,body,reply,path){
   const now=Date.now(),action=path.slice('/skins/account/'.length);
   if(action==='register'||action==='login'){
     const name=accountName(body?.name),password=body?.password,register=action==='register';
-    if(!name||!accountPassword(password))return reply(400,{error:'Use 3–24 letters, numbers, dots, underscores or hyphens and a password of 15–128 characters'});
+    if(!name||!accountPassword(password))return reply(400,{error:'Use 3–24 letters, numbers, dots, underscores or hyphens and a non-empty password (up to 4096 characters)'});
     if(register&&body?.accept!==true)return reply(400,{error:'Acknowledge the no-recovery warning'});
     if(!await accountRate(storage,req,env,register,now))return reply(429,{error:'Too many attempts. Try again in 15 minutes.'});
     const nameKey='account:name:'+name.toLowerCase(),knownId=await storage.get(nameKey),known=knownId&&await storage.get('account:id:'+knownId);
@@ -131,6 +132,29 @@ async function accountAuthRequest(req,env,storage,body,reply,path){
     return reply(result.status,result.data);
   }
   const credentials=await accountCredentials(req);
+  if(action==='password'){
+    const current=body?.currentPassword,next=body?.newPassword;
+    if(!accountPassword(current)||!accountPassword(next))return reply(400,{error:'Enter both passwords (up to 4096 characters)'});
+    const known=await accountSession(storage,credentials);
+    if(!known)return reply(401,{error:'Sign in to your Community account'});
+    if(!await accountRate(storage,req,env,false,now))return reply(429,{error:'Too many attempts. Try again in 15 minutes.'});
+    const oldHash=await accountHash(current,known.salt,env.NEXUS_ACCOUNT_PEPPER);
+    if(!equal(oldHash,known.hash))return reply(403,{error:'Current password is incorrect'});
+    if(current===next)return reply(400,{error:'Choose a different new password'});
+    const salt=hex(crypto.getRandomValues(new Uint8Array(16)));
+    const hash=await accountHash(next,salt,env.NEXUS_ACCOUNT_PEPPER);
+    const token=hex(crypto.getRandomValues(new Uint8Array(32))),session={hash:await digest(token),expires:Date.now()+ACCOUNT_SESSION_MS};
+    const result=await storage.transaction(async tx=>{
+      // Recheck authentication and the verified credential after async hashing.
+      // A concurrent login, ban, logout or password change must not be overwritten.
+      const a=await accountSession(tx,credentials);
+      if(!a||a.id!==known.id||!equal(a.hash,known.hash)||!equal(a.salt,known.salt))return {status:401,data:{error:'Session changed. Sign in again.'}};
+      a.hash=hash;a.salt=salt;a.session=session;
+      await tx.put('account:id:'+a.id,a);
+      return {status:200,data:{account:accountPublic(a),token:a.id+'.'+token}};
+    });
+    return reply(result.status,result.data);
+  }
   const result=await storage.transaction(async tx=>{
     const a=await accountSession(tx,credentials,now);
     if(!a)return {status:401,data:{error:'Sign in to your Community account'}};
