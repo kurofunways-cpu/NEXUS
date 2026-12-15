@@ -4,15 +4,25 @@ Userscript para Sploop.io.
 
 ## Instalar ou atualizar
 
-[**Instalar / atualizar NEXUS**](https://github.com/kurofunways-cpu/NEXUS/raw/refs/heads/main/NEXUS.user.js?v=3.9.107)
-
-Exemplo da versão 3.9.107. Ao enviar o link em uma conversa, consultar a versão atual em `NEXUS.meta.js` e substituir o valor de `?v=` pela versão publicada.
+[**Instalar / atualizar NEXUS**](https://github.com/kurofunways-cpu/NEXUS/raw/refs/heads/main/NEXUS.user.js?v=3.9.170)
 
 Este é o link permanente do script completo na branch `main`. Abra-o no navegador com um gerenciador de userscripts instalado.
 
 - [Metadados de atualização automática](https://github.com/kurofunways-cpu/NEXUS/raw/refs/heads/main/NEXUS.meta.js)
 - [Histórico de alterações](https://github.com/kurofunways-cpu/NEXUS/commits/main/)
 - [Repositório](https://github.com/kurofunways-cpu/NEXUS)
+
+## Loja NEXUS
+
+Em Configurações → Loja NEXUS, escolha Chapéus, Acessórios ou Costas. Pesquise pelo nome em português ou inglês ou por número, toque em um item para ver a prévia e escolha Equipar. Cada categoria tem um espaço. Desequipar restaura o visual original daquele espaço. Redefinir limpa os três. A combinação fica salva neste navegador.
+
+A loja usa as imagens do próprio Sploop.io. Só muda a aparência no NEXUS. Não compra itens, altera o inventário, concede bônus nem muda os equipamentos reais. O chapéu da loja tem prioridade visual sobre Skins de chapéus. Retire-o para voltar a ver as skins salvas. A prévia usa um corpo padrão e alguns chapéus podem cobrir acessórios.
+
+Para compartilhar, os dois jogadores precisam do NEXUS 3.9.170 ou posterior, na mesma sala, com NEXUS Peers ativo em Automação. Ativar Peers também compartilha a posição no jogo. O NEXUS mantém a aparência original quando a identificação é ambígua, a imagem falha ou o jogador real usa Bush Hat ou Hood. Usuários bloqueados identificados não exibem a combinação. Clientes antigos ignoram combinações novas.
+
+### Validação local
+
+Com Node.js, Playwright e Chromium instalados, execute `node --test tests/shop.test.cjs`. Defina `CHROMIUM_PATH` para usar um executável local. Os testes usam imagens simuladas, dois contextos de navegador e o código de mensagens do Worker local. Uma partida com dois clientes continua sendo a verificação final de posicionamento e sincronização ao vivo.
 
 ## Orientações para continuar o desenvolvimento em novos chats
 
@@ -39,7 +49,7 @@ Em todos os novos chats, preservar literalmente os renderizadores, partículas, 
 
 ### Primeiro uso — NEXUS peers (v3.9.112)
 
-Novos usuários têm os dois interruptores de peers ativados ao aceitar o aviso inicial com OK, que informa o compartilhamento público de posição e skin do chapéu, inclusive em segundo plano. Fechar o aviso sem aceitar mantém ambos desligados. Preferências anteriores são preservadas. Os padrões globais de outras opções continuam a ser aplicados automaticamente; o botão de publicação fica no Secret, sem botão manual no Game HUD.
+Novos usuários têm os dois interruptores de peers ativados ao aceitar o aviso inicial com OK, que informa o compartilhamento público de posição e cosméticos, inclusive em segundo plano. Fechar o aviso sem aceitar mantém ambos desligados. Preferências anteriores são preservadas. Os padrões globais de outras opções continuam a ser aplicados automaticamente; o botão de publicação fica no Secret, sem botão manual no Game HUD.
 
 ### Fluxo de correções
 Em todos os novos chats, ao receber um relato de problema ou pedido de alteração do NEXUS, pesquisar na internet, inspecionar o código, implementar e testar a correção, publicar no GitHub na mesma resposta (se as ferramentas e os testes permitirem), aumentar as versões e entregar o link com `?v=VERSAO_ATUAL`. Não responder somente com uma explicação ou pedir uma confirmação desnecessária. Informar testes realizados, limitações e necessidade de redeploy do Worker.
