@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Sploop.io All-in-One
+// @name         NEXUS for Sploop.io
 // @namespace    sploop.local.aio
-// @version      3.9.168
-// @description  Menu in-game, collapsible settings, saved keybinds and Auto PowerMill
+// @version      3.9.169
+// @description  Custom skins, community skin sharing, a redesigned HUD, custom keybinds and mobile controls.
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
 // @grant        none
