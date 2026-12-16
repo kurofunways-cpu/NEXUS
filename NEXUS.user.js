@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NEXUS for Sploop.io
 // @namespace    sploop.local.aio
-// @version      3.9.170
+// @version      3.9.171
 // @description  Custom skins, community skin sharing, a redesigned HUD, custom keybinds and mobile controls.
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
@@ -12,8 +12,42 @@
 // ==/UserScript==
 (() => {
     'use strict';
-    const NX_VERSION='3.9.170';
+    const NX_VERSION='3.9.171';
     const KEY = 'SploopAIO.v3';
+    // Claim this document before migrations, socket hooks, input handlers or timers.
+    // Older Sploop.io All-in-One builds only marked their two canvas hooks.
+    const nxInstanceKey=Symbol.for('sploop.local.aio.instance');
+    const nxCanvasProto=window.CanvasRenderingContext2D?.prototype;
+    if(document[nxInstanceKey]||(nxCanvasProto?.__nxSlateInstalled===true&&nxCanvasProto.__nxLocalSpinInstalled===true)){
+        nxDuplicateInstall();
+        return;
+    }
+    document[nxInstanceKey]=NX_VERSION;
+    function nxDuplicateInstall(){
+        const warned=Symbol.for('sploop.local.aio.duplicate');
+        if(document[warned])return;
+        document[warned]=true;
+        function show(){
+            if(!document.body||document.getElementById('nx-duplicate-install'))return;
+            const prefs=read(KEY);
+            const pt=/^pt\b/i.test(prefs.hudLanguage||prefs.nexusWelcomeLanguage||navigator.language);
+            const note=document.createElement('aside'),close=document.createElement('button');
+            note.id='nx-duplicate-install';
+            note.setAttribute('role','alert');
+            note.style.cssText='position:fixed;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:2147483647;display:flex;align-items:center;gap:12px;width:min(470px,94vw);box-sizing:border-box;padding:12px 14px;border:1px solid #ffc361;border-radius:12px;background:#202931;color:#fff;font:14px/1.45 system-ui;text-align:left;pointer-events:auto';
+            note.textContent=pt
+                ?'NEXUS duplicado. No Tampermonkey, desative “Sploop.io All-in-One” se aparecer. Deixe ativa só a versão mais recente de “NEXUS for Sploop.io” e recarregue a página.'
+                :'Duplicate NEXUS scripts. In Tampermonkey, disable “Sploop.io All-in-One” if listed. Keep only the latest “NEXUS for Sploop.io” enabled and reload this page.';
+            close.type='button';
+            close.textContent='×';
+            close.setAttribute('aria-label',pt?'Fechar':'Close');
+            close.style.cssText='flex:none;width:44px;height:44px;border:0;border-radius:8px;background:#354550;color:white;font:24px system-ui;cursor:pointer';
+            close.addEventListener('click',event=>{event.stopPropagation();note.remove();});
+            note.append(close);
+            document.body.append(note);
+        }
+        if(document.body)show();else document.addEventListener('DOMContentLoaded',show,{once:true});
+    }
     const POWERMILL = 19;
     const get = id => document.getElementById(id);
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
@@ -118,6 +152,17 @@
         }
         try{return originalClose.apply(this,args);}catch(e){switchClose.delete(this);throw e;}
     };
+    // An older copy injected second ignores the marker. Warn only for another
+    // instance of this exact wrapper, leaving other scripts' hooks untouched.
+    const nxOwnClose=WebSocket.prototype.close;
+    function nxCheckLegacyInstall(){
+        const current=window.WebSocket?.prototype?.close;
+        if(current!==nxOwnClose&&typeof current==='function'&&
+           Function.prototype.toString.call(current)===Function.prototype.toString.call(nxOwnClose))nxDuplicateInstall();
+    }
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',nxCheckLegacyInstall,{once:true});
+    if(document.readyState==='complete')setTimeout(nxCheckLegacyInstall,0);
+    else window.addEventListener('load',nxCheckLegacyInstall,{once:true});
     function isGenericDisconnectNotice(message){
         return typeof message==='string'&&/^Your internet has disconnected, you have been banned or kicked, or an? error has occurred[.!]?$/i.test(message.trim().replace(/\s+/g,' '));
     }

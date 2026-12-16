@@ -4,9 +4,13 @@ Userscript para Sploop.io.
 
 ## Instalar ou atualizar
 
-[**Instalar / atualizar NEXUS**](https://github.com/kurofunways-cpu/NEXUS/raw/refs/heads/main/NEXUS.user.js?v=3.9.170)
+[**Instalar / atualizar NEXUS**](https://github.com/kurofunways-cpu/NEXUS/raw/refs/heads/main/NEXUS.user.js?v=3.9.171)
 
 Este é o link permanente do script completo na branch `main`. Abra-o no navegador com um gerenciador de userscripts instalado.
+
+**Se aparecerem duas instalações**, desative `Sploop.io All-in-One` no painel do Tampermonkey, deixe ativa apenas a versão mais recente de `NEXUS for Sploop.io` e recarregue as abas do jogo. As duas versões usam as mesmas preferências no mesmo navegador e endereço do jogo.
+
+Desde a 3.9.171, o NEXUS interrompe a própria inicialização ao detectar uma cópia já ativa na página. Se uma versão antiga iniciar depois, ela ainda pode causar conflitos. O aviso na página ajuda a identificar esse caso. Fechar o aviso não desativa nenhum script.
 
 - [Metadados de atualização automática](https://github.com/kurofunways-cpu/NEXUS/raw/refs/heads/main/NEXUS.meta.js)
 - [Histórico de alterações](https://github.com/kurofunways-cpu/NEXUS/commits/main/)
@@ -22,13 +26,14 @@ Para compartilhar, os dois jogadores precisam do NEXUS 3.9.170 ou posterior, na 
 
 ### Validação local
 
-Com Node.js, Playwright e Chromium instalados, execute `node --test tests/shop.test.cjs`. Defina `CHROMIUM_PATH` para usar um executável local. Os testes usam imagens simuladas, dois contextos de navegador e o código de mensagens do Worker local. Uma partida com dois clientes continua sendo a verificação final de posicionamento e sincronização ao vivo.
+Com Node.js, Playwright e Chromium instalados, execute `node --test tests/*.test.cjs`. Defina `CHROMIUM_PATH` para usar um executável local. Os testes simulam instalações duplicadas e usam imagens simuladas, contextos de navegador separados e o código de mensagens do Worker local. Uma partida com dois clientes continua sendo a verificação final de posicionamento e sincronização ao vivo.
 
 ## Orientações para continuar o desenvolvimento em novos chats
 
 - Consultar este repositório e os commits recentes antes de modificar o projeto.
 - Pesquisar na internet documentação e soluções antes de implementar funcionalidades ou corrigir problemas.
 - Preservar as configurações existentes e priorizar compatibilidade com PC e celular (especialmente RedMagic 9S Pro).
+- Manter `@name NEXUS for Sploop.io` e `@namespace sploop.local.aio` nas atualizações para evitar instalações duplicadas.
 - Validar as alterações, atualizar as versões em `NEXUS.user.js` e `NEXUS.meta.js` quando houver uma nova versão do script, e informar se é necessário atualizar a Cloudflare.
 - **Regra obrigatória para todos os chats, inclusive novos:** consultar a versão atual em `NEXUS.meta.js` e sempre enviar o link no formato `https://github.com/kurofunways-cpu/NEXUS/raw/refs/heads/main/NEXUS.user.js?v=VERSAO_ATUAL`, substituindo VERSAO_ATUAL pelo número real (exemplo: `https://github.com/kurofunways-cpu/NEXUS/raw/refs/heads/main/NEXUS.user.js?v=3.9.107`). O usuário confirmou que o parâmetro de versão resolveu o problema recorrente de o Tampermonkey oferecer Reinstalar em vez de Atualizar. Nunca enviar o link sem `?v=`, nem substituir por raw.githubusercontent.com, /blob/ ou anexos temporários. Fazer isso desde a primeira resposta que inclua um link de atualização, sem esperar o usuário reclamar. Não é necessário registrar cada atualização neste README.
 - Distinguir testes simulados de testes realizados no jogo real.

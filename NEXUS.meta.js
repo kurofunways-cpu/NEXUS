@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NEXUS for Sploop.io
 // @namespace    sploop.local.aio
-// @version      3.9.170
+// @version      3.9.171
 // @description  Custom skins, community skin sharing, a redesigned HUD, custom keybinds and mobile controls.
 // @match        *://sploop.io/*
 // @match        *://*.sploop.io/*
